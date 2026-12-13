@@ -7,5 +7,7 @@ verifies the sha256, extracts the source, runs unit tests and builds
 debug + unsigned release APKs as artifacts. Final signing is done locally;
 no signing keys are stored in this repository.
 
-YosraVpn is a modified version licensed under AGPL-3.0; see the LICENSE and
-notice files inside the source archive.
+YosraVpn is licensed under the Apache License, Version 2.0 and is maintained
+collectively by The YosraVpn Contributors. See the LICENSE and NOTICE files
+inside the source archive. Bundled third-party components and their licenses
+are listed in THIRD_PARTY_NOTICES.md inside that archive.
