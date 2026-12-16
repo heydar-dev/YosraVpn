@@ -7,17 +7,22 @@
 #
 # These binaries are NOT stored in Git or in the source-parts archive; CI
 # builds them on every run (see .github/workflows/build.yml, BINARIES.md).
-# Locally you need: git, Go >= 1.22, and an Android NDK (ANDROID_NDK_HOME or
+# Locally you need: git, Go (stable; upstream toolchains up to go1.25.1, GOTOOLCHAIN=auto), and an Android NDK (ANDROID_NDK_HOME or
 # ANDROID_HOME with an ndk/ directory). The script is idempotent: re-running
 # it rebuilds and overwrites the same outputs. It fails loudly on any error
 # and prints the sha256 of every output.
 set -euo pipefail
+set -x
+export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 
 # --- Pinned upstream versions (verified tags) -------------------------------
 LYREBIRD_REPO="https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird.git"
 LYREBIRD_TAG="lyrebird-0.8.1"
-CONJURE_REPO="https://github.com/refraction-networking/conjure.git"
-CONJURE_TAG="v0.9.1"
+# Conjure PT client lives in Tor's pluggable-transports conjure repo (the
+# refraction-networking/conjure repo is the station/library, no PT client).
+# No release tags upstream, so pin an exact commit.
+CONJURE_REPO="https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/conjure.git"
+CONJURE_TAG="0090962226b82aa4a8fc38506f9b98de67d0781e"
 # Minimum Android API for the native binaries (app minSdk is 24 / Android 7).
 API_LEVEL="${API_LEVEL:-24}"
 
@@ -28,7 +33,7 @@ WORK_DIR="${PT_BUILD_DIR:-$ROOT/.pt-build}"
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 command -v git >/dev/null || die "git not found"
-command -v go >/dev/null || die "go not found (need Go >= 1.22)"
+command -v go >/dev/null || die "go not found (need Go (stable; upstream toolchains up to go1.25.1, GOTOOLCHAIN=auto))"
 
 # --- Locate the NDK ----------------------------------------------------------
 NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
@@ -50,14 +55,12 @@ go version
 # --- Fetch pinned sources ----------------------------------------------------
 fetch() { # repo tag dir
     local repo="$1" tag="$2" dir="$3"
-    if [ -d "$dir/.git" ]; then
-        git -C "$dir" fetch --depth 1 origin "refs/tags/$tag:refs/tags/$tag" \
-            || die "fetching $tag from $repo failed"
-        git -C "$dir" checkout -q "refs/tags/$tag" || die "checkout $tag failed"
-    else
-        git clone --depth 1 --branch "$tag" "$repo" "$dir" \
-            || die "cloning $repo at $tag failed"
+    if [ ! -d "$dir/.git" ]; then
+        git clone "$repo" "$dir" || die "cloning $repo failed"
     fi
+    git -C "$dir" fetch --depth 1 origin "$tag" \
+        || git -C "$dir" fetch origin || die "fetching $tag from $repo failed"
+    git -C "$dir" checkout -q "$tag" || die "checkout $tag failed"
     echo "$dir @ $tag ($(git -C "$dir" rev-parse --short HEAD))"
 }
 
@@ -82,8 +85,8 @@ build_one() { # srcdir pkg outname abi goarch goarm clangprefix
     echo "Building $out for $abi ..."
     (
         cd "$src"
-        GOOS=android GOARCH="$goarch" GOARM="$goarm" \
-        CGO_ENABLED=1 CC="$cc" \
+        export GOOS=android GOARCH="$goarch" CGO_ENABLED=1 CC="$cc"
+        if [ -n "$goarm" ]; then export GOARM="$goarm"; else unset GOARM || true; fi
         go build -trimpath \
             -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
             -o "$JNI_DIR/$abi/$out" "$pkg"
@@ -94,7 +97,7 @@ build_one() { # srcdir pkg outname abi goarch goarm clangprefix
 for entry in "${ABIS[@]}"; do
     IFS=: read -r abi goarch goarm prefix <<<"$entry"
     build_one "$WORK_DIR/lyrebird" "./cmd/lyrebird" "liblyrebird.so" "$abi" "$goarch" "$goarm" "$prefix"
-    build_one "$WORK_DIR/conjure" "./cmd/conjure-client" "libconjure.so" "$abi" "$goarch" "$goarm" "$prefix"
+    build_one "$WORK_DIR/conjure" "./client" "libconjure.so" "$abi" "$goarch" "$goarm" "$prefix"
 done
 
 echo

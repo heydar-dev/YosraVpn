@@ -31,7 +31,7 @@ official sources on every run, after restoring the archive and before the
 Gradle build:
 
 - lyrebird `lyrebird-0.8.1` — https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird
-- conjure `v0.9.1` — https://github.com/refraction-networking/conjure (`cmd/conjure-client`)
+- conjure PT client `0090962226b82aa4a8fc38506f9b98de67d0781e` — https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/conjure (`client/`, uses refraction-networking/conjure v0.9.1 library)
 
 To build them locally (needs Go >= 1.22 and an Android NDK):
 

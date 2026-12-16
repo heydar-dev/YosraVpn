@@ -135,9 +135,9 @@ Apache-2.0 license applying to YosraVpn's own contributions.
 
 ## Conjure
 
-- Version: `v0.9.1`
+- Version: PT client commit `0090962226b82aa4a8fc38506f9b98de67d0781e` (library v0.9.1)
 - Purpose: Conjure refraction-networking pluggable transport client
   (`libconjure.so`, built in CI from pinned official source; see
   `scripts/build-pluggable-transports.sh`)
 - License: Apache License 2.0
-- Upstream: https://github.com/refraction-networking/conjure
+- Upstream: https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/conjure
