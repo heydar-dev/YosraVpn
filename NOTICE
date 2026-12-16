@@ -1,0 +1,14 @@
+YosraVpn
+Copyright 2026 The YosraVpn Contributors
+
+This product includes software developed collectively by The YosraVpn Contributors.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this product except in compliance with the License. A copy of the License is
+distributed with this product in the LICENSE file.
+
+This distribution bundles third-party components. Their authors, copyright
+notices, and licenses are preserved. Component and license details are listed
+in THIRD_PARTY_NOTICES.md, and the corresponding license texts are bundled in
+the third_party/ directory (including the *-LICENSE.txt files referenced
+there) and in the component directories noted in THIRD_PARTY_NOTICES.md.
