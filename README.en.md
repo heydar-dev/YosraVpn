@@ -30,10 +30,10 @@ Tor Browser default bridges (obfs4/Snowflake/meek_lite), lines you paste
 yourself, and a daily refresh from the Tor Project Moat API (or your own
 URL) fetched through Tor itself. At connect time all sources are merged,
 deduplicated and ranked by per-network history (success/failure, latency
-and measured throughput) so the best bridges are tried first. Note:
-obfs4, Snowflake, meek_lite and Conjure need the lyrebird binary
-(`liblyrebird.so`), which is not bundled yet; those bridges stay in the
-catalog but are skipped at launch until the binary ships.
+and measured throughput) so the best bridges are tried first.
+obfs4, Snowflake and meek_lite run through lyrebird (`liblyrebird.so`) and
+Conjure through its own client (`libconjure.so`); both binaries are built in
+CI from pinned official sources (see `BINARIES.md`), not stored in Git.
 In Tor settings you can leave the bridge transport on Automatic (recommended) or pin one transport (WebTunnel/obfs4/Snowflake/meek/Conjure); if the pinned transport is unusable, connect falls back to automatic.
 - **PoW engine** — layered tunnel (WARP / Psiphon)
 - **Direct engine** — direct connection with advanced ClientHello settings

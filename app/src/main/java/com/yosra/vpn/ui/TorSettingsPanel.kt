@@ -306,8 +306,8 @@ private fun TorSettingsPanel() {
                 Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 6.dp)) {
                     PowHint(
                         homeText(
-                            "obfs4, Snowflake, meek and Conjure need the lyrebird plugin, which is not bundled yet; choosing one falls back to automatic for now.",
-                            "پل‌های obfs4 و Snowflake و meek و Conjure به افزونه lyrebird نیاز دارند که هنوز همراه برنامه نیست؛ انتخابشان فعلاً به حالت خودکار برمی‌گردد.",
+                            "obfs4, Snowflake and meek run through the lyrebird plugin and Conjure through its own client, both built into the app; if a chosen transport is unusable it falls back to automatic.",
+                            "پل‌های obfs4 و Snowflake و meek با افزونه lyrebird و Conjure با کلاینت خودش اجرا می‌شوند و هر دو داخل برنامه ساخته شده‌اند؛ اگر نوع انتخابی قابل استفاده نباشد، به حالت خودکار برمی‌گردد.",
                         ),
                     )
                 }

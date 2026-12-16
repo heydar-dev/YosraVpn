@@ -9,13 +9,16 @@ import java.util.zip.ZipFile
 internal data class TorInstalledRuntime(
     val tor: File,
     val webtunnel: File,
-    /** Present only when liblyrebird.so ships (obfs4/snowflake/meek_lite/conjure). */
+    /** Present only when liblyrebird.so ships (obfs4/snowflake/meek_lite). */
     val lyrebird: File? = null,
+    /** Present only when libconjure.so ships (conjure). */
+    val conjure: File? = null,
 ) {
     val presentPluginBinaries: Set<String>
         get() = buildSet {
             if (webtunnel.isFile) add("libwebtunnel.so")
             if (lyrebird?.isFile == true) add("liblyrebird.so")
+            if (conjure?.isFile == true) add("libconjure.so")
         }
 }
 
@@ -31,6 +34,7 @@ internal object TorNativeRuntime {
             tor = resolve(context, "libtor.so", File(binDir, "tor")),
             webtunnel = resolve(context, "libwebtunnel.so", File(binDir, "webtunnel")),
             lyrebird = resolveOptional(context, "liblyrebird.so", File(binDir, "lyrebird")),
+            conjure = resolveOptional(context, "libconjure.so", File(binDir, "conjure")),
         )
     }
 

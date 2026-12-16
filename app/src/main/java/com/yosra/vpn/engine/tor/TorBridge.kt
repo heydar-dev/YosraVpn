@@ -4,16 +4,18 @@ package com.yosra.vpn.engine.tor
  * Generic Tor bridge model covering every pluggable transport YosraVpn knows
  * how to parse, rank and (when its plugin binary is bundled) launch.
  *
- * webtunnel is served by the bundled libwebtunnel.so; obfs4, snowflake,
- * meek_lite and conjure are served by lyrebird (liblyrebird.so), which is not
- * bundled yet — those bridges stay in the catalog and are skipped at launch.
+ * webtunnel is served by the bundled libwebtunnel.so; obfs4, snowflake and
+ * meek_lite are served by lyrebird (liblyrebird.so) and conjure by its own
+ * client (libconjure.so). Both are built in CI from pinned official sources
+ * (scripts/build-pluggable-transports.sh); when a binary is absent its
+ * bridges stay in the catalog and are skipped at launch.
  */
 enum class TorTransport(val id: String, val pluginBinary: String) {
     WEBTUNNEL("webtunnel", "libwebtunnel.so"),
     OBFS4("obfs4", "liblyrebird.so"),
     SNOWFLAKE("snowflake", "liblyrebird.so"),
     MEEK_LITE("meek_lite", "liblyrebird.so"),
-    CONJURE("conjure", "liblyrebird.so"),
+    CONJURE("conjure", "libconjure.so"),
     ;
 
     companion object {

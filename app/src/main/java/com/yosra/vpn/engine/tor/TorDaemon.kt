@@ -178,6 +178,7 @@ class TorDaemon(context: Context) {
                 webtunnelPlugin = plugin,
                 bridges = launchable,
                 lyrebirdPlugin = runtime.lyrebird,
+                conjurePlugin = runtime.conjure,
                 pluginExecTokens = plugin?.let { listOf(it.absolutePath) },
                 noticeLog = noticeLog,
                 geoIpFile = geoIp?.geoip,

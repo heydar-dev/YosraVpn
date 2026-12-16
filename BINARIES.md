@@ -22,3 +22,25 @@ rm YosraVpn-source.zip
 
 When a binary dependency changes, refresh the split archive in
 `source-parts/` and its `.sha256` file in the same commit.
+
+## Pluggable-transport plugins (built in CI, not in source-parts)
+
+`liblyrebird.so` (obfs4, snowflake, meek_lite) and `libconjure.so` (conjure)
+are **not** in the `source-parts/` archive. CI builds them from pinned
+official sources on every run, after restoring the archive and before the
+Gradle build:
+
+- lyrebird `lyrebird-0.8.1` — https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird
+- conjure `v0.9.1` — https://github.com/refraction-networking/conjure (`cmd/conjure-client`)
+
+To build them locally (needs Go >= 1.22 and an Android NDK):
+
+```bash
+export ANDROID_NDK_HOME=/path/to/android-ndk
+bash scripts/build-pluggable-transports.sh
+```
+
+This writes `liblyrebird.so` and `libconjure.so` into
+`app/src/main/jniLibs/<abi>/` for arm64-v8a, armeabi-v7a, x86_64 and x86,
+and prints their sha256 sums. WebTunnel keeps using the bundled
+`libwebtunnel.so` from the archive.

@@ -108,11 +108,12 @@ class TorBridgeMultiTransportTest {
             webtunnelPlugin = File("/tmp/libwebtunnel.so"),
             bridges = bridges,
             lyrebirdPlugin = File("/tmp/liblyrebird.so"),
+            conjurePlugin = File("/tmp/libconjure.so"),
         )
         assertTrue(rc.contains("ClientTransportPlugin webtunnel exec /tmp/libwebtunnel.so"))
         assertTrue(
             rc.contains(
-                "ClientTransportPlugin obfs4,snowflake,meek_lite,conjure exec /tmp/liblyrebird.so",
+                "ClientTransportPlugin obfs4,snowflake,meek_lite exec /tmp/liblyrebird.so",
             ),
         )
         assertEquals(5, Regex("^Bridge ", RegexOption.MULTILINE).findAll(rc).count())
@@ -131,7 +132,7 @@ class TorBridgeMultiTransportTest {
     fun transportChoiceAutoUsesAllLaunchable() {
         val bridges = TorBridgeParser.parseAll("$webtunnel\n$obfs4\n$snowflake")
         val all = TorBridgeTransportSelection.select(
-            bridges, setOf("libwebtunnel.so", "liblyrebird.so"), "auto",
+            bridges, setOf("libwebtunnel.so", "liblyrebird.so", "libconjure.so"), "auto",
         )
         assertEquals(3, all.bridges.size)
         assertNull(all.requested)
@@ -150,14 +151,14 @@ class TorBridgeMultiTransportTest {
     fun transportChoiceFiltersToChosenTransportOnly() {
         val bridges = TorBridgeParser.parseAll("$webtunnel\n$obfs4\n$snowflake")
         val onlyWt = TorBridgeTransportSelection.select(
-            bridges, setOf("libwebtunnel.so", "liblyrebird.so"), "webtunnel",
+            bridges, setOf("libwebtunnel.so", "liblyrebird.so", "libconjure.so"), "webtunnel",
         )
         assertEquals(listOf(TorTransport.WEBTUNNEL), onlyWt.bridges.map { it.transport })
         assertEquals(TorTransport.WEBTUNNEL, onlyWt.requested)
         assertFalse(onlyWt.fellBackToAuto)
 
         val onlyObfs4 = TorBridgeTransportSelection.select(
-            bridges, setOf("libwebtunnel.so", "liblyrebird.so"), "obfs4",
+            bridges, setOf("libwebtunnel.so", "liblyrebird.so", "libconjure.so"), "obfs4",
         )
         assertEquals(listOf(TorTransport.OBFS4), onlyObfs4.bridges.map { it.transport })
         assertFalse(onlyObfs4.fellBackToAuto)
@@ -178,7 +179,7 @@ class TorBridgeMultiTransportTest {
         // Plugin present but no bridge of that transport in the pool.
         val noneInPool = TorBridgeTransportSelection.select(
             TorBridgeParser.parseAll(webtunnel),
-            setOf("libwebtunnel.so", "liblyrebird.so"),
+            setOf("libwebtunnel.so", "liblyrebird.so", "libconjure.so"),
             "conjure",
         )
         assertTrue(noneInPool.fellBackToAuto)

@@ -123,3 +123,21 @@ remain applicable to any incorporated material from those projects, including
 historical Direct preset adaptations. Their original authorship is retained.
 Those GPLv3 materials remain under GPLv3 and are not relicensed by the
 Apache-2.0 license applying to YosraVpn's own contributions.
+
+## lyrebird
+
+- Version: `lyrebird-0.8.1`
+- Purpose: Tor pluggable transports obfs4, snowflake and meek_lite
+  (`liblyrebird.so`, built in CI from pinned official source; see
+  `scripts/build-pluggable-transports.sh`)
+- License: BSD-3-Clause (some files GPL-3.0-or-later, as marked upstream)
+- Upstream: https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird
+
+## Conjure
+
+- Version: `v0.9.1`
+- Purpose: Conjure refraction-networking pluggable transport client
+  (`libconjure.so`, built in CI from pinned official source; see
+  `scripts/build-pluggable-transports.sh`)
+- License: Apache License 2.0
+- Upstream: https://github.com/refraction-networking/conjure

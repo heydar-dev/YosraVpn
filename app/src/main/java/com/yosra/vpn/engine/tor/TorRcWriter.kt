@@ -9,6 +9,7 @@ internal object TorRcWriter {
         webtunnelPlugin: File?,
         bridges: List<TorBridge>,
         lyrebirdPlugin: File? = null,
+        conjurePlugin: File? = null,
         pluginExecTokens: List<String>? = null,
         noticeLog: File? = null,
         geoIpFile: File? = null,
@@ -19,7 +20,7 @@ internal object TorRcWriter {
         val validated = settings.validated()
         val execTokens = pluginExecTokens
             ?: listOfNotNull(webtunnelPlugin?.absolutePath).filter { it.isNotBlank() }
-        val pluginPaths = listOfNotNull(webtunnelPlugin, lyrebirdPlugin).map { it.absolutePath }
+        val pluginPaths = listOfNotNull(webtunnelPlugin, lyrebirdPlugin, conjurePlugin).map { it.absolutePath }
         if (bridges.isNotEmpty() && (execTokens + pluginPaths).any { it.isEmpty() || it.any(Char::isWhitespace) }) {
             error("Bridge plugin path cannot contain spaces: ${(execTokens + pluginPaths).joinToString(" ")}")
         }
@@ -89,18 +90,27 @@ internal object TorRcWriter {
                 val launchable = bridges.filter { bridge ->
                     when (bridge.transport) {
                         TorTransport.WEBTUNNEL -> tokens.isNotEmpty()
+                        TorTransport.CONJURE -> conjurePlugin != null
                         else -> lyrebirdPlugin != null
                     }
                 }
                 if (TorTransport.WEBTUNNEL in transports && tokens.isNotEmpty()) {
                     appendLine("ClientTransportPlugin webtunnel exec ${tokens.joinToString(" ")}")
                 }
-                val lyrebirdTransports = transports.filter { it != TorTransport.WEBTUNNEL }
+                val lyrebirdTransports = transports.filter {
+                    it != TorTransport.WEBTUNNEL && it != TorTransport.CONJURE
+                }
                 if (lyrebirdTransports.isNotEmpty() && lyrebirdPlugin != null) {
                     appendLine(
                         "ClientTransportPlugin " +
                             lyrebirdTransports.joinToString(",") { it.id } +
                             " exec ${lyrebirdPlugin.absolutePath}",
+                    )
+                }
+                if (TorTransport.CONJURE in transports && conjurePlugin != null) {
+                    appendLine(
+                        "ClientTransportPlugin conjure exec ${conjurePlugin.absolutePath}" +
+                            " -registerURL https://registration.refraction.network/api",
                     )
                 }
                 launchable.forEach { bridge ->

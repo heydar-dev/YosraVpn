@@ -29,3 +29,6 @@ core/android-libs/
 
 signing.properties
 signing/
+
+# Pluggable-transport build scratch (scripts/build-pluggable-transports.sh)
+/.pt-build/
