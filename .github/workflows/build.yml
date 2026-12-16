@@ -1,9 +1,9 @@
 name: Build YosraVpn
 
 # Builds and tests YosraVpn on GitHub-hosted runners.
-# The source is transported as split zip parts under source-parts/ (the full
-# source tree is too large for file-by-file API pushes); this workflow
-# reassembles, verifies (sha256) and extracts it before building.
+# Text sources live in the repository as normal files; large binary
+# dependencies are restored from the split archive under source-parts/
+# (see BINARIES.md).
 # No signing keys or secrets are used here: the release APK is unsigned and
 # must be signed locally with the YosraVpn keystore before distribution.
 # The debug APK is signed with the standard debug key.
@@ -30,18 +30,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Reassemble and extract source
+      - name: Restore binary dependencies from source-parts
         run: |
+          echo "SRC_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           if [ -d source-parts ]; then
             cat source-parts/YosraVpn-source.zip.part* > YosraVpn-source.zip
             sha256sum -c source-parts/YosraVpn-source.zip.sha256
-            mkdir -p src
-            unzip -q YosraVpn-source.zip -d src
-            echo "SRC_DIR=$GITHUB_WORKSPACE/src" >> "$GITHUB_ENV"
-          else
-            echo "SRC_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            unzip -q -o YosraVpn-source.zip \
+              'app/src/main/jniLibs/*' 'app/libs/*' 'core/android-libs/*' 'icon.png'
+            rm YosraVpn-source.zip
           fi
-          ls "$SRC_DIR" | head
+          ls "$GITHUB_WORKSPACE" | head
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
