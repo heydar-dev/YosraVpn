@@ -67,14 +67,18 @@ jobs:
       - name: Set up Go (pluggable transports)
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version: 'stable'
+          cache: false
 
       - name: Build lyrebird + conjure plugin binaries
         # obfs4/snowflake/meek_lite (liblyrebird.so) and conjure
         # (libconjure.so) are built from pinned official sources; they are
         # not stored in Git or in source-parts. See BINARIES.md.
         run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          go version
           bash scripts/build-pluggable-transports.sh
 
       - name: Set up Gradle with cache
