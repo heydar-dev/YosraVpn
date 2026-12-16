@@ -87,8 +87,11 @@ build_one() { # srcdir pkg outname abi goarch goarm clangprefix
         cd "$src"
         export GOOS=android GOARCH="$goarch" CGO_ENABLED=1 CC="$cc"
         if [ -n "$goarm" ]; then export GOARM="$goarm"; else unset GOARM || true; fi
+        # -checklinkname=0: lyrebird's anet dependency linknames net.zoneCache,
+        # which newer Go linkers reject ("invalid reference to net.zoneCache").
+        # Tor Browser builds lyrebird the same way.
         go build -trimpath \
-            -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
+            -ldflags "-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" \
             -o "$JNI_DIR/$abi/$out" "$pkg"
     ) || die "building $out for $abi failed"
     [ -s "$JNI_DIR/$abi/$out" ] || die "$out for $abi was not produced"
