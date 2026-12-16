@@ -864,6 +864,7 @@ object SettingsBackup {
             bridgeLines = bag.text("${p}bridge_lines", current.bridgeLines) { raw ->
                 raw.trim().takeIf { it.length <= 100_000 }
             } ?: d.bridgeLines,
+            bridgeTransport = bag.choice("${p}bridge_transport", current.bridgeTransport, d.bridgeTransport, TorEngineSettings.BRIDGE_TRANSPORTS),
             socksPort = socks,
             controlPort = control,
             fragmentMode = bag.choice("${p}fragment_mode", current.fragmentMode, d.fragmentMode, TorEngineSettings.FRAGMENT_MODES),
@@ -1041,6 +1042,7 @@ object SettingsBackup {
     private fun putTor(settings: JSONObject, value: TorEngineSettings) {
         val p = TOR
         settings.putTyped("${p}bridge_lines", "string", value.bridgeLines)
+        settings.putTyped("${p}bridge_transport", "string", value.bridgeTransport)
         settings.putTyped("${p}socks_port", "int", value.socksPort)
         settings.putTyped("${p}control_port", "int", value.controlPort)
         settings.putTyped("${p}fragment_mode", "string", value.fragmentMode)

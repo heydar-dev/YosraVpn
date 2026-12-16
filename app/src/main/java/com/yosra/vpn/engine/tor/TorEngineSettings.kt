@@ -2,6 +2,8 @@ package com.yosra.vpn.engine.tor
 
 data class TorEngineSettings(
     val bridgeLines: String = "",
+    /** auto | webtunnel | obfs4 | snowflake | meek_lite | conjure. Auto = best of all transports. */
+    val bridgeTransport: String = BRIDGE_TRANSPORT_AUTO,
     val socksPort: Int = SOCKS_PORT,
     val controlPort: Int = CONTROL_PORT,
     /** auto | on | off. Auto = split the WebTunnel ClientHello unless the PT refuses the local proxy. */
@@ -23,9 +25,9 @@ data class TorEngineSettings(
     val stageTimeouts: Boolean = true,
     /** 60 s SOCKS check while the screen is on, SIGNAL ACTIVE on network change. */
     val watchdog: Boolean = true,
-    /** Once a day, fetch fresh WebTunnel bridges through Tor itself. */
+    /** Once a day, fetch fresh bridges (all transports) through Tor itself. */
     val bridgeRefresh: Boolean = false,
-    /** Optional plain-text URL with webtunnel lines; empty = Tor Project Moat. */
+    /** Optional plain-text URL with bridge lines; empty = Tor Project Moat. */
     val bridgeRefreshUrl: String = "",
     /** Mirror Tor log lines to logcat (tag Yosra-TOR). */
     val logcatMirror: Boolean = true,
@@ -51,6 +53,7 @@ data class TorEngineSettings(
 
     fun validated(): TorEngineSettings = copy(
         bridgeLines = bridgeLines.trim(),
+        bridgeTransport = TorBridgeTransportSelection.normalize(bridgeTransport),
         socksPort = socksPort.coerceIn(1024, 65_535),
         controlPort = controlPort.coerceIn(1024, 65_535).let { port ->
             if (port == socksPort) (socksPort + 1).coerceAtMost(65_535) else port
@@ -72,6 +75,8 @@ data class TorEngineSettings(
         const val FRAGMENT_ON = "on"
         const val FRAGMENT_OFF = "off"
         val FRAGMENT_MODES = setOf(FRAGMENT_AUTO, FRAGMENT_ON, FRAGMENT_OFF)
+        const val BRIDGE_TRANSPORT_AUTO = TorBridgeTransportSelection.AUTO
+        val BRIDGE_TRANSPORTS = TorBridgeTransportSelection.CHOICES
         val DEFAULT = TorEngineSettings()
         val MTU_CHOICES = setOf(1280, 1350, 1400)
     }

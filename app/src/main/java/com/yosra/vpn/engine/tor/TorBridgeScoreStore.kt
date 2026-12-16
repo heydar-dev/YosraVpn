@@ -3,7 +3,7 @@ package com.yosra.vpn.engine.tor
 import android.content.Context
 import org.json.JSONObject
 
-/** Per-network (operator + transport fingerprint) memory of each WebTunnel bridge. */
+/** Per-network (operator + transport fingerprint) memory of each bridge, any transport. */
 data class TorBridgeScore(
     val success: Int = 0,
     val fail: Int = 0,
@@ -33,20 +33,24 @@ data class TorBridgeScore(
 internal object TorBridgeRanking {
     /** Scored order: healthy by rank, then unknown (keep input order), cooled-down last. */
     fun order(
-        bridges: List<WebTunnelBridge>,
+        bridges: List<TorBridge>,
         scores: Map<String, TorBridgeScore>,
         now: Long,
-    ): List<WebTunnelBridge> {
+    ): List<TorBridge> {
         val indexed = bridges.withIndex()
-        val cooling = indexed.filter { scores[key(it.value)]?.coolingDown(now) == true }
-        val rest = indexed.filterNot { scores[key(it.value)]?.coolingDown(now) == true }
-        val known = rest.filter { scores[key(it.value)]?.let { s -> s.success > 0 || s.latencyMs > 0 } == true }
-            .sortedByDescending { scores.getValue(key(it.value)).rank() }
+        val cooling = indexed.filter { scoreFor(it.value, scores)?.coolingDown(now) == true }
+        val rest = indexed.filterNot { scoreFor(it.value, scores)?.coolingDown(now) == true }
+        val known = rest.filter { scoreFor(it.value, scores)?.let { s -> s.success > 0 || s.latencyMs > 0 } == true }
+            .sortedByDescending { scoreFor(it.value, scores)!!.rank() }
         val unknown = rest.filterNot { it in known }
         return (known + unknown + cooling).map { it.value }
     }
 
-    fun key(bridge: WebTunnelBridge): String = bridge.url.lowercase()
+    fun key(bridge: TorBridge): String = bridge.identity
+
+    /** Score lookup that also honours pre-multi-transport keys (bare webtunnel url). */
+    fun scoreFor(bridge: TorBridge, scores: Map<String, TorBridgeScore>): TorBridgeScore? =
+        scores[key(bridge)] ?: if (bridge.url.isNotBlank()) scores[bridge.url.lowercase()] else null
 }
 
 class TorBridgeScoreStore(context: Context) {
@@ -72,7 +76,7 @@ class TorBridgeScoreStore(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    fun recordScan(networkKey: String, latencies: Map<WebTunnelBridge, Int>) =
+    fun recordScan(networkKey: String, latencies: Map<TorBridge, Int>) =
         update(networkKey) { map, now ->
             latencies.forEach { (bridge, ms) ->
                 val k = TorBridgeRanking.key(bridge)
@@ -81,13 +85,13 @@ class TorBridgeScoreStore(context: Context) {
             }
         }
 
-    fun recordSuccess(networkKey: String, bridge: WebTunnelBridge) = update(networkKey) { map, now ->
+    fun recordSuccess(networkKey: String, bridge: TorBridge) = update(networkKey) { map, now ->
         val k = TorBridgeRanking.key(bridge)
         val old = map[k] ?: TorBridgeScore()
         map[k] = old.copy(success = old.success + 1, consecutiveFail = 0, lastSeen = now)
     }
 
-    fun recordThroughput(networkKey: String, bridge: WebTunnelBridge, kbps: Int) = update(networkKey) { map, now ->
+    fun recordThroughput(networkKey: String, bridge: TorBridge, kbps: Int) = update(networkKey) { map, now ->
         val k = TorBridgeRanking.key(bridge)
         val old = map[k] ?: TorBridgeScore()
         // Smooth so one bad sample does not bury a good bridge.
@@ -95,7 +99,7 @@ class TorBridgeScoreStore(context: Context) {
         map[k] = old.copy(throughputKbps = next, lastSeen = now)
     }
 
-    fun recordFailure(networkKey: String, bridges: List<WebTunnelBridge>) = update(networkKey) { map, now ->
+    fun recordFailure(networkKey: String, bridges: List<TorBridge>) = update(networkKey) { map, now ->
         bridges.forEach { bridge ->
             val k = TorBridgeRanking.key(bridge)
             val old = map[k] ?: TorBridgeScore()

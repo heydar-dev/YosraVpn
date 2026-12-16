@@ -9,7 +9,15 @@ import java.util.zip.ZipFile
 internal data class TorInstalledRuntime(
     val tor: File,
     val webtunnel: File,
-)
+    /** Present only when liblyrebird.so ships (obfs4/snowflake/meek_lite/conjure). */
+    val lyrebird: File? = null,
+) {
+    val presentPluginBinaries: Set<String>
+        get() = buildSet {
+            if (webtunnel.isFile) add("libwebtunnel.so")
+            if (lyrebird?.isFile == true) add("liblyrebird.so")
+        }
+}
 
 /**
  * Prefer PackageManager-extracted JNI libs. App-copied files under filesDir cannot be
@@ -22,8 +30,13 @@ internal object TorNativeRuntime {
         return TorInstalledRuntime(
             tor = resolve(context, "libtor.so", File(binDir, "tor")),
             webtunnel = resolve(context, "libwebtunnel.so", File(binDir, "webtunnel")),
+            lyrebird = resolveOptional(context, "liblyrebird.so", File(binDir, "lyrebird")),
         )
     }
+
+    /** Like [resolve] but null instead of an error when the binary is not bundled. */
+    private fun resolveOptional(context: Context, nativeName: String, fallback: File): File? =
+        runCatching { resolve(context, nativeName, fallback) }.getOrNull()
 
     private fun resolve(context: Context, nativeName: String, fallback: File): File {
         val native = File(context.applicationInfo.nativeLibraryDir, nativeName)

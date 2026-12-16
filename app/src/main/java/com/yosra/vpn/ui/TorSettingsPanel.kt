@@ -68,7 +68,7 @@ import com.yosra.vpn.engine.tor.TorEngineSettings
 import com.yosra.vpn.engine.tor.TorEngineStore
 import com.yosra.vpn.engine.tor.TorPhase
 import com.yosra.vpn.engine.tor.TorStatusStore
-import com.yosra.vpn.engine.tor.WebTunnelBridgeParser
+import com.yosra.vpn.engine.tor.TorBridgeParser
 import com.yosra.vpn.ui.theme.YosraColors
 import java.util.Locale
 
@@ -102,7 +102,7 @@ private fun TorSettingsPanel() {
     val torStatus by TorStatusStore.status.collectAsStateWithLifecycle()
     val connection by ConnectionStateStore.state.collectAsStateWithLifecycle()
     val accent = YosraColors.DisconnectedBlue
-    val parsedBridges = remember(settings.bridgeLines) { WebTunnelBridgeParser.parseAll(settings.bridgeLines) }
+    val parsedBridges = remember(settings.bridgeLines) { TorBridgeParser.parseAll(settings.bridgeLines) }
     val ignoredBridgeLines = remember(settings.bridgeLines) {
         settings.bridgeLines.lineSequence()
             .map { it.trim() }
@@ -147,6 +147,41 @@ private fun TorSettingsPanel() {
         settings.fastExit -> "fast"
         else -> "auto"
     }
+    val bridgeTransports = listOf(
+        PowMenuChoice(
+            TorEngineSettings.BRIDGE_TRANSPORT_AUTO,
+            homeText("Automatic (recommended)", "خودکار (پیشنهادی)"),
+            homeText(
+                "Best bridge of any transport, ranked per network.",
+                "بهترین پل از هر نوع، بر اساس امتیاز هر شبکه.",
+            ),
+        ),
+        PowMenuChoice(
+            "webtunnel",
+            homeText("WebTunnel", "WebTunnel"),
+            homeText("Only WebTunnel bridges.", "فقط پل‌های WebTunnel."),
+        ),
+        PowMenuChoice(
+            "obfs4",
+            homeText("obfs4", "obfs4"),
+            homeText("Only obfs4 bridges (needs lyrebird plugin).", "فقط پل‌های obfs4 (افزونه lyrebird لازم دارد)."),
+        ),
+        PowMenuChoice(
+            "snowflake",
+            homeText("Snowflake", "Snowflake"),
+            homeText("Only Snowflake bridges (needs lyrebird plugin).", "فقط پل‌های Snowflake (افزونه lyrebird لازم دارد)."),
+        ),
+        PowMenuChoice(
+            "meek_lite",
+            homeText("meek", "meek"),
+            homeText("Only meek bridges (needs lyrebird plugin).", "فقط پل‌های meek (افزونه lyrebird لازم دارد)."),
+        ),
+        PowMenuChoice(
+            "conjure",
+            homeText("Conjure", "Conjure"),
+            homeText("Only Conjure bridges (needs lyrebird plugin).", "فقط پل‌های Conjure (افزونه lyrebird لازم دارد)."),
+        ),
+    )
     val fragments = listOf(
         PowMenuChoice(
             TorEngineSettings.FRAGMENT_AUTO,
@@ -191,7 +226,7 @@ private fun TorSettingsPanel() {
         append(homeText(" · built-in list on", " · فهرست داخلی فعال"))
     }
     val refreshedCount = remember(settings.bridgeRefresh, lastConnect) {
-        WebTunnelBridgeParser.parseAll(store.refreshedBridges).size
+        TorBridgeParser.parseAll(store.refreshedBridges).size
     }
     val mtus = listOf(
         PowMenuChoice("0", homeText("Default", "پیش‌فرض"), homeText("The app's tunnel MTU.", "MTU خود برنامه.")),
@@ -205,6 +240,7 @@ private fun TorSettingsPanel() {
     var flowVisible by remember { mutableStateOf(false) }
     val exitTitle = exitChoices.firstOrNull { it.id == exitId }?.title.orEmpty()
     val fragmentTitle = fragments.firstOrNull { it.id == settings.fragmentMode }?.title.orEmpty()
+    val bridgeTransportTitle = bridgeTransports.firstOrNull { it.id == settings.bridgeTransport }?.title.orEmpty()
     val mtuTitle = if (settings.tunMtu == 0) homeText("default", "پیش‌فرض") else settings.tunMtu.toString()
 
     PowDirectional {
@@ -254,10 +290,28 @@ private fun TorSettingsPanel() {
             TorSection(
                 icon = Icons.Outlined.Hub,
                 title = homeText("Bridges", "پل‌ها"),
-                summary = bridgeSummary,
+                summary = bridgeTransportTitle + " · " + bridgeSummary,
                 accent = accent,
                 summaryColor = if (ignoredBridgeLines > 0) YosraColors.ErrorRed else YosraColors.TextSecondary,
             ) {
+                PowPickerRow(
+                    icon = Icons.Outlined.Hub,
+                    label = homeText("Bridge transport", "نوع پل"),
+                    sheetTitle = homeText("Bridge transport", "نوع پل"),
+                    choices = bridgeTransports,
+                    selectedId = settings.bridgeTransport,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(bridgeTransport = it)) },
+                )
+                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 6.dp)) {
+                    PowHint(
+                        homeText(
+                            "obfs4, Snowflake, meek and Conjure need the lyrebird plugin, which is not bundled yet; choosing one falls back to automatic for now.",
+                            "پل‌های obfs4 و Snowflake و meek و Conjure به افزونه lyrebird نیاز دارند که هنوز همراه برنامه نیست؛ انتخابشان فعلاً به حالت خودکار برمی‌گردد.",
+                        ),
+                    )
+                }
+                PowRowDivider()
                 Column(modifier = Modifier.padding(PowPad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PowHint(homeText("Your lines go first; built-in list is always kept", "خطوط شما اول امتحان می‌شوند؛ فهرست داخلی همیشه هست"))
                     OutlinedTextField(

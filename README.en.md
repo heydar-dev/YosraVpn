@@ -4,7 +4,7 @@
 
 # YosraVpn — Android
 
-**Multiple connection engines in one bilingual (Persian/English) app: Xray with one-tap auto configs, Tor with WebTunnel bridges, the PoW engine and the Direct engine**
+**Multiple connection engines in one bilingual (Persian/English) app: Xray with one-tap auto configs, Tor with multi-transport bridges, the PoW engine and the Direct engine**
 
 ![Android](https://img.shields.io/badge/Android-7.0%2B-green?style=flat-square&logo=android&logoColor=white)
 ![targetSdk](https://img.shields.io/badge/targetSdk-35-blue?style=flat-square)
@@ -21,7 +21,20 @@
 YosraVpn is an Android client with several independent connection engines, all sharing one emerald-and-gold YosraVpn interface:
 
 - **Xray engine** — one-tap auto configs and profile management
-- **Tor engine** — WebTunnel bridges and exit-country selection
+- **Tor engine** — WebTunnel, obfs4, Snowflake, meek_lite and Conjure bridges, plus exit-country selection
+
+### Tor bridges and automatic selection
+
+Bridges are gathered from several sources: the bundled WebTunnel list, the
+Tor Browser default bridges (obfs4/Snowflake/meek_lite), lines you paste
+yourself, and a daily refresh from the Tor Project Moat API (or your own
+URL) fetched through Tor itself. At connect time all sources are merged,
+deduplicated and ranked by per-network history (success/failure, latency
+and measured throughput) so the best bridges are tried first. Note:
+obfs4, Snowflake, meek_lite and Conjure need the lyrebird binary
+(`liblyrebird.so`), which is not bundled yet; those bridges stay in the
+catalog but are skipped at launch until the binary ships.
+In Tor settings you can leave the bridge transport on Automatic (recommended) or pin one transport (WebTunnel/obfs4/Snowflake/meek/Conjure); if the pinned transport is unusable, connect falls back to automatic.
 - **PoW engine** — layered tunnel (WARP / Psiphon)
 - **Direct engine** — direct connection with advanced ClientHello settings
 

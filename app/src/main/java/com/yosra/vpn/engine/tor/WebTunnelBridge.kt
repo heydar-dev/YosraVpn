@@ -20,6 +20,15 @@ data class WebTunnelBridge(
 
     fun torrcLine(): String =
         "Bridge ${WebTunnelBridgeParser.ipv4PlaceholderLine(raw.removePrefix("Bridge ").trim())}"
+
+    fun toTorBridge(): TorBridge = TorBridge(
+        raw = raw,
+        transport = TorTransport.WEBTUNNEL,
+        address = address,
+        port = port,
+        fingerprint = fingerprint,
+        url = url,
+    )
 }
 
 object WebTunnelBridgeParser {

@@ -83,14 +83,14 @@ class TorDaemon(context: Context) {
      * Returns false when the control port refused (caller restarts instead).
      */
     suspend fun swapBridges(
-        bridges: List<WebTunnelBridge>,
+        bridges: List<TorBridge>,
         timeoutMs: Long = BRIDGE_BOOTSTRAP_TIMEOUT_MS,
     ): Boolean = withContext(Dispatchers.IO) {
         val lines = noticeLines
         if (!isRunning() || lines == null) return@withContext false
         val torrcLines = bridges.map { it.torrcLine().removePrefix("Bridge ").trim() }
         if (!TorControlClient.setBridges(lastControlPort, lastControlSocket, torrcLines)) return@withContext false
-        AppLogRepository.info(LogSource.TOR, "Swapped ${bridges.size} WebTunnel bridge(s) via control port (no restart)")
+        AppLogRepository.info(LogSource.TOR, "Swapped ${bridges.size} bridge(s) via control port (no restart)")
         lines.clear()
         try {
             awaitBootstrap(lastSettings, timeoutMs, lines, process, daemonAlive = { isRunning() })
@@ -108,7 +108,7 @@ class TorDaemon(context: Context) {
 
     suspend fun start(
         settings: TorEngineSettings,
-        bridges: List<WebTunnelBridge>,
+        bridges: List<TorBridge>,
         timeoutMs: Long = if (bridges.isEmpty()) DIRECT_BOOTSTRAP_TIMEOUT_MS else BRIDGE_BOOTSTRAP_TIMEOUT_MS,
         fragmentProxyPort: Int = 0,
         keepOnFailure: Boolean = false,
@@ -133,9 +133,20 @@ class TorDaemon(context: Context) {
         TorControlClient.controlPassword = ""
         val runtime = TorNativeRuntime.install(appContext)
         val plugin = runtime.webtunnel.takeIf { it.isFile }
+        // Bridges whose plugin binary is not bundled (lyrebird transports for
+        // now) stay in the catalog but are skipped at launch, never fatal.
+        val (launchable, skipped) = TorBridgePlugins.partition(bridges, runtime.presentPluginBinaries)
+        if (skipped.isNotEmpty()) {
+            AppLogRepository.info(
+                LogSource.TOR,
+                "Skipping ${skipped.size} bridge(s) without plugin binary: " +
+                    skipped.groupingBy { it.transport.id }.eachCount()
+                        .entries.joinToString { "${it.key}=${it.value}" },
+            )
+        }
         if (bridges.isNotEmpty()) {
-            check(plugin != null && plugin.isFile && plugin.length() > 0L) {
-                "WebTunnel plugin is missing for ${Build.SUPPORTED_ABIS.joinToString()}"
+            check(launchable.isNotEmpty()) {
+                "No bridge plugin available for ${Build.SUPPORTED_ABIS.joinToString()}"
             }
         }
         val dataDir = preparePrivateDir(File(appContext.filesDir, "tor/data"))
@@ -165,7 +176,8 @@ class TorDaemon(context: Context) {
                 settings = settings,
                 dataDirectory = dataDir,
                 webtunnelPlugin = plugin,
-                bridges = bridges,
+                bridges = launchable,
+                lyrebirdPlugin = runtime.lyrebird,
                 pluginExecTokens = plugin?.let { listOf(it.absolutePath) },
                 noticeLog = noticeLog,
                 geoIpFile = geoIp?.geoip,
@@ -217,7 +229,7 @@ class TorDaemon(context: Context) {
             controlSocket = controlSocket,
             noticeLog = noticeLog,
             plugin = plugin,
-            bridges = bridges.size,
+            bridges = launchable.size,
         )
         if (!launchedJni) {
             TorControlClient.signalShutdown(lastControlPort, lastControlSocket)
@@ -225,7 +237,7 @@ class TorDaemon(context: Context) {
                 runCatching { leftover.join(1_000) }
                 torThread = null
             }
-            startExec(settings, rcFile, dataDir, cacheDir, plugin, bridges.size)
+            startExec(settings, rcFile, dataDir, cacheDir, plugin, launchable.size)
         }
         try {
             awaitBootstrap(

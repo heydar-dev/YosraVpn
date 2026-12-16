@@ -10,10 +10,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TorEngineImprovementsTest {
-    private val bridgeA = WebTunnelBridgeParser.parseLine(
+    private val bridgeA = TorBridgeParser.parseLine(
         "webtunnel 192.0.2.10:443 AAAAABBBBBCCCCCDDDDDEEEEEFFFFF0000011111 url=https://a.example/x",
     )!!
-    private val bridgeB = WebTunnelBridgeParser.parseLine(
+    private val bridgeB = TorBridgeParser.parseLine(
         "webtunnel 192.0.2.11:443 AAAAABBBBBCCCCCDDDDDEEEEEFFFFF0000022222 url=https://b.example/y",
     )!!
 

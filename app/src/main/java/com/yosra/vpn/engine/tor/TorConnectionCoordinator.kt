@@ -31,11 +31,11 @@ class TorConnectionCoordinator(
     private val tunRelay = SocksTunRelay()
     private val scoreStore = TorBridgeScoreStore(appContext)
     @Volatile private var tunDescriptor: ParcelFileDescriptor? = null
-    @Volatile private var lastBridges: List<WebTunnelBridge> = emptyList()
+    @Volatile private var lastBridges: List<TorBridge> = emptyList()
     @Volatile private var fragmentProxy: TorFragmentProxy? = null
     @Volatile private var sessionNetworkKey: String = ""
     @Volatile private var watchdogFailures = 0
-    @Volatile private var sessionBridge: WebTunnelBridge? = null
+    @Volatile private var sessionBridge: TorBridge? = null
     @Volatile private var throughputMeasured = false
     @Volatile private var sessionFingerprint: com.yosra.vpn.vpn.NetworkFingerprint? = null
     @Volatile private var pendingNetChange = false
@@ -83,7 +83,7 @@ class TorConnectionCoordinator(
         TorLiveFlow.start(TorFlowStageId.POOL)
         val bridges = orderedBridges(torSettings, networkKey, publish = true)
         if (bridges.isEmpty()) {
-            error("No WebTunnel bridges available. Paste webtunnel lines in Connection engine.")
+            error("No bridges available. Paste bridge lines in Connection engine.")
         }
         val startedAt = System.currentTimeMillis()
         val winner = try {
@@ -409,7 +409,7 @@ class TorConnectionCoordinator(
         val bridges = lastBridges.ifEmpty {
             orderedBridges(settings, currentNetworkKey())
         }
-        check(bridges.isNotEmpty()) { "No WebTunnel bridges to restart Tor" }
+        check(bridges.isNotEmpty()) { "No bridges to restart Tor" }
         daemon.start(settings, bridges, TorDaemon.BRIDGE_BOOTSTRAP_TIMEOUT_MS, fragmentProxy?.port ?: 0)
         lastBridges = bridges
     }
@@ -462,13 +462,18 @@ class TorConnectionCoordinator(
 
     private suspend fun bootstrap(
         torSettings: TorEngineSettings,
-        bridges: List<WebTunnelBridge>,
+        bridges: List<TorBridge>,
         networkKey: String,
-    ): WebTunnelBridge? {
-        TorStatusStore.update(TorPhase.BRIDGING, 0, "Checking WebTunnel bridges")
-        AppLogRepository.info(LogSource.TOR, "WebTunnel candidates=${bridges.size}")
+    ): TorBridge? {
+        TorStatusStore.update(TorPhase.BRIDGING, 0, "Checking bridges")
+        AppLogRepository.info(LogSource.TOR, "Bridge candidates=${bridges.size} " +
+            bridges.groupingBy { it.transport.id }.eachCount().entries.joinToString { "${it.key}=${it.value}" })
         TorLiveFlow.start(TorFlowStageId.SCAN, "TLS reachability probe")
-        val scan = WebTunnelHandshake.scanLive(bridges)
+        val webtunnelByIdentity = bridges.mapNotNull { b -> b.webTunnelOrNull()?.let { b.identity to b } }.toMap()
+        val scanRaw = WebTunnelHandshake.scanLive(bridges.mapNotNull { it.webTunnelOrNull() })
+        val scan: Map<TorBridge, Int> = scanRaw.entries.mapNotNull { (wt, ms) ->
+            webtunnelByIdentity[wt.toTorBridge().identity]?.let { it to ms }
+        }.toMap()
         if (scan.isNotEmpty()) scoreStore.recordScan(networkKey, scan)
         val best = scan.minByOrNull { it.value }
         TorLiveFlow.done(
@@ -508,11 +513,11 @@ class TorConnectionCoordinator(
             TorStatusStore.update(
                 TorPhase.BRIDGING,
                 0,
-                "WebTunnel batch ${index + 1}/${batches.size} · ${batch.size} bridge(s)",
+                "Bridge batch ${index + 1}/${batches.size} · ${batch.size} bridge(s)",
             )
             AppLogRepository.info(
                 LogSource.TOR,
-                "Starting Tor with ${batch.size} WebTunnel bridge(s) batch=${index + 1}/${batches.size} " +
+                "Starting Tor with ${batch.size} bridge(s) batch=${index + 1}/${batches.size} " +
                     "fragment=${fragmentPort > 0} reuse=${processUp && torSettings.singleProcess}",
             )
             try {
@@ -574,7 +579,7 @@ class TorConnectionCoordinator(
                 scoreStore.recordFailure(networkKey, batch)
                 AppLogRepository.warning(
                     LogSource.TOR,
-                    "WebTunnel batch ${index + 1} failed: ${error.message.orEmpty()}",
+                    "Bridge batch ${index + 1} failed: ${error.message.orEmpty()}",
                 )
                 if (!torSettings.singleProcess) runCatching { daemon.stop() }
                 TorLiveFlow.branch(
@@ -588,13 +593,13 @@ class TorConnectionCoordinator(
         runCatching { daemon.stop() }
         throw IllegalStateException(
             lastError?.message?.ifBlank { null }
-                ?: "None of the WebTunnel bridges bootstrapped",
+                ?: "None of the bridges bootstrapped",
             lastError,
         )
     }
 
     /** The bridge Tor really uses (entry-guards / circuit-status), not batch.first(). */
-    private fun resolveUsedBridge(batch: List<WebTunnelBridge>): WebTunnelBridge? {
+    private fun resolveUsedBridge(batch: List<TorBridge>): TorBridge? {
         if (batch.size == 1) return batch.first()
         val used = runCatching { daemon.usedBridgeFingerprints() }.getOrDefault(emptyList())
         val match = used.firstNotNullOfOrNull { fp -> batch.firstOrNull { it.fingerprint == fp } }
@@ -628,12 +633,12 @@ class TorConnectionCoordinator(
         }
     }
 
-    private fun orderedBridges(settings: TorEngineSettings, networkKey: String, publish: Boolean = false): List<WebTunnelBridge> {
+    private fun orderedBridges(settings: TorEngineSettings, networkKey: String, publish: Boolean = false): List<TorBridge> {
         val bundled = WebTunnelBridgeCatalog.loadBundled(appContext)
-        val refreshed = WebTunnelBridgeParser.parseAll(engineStore.refreshedBridges)
+        val refreshed = TorBridgeParser.parseAll(engineStore.refreshedBridges)
         AppLogRepository.info(
             LogSource.TOR,
-            "WebTunnel pool user=${WebTunnelBridgeParser.parseAll(settings.bridgeLines).size} " +
+            "Bridge pool user=${TorBridgeParser.parseAll(settings.bridgeLines).size} " +
                 "refreshed=${refreshed.size} bundled=${bundled.size}",
         )
         val merged = WebTunnelBridgeCatalog.merge(
@@ -650,15 +655,46 @@ class TorConnectionCoordinator(
                 "${merged.size} bridges",
                 listOf(
                     "last-good" to if (engineStore.lastGoodBridge(networkKey).isNullOrBlank()) "0" else "1",
-                    "scored" to merged.count { scores.containsKey(TorBridgeRanking.key(it)) }.toString(),
-                    "pasted" to WebTunnelBridgeParser.parseAll(settings.bridgeLines).size.toString(),
+                    "scored" to merged.count { TorBridgeRanking.scoreFor(it, scores) != null }.toString(),
+                    "pasted" to TorBridgeParser.parseAll(settings.bridgeLines).size.toString(),
                     "bundled" to bundled.size.toString(),
                     "refreshed" to refreshed.size.toString(),
-                    "cooled-down" to merged.count { scores[TorBridgeRanking.key(it)]?.coolingDown(now) == true }.toString(),
+                    "cooled-down" to merged.count { TorBridgeRanking.scoreFor(it, scores)?.coolingDown(now) == true }.toString(),
                 ),
             )
         }
-        return TorBridgeRanking.order(merged, scores, now)
+        val ranked = TorBridgeRanking.order(merged, scores, now)
+        // Prefer transports whose plugin binary is actually on the device;
+        // the rest stay in the catalog but are skipped at launch (lyrebird
+        // transports until liblyrebird.so ships).
+        val nativeDir = java.io.File(appContext.applicationInfo.nativeLibraryDir.orEmpty())
+        val present = TorTransport.entries.map { it.pluginBinary }.distinct()
+            .filter { java.io.File(nativeDir, it).isFile }.toSet()
+        val selection = TorBridgeTransportSelection.select(ranked, present, settings.bridgeTransport)
+        if (selection.skippedNoPlugin.isNotEmpty()) {
+            AppLogRepository.info(
+                LogSource.TOR,
+                "Skipping ${selection.skippedNoPlugin.size} bridge(s) without plugin binary: " +
+                    selection.skippedNoPlugin.groupingBy { it.transport.id }.eachCount()
+                        .entries.joinToString { "${it.key}=${it.value}" },
+            )
+        }
+        when {
+            selection.fellBackToAuto -> AppLogRepository.warning(
+                LogSource.TOR,
+                "Bridge transport '${selection.requested?.id}' has no usable bridges " +
+                    "(plugin binary missing or none in pool); falling back to automatic transport selection",
+            )
+            selection.requested != null -> AppLogRepository.info(
+                LogSource.TOR,
+                "Bridge transport fixed to '${selection.requested.id}': ${selection.bridges.size} bridge(s)",
+            )
+            else -> AppLogRepository.info(
+                LogSource.TOR,
+                "Bridge transport automatic: ${selection.bridges.size} bridge(s) across all transports",
+            )
+        }
+        return selection.bridges
     }
 
     private companion object {

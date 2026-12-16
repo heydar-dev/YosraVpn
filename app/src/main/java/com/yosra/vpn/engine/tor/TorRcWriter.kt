@@ -7,7 +7,8 @@ internal object TorRcWriter {
         settings: TorEngineSettings,
         dataDirectory: File,
         webtunnelPlugin: File?,
-        bridges: List<WebTunnelBridge>,
+        bridges: List<TorBridge>,
+        lyrebirdPlugin: File? = null,
         pluginExecTokens: List<String>? = null,
         noticeLog: File? = null,
         geoIpFile: File? = null,
@@ -18,8 +19,9 @@ internal object TorRcWriter {
         val validated = settings.validated()
         val execTokens = pluginExecTokens
             ?: listOfNotNull(webtunnelPlugin?.absolutePath).filter { it.isNotBlank() }
-        if (bridges.isNotEmpty() && execTokens.any { it.isEmpty() || it.any(Char::isWhitespace) }) {
-            error("WebTunnel plugin path cannot contain spaces: ${execTokens.joinToString(" ")}")
+        val pluginPaths = listOfNotNull(webtunnelPlugin, lyrebirdPlugin).map { it.absolutePath }
+        if (bridges.isNotEmpty() && (execTokens + pluginPaths).any { it.isEmpty() || it.any(Char::isWhitespace) }) {
+            error("Bridge plugin path cannot contain spaces: ${(execTokens + pluginPaths).joinToString(" ")}")
         }
         return buildString {
             appendLine("DataDirectory ${dataDirectory.absolutePath}")
@@ -64,9 +66,9 @@ internal object TorRcWriter {
             }
             exitLines(validated).forEach(::appendLine)
             if (bridges.isNotEmpty()) {
-                val plugin = webtunnelPlugin
-                    ?: error("WebTunnel plugin is required for configured bridges")
-                val tokens = execTokens.ifEmpty { listOf(plugin.absolutePath) }
+                val tokens = execTokens.ifEmpty {
+                    listOfNotNull(webtunnelPlugin?.absolutePath)
+                }
                 appendLine("UseBridges 1")
                 appendLine("UpdateBridgesFromAuthority 0")
                 appendLine("AssumeReachable 1")
@@ -80,8 +82,28 @@ internal object TorRcWriter {
                     // Reaches the PT as TOR_PT_PROXY; only the WebTunnel HTTPS hop goes through it.
                     appendLine("Socks5Proxy 127.0.0.1:$fragmentProxyPort")
                 }
-                appendLine("ClientTransportPlugin webtunnel exec ${tokens.joinToString(" ")}")
-                bridges.forEach { bridge ->
+                // One plugin line per transport actually present and launchable.
+                // Bridges whose plugin binary is missing are filtered by the
+                // caller; any that slip through are dropped here, never fatal.
+                val transports = bridges.map { it.transport }.distinct()
+                val launchable = bridges.filter { bridge ->
+                    when (bridge.transport) {
+                        TorTransport.WEBTUNNEL -> tokens.isNotEmpty()
+                        else -> lyrebirdPlugin != null
+                    }
+                }
+                if (TorTransport.WEBTUNNEL in transports && tokens.isNotEmpty()) {
+                    appendLine("ClientTransportPlugin webtunnel exec ${tokens.joinToString(" ")}")
+                }
+                val lyrebirdTransports = transports.filter { it != TorTransport.WEBTUNNEL }
+                if (lyrebirdTransports.isNotEmpty() && lyrebirdPlugin != null) {
+                    appendLine(
+                        "ClientTransportPlugin " +
+                            lyrebirdTransports.joinToString(",") { it.id } +
+                            " exec ${lyrebirdPlugin.absolutePath}",
+                    )
+                }
+                launchable.forEach { bridge ->
                     appendLine(bridge.torrcLine())
                 }
             }

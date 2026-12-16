@@ -40,6 +40,7 @@ class TorEngineStore private constructor(context: Context) {
         val validated = settings.validated()
         prefs.edit()
             .putString(KEY_BRIDGES, validated.bridgeLines)
+            .putString(KEY_BRIDGE_TRANSPORT, validated.bridgeTransport)
             .putInt(KEY_SOCKS, validated.socksPort)
             .putInt(KEY_CONTROL, validated.controlPort)
             .putString(KEY_FRAGMENT_MODE, validated.fragmentMode)
@@ -112,6 +113,7 @@ class TorEngineStore private constructor(context: Context) {
 
     private fun read(): TorEngineSettings = TorEngineSettings(
         bridgeLines = prefs.getString(KEY_BRIDGES, "").orEmpty(),
+        bridgeTransport = prefs.getString(KEY_BRIDGE_TRANSPORT, TorEngineSettings.BRIDGE_TRANSPORT_AUTO).orEmpty(),
         socksPort = prefs.getInt(KEY_SOCKS, TorEngineSettings.SOCKS_PORT),
         controlPort = prefs.getInt(KEY_CONTROL, TorEngineSettings.CONTROL_PORT),
         fragmentMode = prefs.getString(KEY_FRAGMENT_MODE, null)
@@ -152,6 +154,7 @@ class TorEngineStore private constructor(context: Context) {
     companion object {
         internal const val PREFS = "tor_engine_v1"
         private const val KEY_BRIDGES = "bridge_lines"
+        private const val KEY_BRIDGE_TRANSPORT = "bridge_transport"
         private const val KEY_SOCKS = "socks_port"
         private const val KEY_CONTROL = "control_port"
         private const val KEY_FRAGMENT = "fragment_enabled"

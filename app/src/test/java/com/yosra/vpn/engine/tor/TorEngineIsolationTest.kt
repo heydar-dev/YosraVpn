@@ -75,7 +75,7 @@ class TorRcWriterTest {
             settings = TorEngineSettings.DEFAULT.copy(fragmentMode = TorEngineSettings.FRAGMENT_OFF),
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = plugin,
-            bridges = listOf(bridge!!),
+            bridges = listOf(bridge!!.toTorBridge()),
         )
         assertTrue(rc.contains("UseBridges 1"))
         assertTrue(rc.contains("UpdateBridgesFromAuthority 0"))
@@ -136,7 +136,7 @@ class TorRcWriterTest {
             ),
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = plugin,
-            bridges = listOf(bridge),
+            bridges = listOf(bridge.toTorBridge()),
             geoIpFile = File("/tmp/geoip"),
             geoIp6File = File("/tmp/geoip6"),
         )
@@ -160,7 +160,7 @@ class TorRcWriterTest {
             settings = TorEngineSettings.DEFAULT.copy(fragmentMode = TorEngineSettings.FRAGMENT_OFF),
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = plugin,
-            bridges = listOf(first, second),
+            bridges = listOf(first.toTorBridge(), second.toTorBridge()),
         )
         assertFalse(rc.contains("Sandbox"))
         assertEquals(2, Regex("^Bridge webtunnel ", RegexOption.MULTILINE).findAll(rc).count())
@@ -176,7 +176,7 @@ class TorRcWriterTest {
             settings = TorEngineSettings.DEFAULT.copy(fragmentMode = TorEngineSettings.FRAGMENT_OFF),
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = plugin,
-            bridges = listOf(bridge),
+            bridges = listOf(bridge.toTorBridge()),
         )
         assertFalse(rc.contains("2001:db8"))
         assertTrue(rc.contains("Bridge webtunnel 192.0.2."))
@@ -194,7 +194,7 @@ class TorRcWriterTest {
             settings = TorEngineSettings.DEFAULT.copy(fragmentMode = TorEngineSettings.FRAGMENT_OFF),
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = plugin,
-            bridges = listOf(bridge),
+            bridges = listOf(bridge.toTorBridge()),
             pluginExecTokens = listOf(plugin.absolutePath),
         )
         assertTrue(rc.contains("ClientTransportPlugin webtunnel exec ${plugin.absolutePath}"))
@@ -211,7 +211,7 @@ class TorRcWriterTest {
             settings = TorEngineSettings.DEFAULT.copy(fragmentMode = TorEngineSettings.FRAGMENT_OFF),
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = plugin,
-            bridges = listOf(bridge),
+            bridges = listOf(bridge.toTorBridge()),
             pluginExecTokens = listOf("/system/bin/linker64", plugin.absolutePath),
         )
         assertTrue(rc.contains("ClientTransportPlugin webtunnel exec /system/bin/linker64 ${plugin.absolutePath}"))
@@ -226,7 +226,7 @@ class TorRcWriterTest {
             settings = TorEngineSettings.DEFAULT,
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = File("/tmp/Onion Hop/webtunnel"),
-            bridges = listOf(bridge),
+            bridges = listOf(bridge.toTorBridge()),
         )
     }
 
@@ -239,7 +239,7 @@ class TorRcWriterTest {
             settings = TorEngineSettings.DEFAULT,
             dataDirectory = File("/tmp/tor-data"),
             webtunnelPlugin = null,
-            bridges = listOf(bridge),
+            bridges = listOf(bridge.toTorBridge()),
         )
     }
 }
