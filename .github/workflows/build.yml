@@ -1,9 +1,9 @@
 name: Build YosraVpn
 
 # Builds and tests YosraVpn on GitHub-hosted runners.
-# Text sources live in the repository as normal files; large binary
-# dependencies are restored from the split archive under source-parts/
-# (see BINARIES.md).
+# The source is transported as split zip parts under source-parts/ (the full
+# source tree is too large for file-by-file API pushes); this workflow
+# reassembles, verifies (sha256) and extracts it before building.
 # No signing keys or secrets are used here: the release APK is unsigned and
 # must be signed locally with the YosraVpn keystore before distribution.
 # The debug APK is signed with the standard debug key.
@@ -31,6 +31,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Restore binary dependencies from source-parts
+        # Text sources live in the repository as normal files. Large binary
+        # dependencies (native .so libraries and .aar files, ~320 MB) are
+        # carried in the split archive under source-parts/ and restored here;
+        # see BINARIES.md.
         run: |
           echo "SRC_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           if [ -d source-parts ]; then
@@ -59,6 +63,19 @@ jobs:
             "build-tools;35.0.0" \
             "ndk;26.3.11579264" \
             "cmake;3.22.1"
+
+      - name: Set up Go (pluggable transports)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Build lyrebird + conjure plugin binaries
+        # obfs4/snowflake/meek_lite (liblyrebird.so) and conjure
+        # (libconjure.so) are built from pinned official sources; they are
+        # not stored in Git or in source-parts. See BINARIES.md.
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          bash scripts/build-pluggable-transports.sh
 
       - name: Set up Gradle with cache
         uses: gradle/actions/setup-gradle@v4
