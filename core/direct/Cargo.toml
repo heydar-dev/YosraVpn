@@ -1,0 +1,30 @@
+# Yosra Direct integration additions.
+# Part of YosraVpn.
+# Licensed under the YosraVpn license; see LICENSE.
+# Copyright (c) 2026 YosraVpn contributors
+# SPDX-License-Identifier: Apache-2.0
+# Pre-existing and third-party authorship, rights, and licenses are preserved.
+
+[package]
+name = "yosra-direct-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "Apache-2.0"
+authors = ["YosraVpn contributors"]
+
+[lib]
+name = "Direct"
+crate-type = ["cdylib"]
+
+[dependencies]
+route_support = { package = "aether", path = "../aether", default-features = false, features = ["direct-support"] }
+tokio = { version = "1.52", features = ["net", "rt", "sync", "time"] }
+futures = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
