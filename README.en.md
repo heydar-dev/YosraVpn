@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="192" height="192" alt="YosraVpn" src="./icon.png" />
+<img width="192" height="192" alt="YosraVpn" src="./docs/logo.svg" />
 
 # YosraVpn
 
