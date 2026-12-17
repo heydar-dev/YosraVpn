@@ -83,9 +83,7 @@ The application ID is `com.yosra.vpn`. Release signing needs a `signing.properti
 ./gradlew :app:assembleRelease
 ```
 
-## Modified version and legal notice
-
-YosraVpn is a **modified version** (new user interface, name, application ID and branding) and is not the original/official release of the upstream project.
+## License
 
 This program is licensed under the **Apache License, Version 2.0**; see [`LICENSE`](./LICENSE). It is maintained collectively by **The YosraVpn Contributors**. Bundled third-party components and their licenses are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md), with the corresponding license texts preserved in `third_party/` and the component directories noted there.
 

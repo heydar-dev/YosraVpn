@@ -84,9 +84,7 @@ meek_lite با lyrebird (`liblyrebird.so`) و Conjure با کلاینت خودش
 ./gradlew :app:assembleRelease
 ```
 
-## نسخهٔ تغییریافته و اطلاعیهٔ حقوقی
-
-YosraVpn یک **نسخهٔ تغییریافته** است (رابط کاربری، نام، شناسهٔ برنامه و برند جدید) و نسخهٔ اصلی/رسمی پروژهٔ بالادستی نیست.
+## مجوز
 
 این برنامه تحت مجوز **Apache License, Version 2.0** منتشر می‌شود؛ متن کامل در فایل [`LICENSE`](./LICENSE) است و پروژه به‌صورت جمعی توسط **The YosraVpn Contributors** نگهداری می‌شود. فهرست کامپوننت‌های شخص ثالث و مجوزهایشان در [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) آمده است و متن مجوزهای اصلی آن‌ها در `third_party/` و مسیرهای ذکرشده حفظ شده است.
 
