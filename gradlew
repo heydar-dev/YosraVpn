@@ -1,7 +1,9 @@
 #!/bin/sh
 # YosraVpn: gradle-wrapper.jar is a binary carried in source-parts/; restore
 # it on first run if it is missing (fresh clone / CI).
-if [ ! -f "$(dirname "$0")/gradle/wrapper/gradle-wrapper.jar" ] && [ -d "$(dirname "$0")/source-parts" ]; then
+if [ ! -f "$(dirname "$0")/gradle/wrapper/gradle-wrapper.jar" ]; then
+  mkdir -p "$(dirname "$0")/gradle/wrapper"
+  curl -fsSL -o "$(dirname "$0")/gradle/wrapper/gradle-wrapper.jar" https://raw.githubusercontent.com/gradle/gradle/v8.9.0/gradle/wrapper/gradle-wrapper.jar || \
   (cd "$(dirname "$0")" && cat source-parts/YosraVpn-source.zip.part* > /tmp/yosra-src.zip && unzip -q -o /tmp/yosra-src.zip 'gradle/wrapper/gradle-wrapper.jar' && rm -f /tmp/yosra-src.zip) || true
 fi
 
