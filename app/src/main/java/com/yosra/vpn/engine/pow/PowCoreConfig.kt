@@ -96,7 +96,11 @@ object PowCoreConfig {
             else -> plan.masqueTransport
         })
         if (protocol == "masque" && plan.masqueTransport == "h2") {
-            put("pow_h2_sni", settings.validated().masqueH2Sni)
+            put("masque_data_check", settings.validated().masqueDataCheck)
+        put("masque_validate_secs", settings.validated().masqueValidateSecs)
+        put("h2_keepalive_secs", settings.validated().h2KeepaliveSecs)
+        put("h2_keepalive_timeout_secs", settings.validated().h2KeepaliveTimeoutSecs)
+        put("pow_h2_sni", settings.validated().masqueH2Sni)
         }
         put("obfuscation_profile", obfuscationFor(settings, protocol, plan))
         put("retry_obfuscation_profiles", true)
