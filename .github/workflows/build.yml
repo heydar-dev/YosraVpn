@@ -41,7 +41,8 @@ jobs:
             cat source-parts/YosraVpn-source.zip.part* > YosraVpn-source.zip
             sha256sum -c source-parts/YosraVpn-source.zip.sha256
             unzip -q -o YosraVpn-source.zip \
-              'app/src/main/jniLibs/*' 'app/libs/*' 'core/android-libs/*' 'icon.png'
+              'app/src/main/jniLibs/*' 'app/libs/*' 'core/android-libs/*' 'icon.png' \
+              'app/src/main/res/*' 'app/src/main/assets/*'
             rm YosraVpn-source.zip
           fi
           ls "$GITHUB_WORKSPACE" | head
