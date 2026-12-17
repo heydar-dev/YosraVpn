@@ -79,7 +79,26 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
           echo "ANDROID_HOME=$ANDROID_HOME ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
           go version
-          bash scripts/build-pluggable-transports.sh
+          # Tee to a log and, on failure, surface the tail as an annotation
+          # so the error is visible on the run page without sign-in.
+          set +e
+          bash scripts/build-pluggable-transports.sh 2>&1 | tee pt-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            tail -n 30 pt-build.log | while IFS= read -r line; do
+              echo "::error::PT build: $line"
+            done
+            exit "$status"
+          fi
+
+      - name: Free disk/memory before Gradle
+        # PT sources + Go build cache + source-parts are no longer needed;
+        # freeing them avoids disk/memory pressure during APK packaging.
+        run: |
+          df -h .; free -m || true
+          rm -rf .pt-build pt-build.log source-parts YosraVpn-source.zip
+          rm -rf "$HOME/.cache/go-build" "$HOME/go/pkg/mod" || true
+          df -h .
 
       - name: Set up Gradle with cache
         uses: gradle/actions/setup-gradle@v4
@@ -93,15 +112,41 @@ jobs:
         working-directory: ${{ env.SRC_DIR }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --stacktrace
+          set +e
+          ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --stacktrace 2>&1 | tee unit-tests.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" unit-tests.log | tail -n 30 | while IFS= read -r line; do echo "::error::Unit tests: $line"; done
+            tail -n 20 unit-tests.log | while IFS= read -r line; do echo "::error::Unit tests tail: $line"; done
+            df -h .; free -m || true
+            exit "$status"
+          fi
 
       - name: Build debug APK
         working-directory: ${{ env.SRC_DIR }}
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: |
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace 2>&1 | tee assemble-debug.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" assemble-debug.log | tail -n 30 | while IFS= read -r line; do echo "::error::Build debug APK: $line"; done
+            tail -n 20 assemble-debug.log | while IFS= read -r line; do echo "::error::Build debug APK tail: $line"; done
+            df -h .; free -m || true
+            exit "$status"
+          fi
 
       - name: Build release APK (unsigned; sign locally)
         working-directory: ${{ env.SRC_DIR }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: |
+          set +e
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --stacktrace 2>&1 | tee assemble-release.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" assemble-release.log | tail -n 30 | while IFS= read -r line; do echo "::error::Build release APK: $line"; done
+            tail -n 20 assemble-release.log | while IFS= read -r line; do echo "::error::Build release APK tail: $line"; done
+            df -h .; free -m || true
+            exit "$status"
+          fi
 
       - name: Collect APKs
         run: |
