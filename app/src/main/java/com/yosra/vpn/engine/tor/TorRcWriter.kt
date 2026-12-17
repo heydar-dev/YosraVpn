@@ -94,6 +94,11 @@ internal object TorRcWriter {
                         else -> lyrebirdPlugin != null
                     }
                 }
+                // Fail closed: bridges were requested but none can launch
+                // (plugin binary missing) — never silently run bridgeless.
+                if (launchable.isEmpty()) {
+                    error("No launchable Tor bridges: plugin binary missing for $transports")
+                }
                 if (TorTransport.WEBTUNNEL in transports && tokens.isNotEmpty()) {
                     appendLine("ClientTransportPlugin webtunnel exec ${tokens.joinToString(" ")}")
                 }

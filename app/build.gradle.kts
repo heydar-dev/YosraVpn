@@ -171,6 +171,9 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // Go PT binaries are already built with -s -w; stripping them
+            // again is slow and memory-heavy in CI (daemon OOM).
+            keepDebugSymbols += listOf("**/liblyrebird.so", "**/libconjure.so")
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

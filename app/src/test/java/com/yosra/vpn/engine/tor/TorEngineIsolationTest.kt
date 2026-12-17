@@ -493,10 +493,10 @@ class WebTunnelBridgeCatalogTest {
         val bundled = listOf(
             WebTunnelBridgeParser.parseLine(
                 "webtunnel 192.0.2.10:443 AAAAABBBBBCCCCCDDDDDEEEEEFFFFF0000011111 url=https://a.example/x",
-            )!!,
+            )!!.toTorBridge(),
             WebTunnelBridgeParser.parseLine(
                 "webtunnel 192.0.2.11:443 AAAAABBBBBCCCCCDDDDDEEEEEFFFFF0000022222 url=https://b.example/y",
-            )!!,
+            )!!.toTorBridge(),
         )
         val last = bundled[1].raw
         val merged = WebTunnelBridgeCatalog.merge("", last, bundled)
@@ -509,7 +509,7 @@ class WebTunnelBridgeCatalogTest {
         val bundled = listOf(
             WebTunnelBridgeParser.parseLine(
                 "webtunnel 192.0.2.10:443 AAAAABBBBBCCCCCDDDDDEEEEEFFFFF0000011111 url=https://a.example/x",
-            )!!,
+            )!!.toTorBridge(),
         )
         val merged = WebTunnelBridgeCatalog.merge(
             "webtunnel 192.0.2.99:443 AAAAABBBBBCCCCCDDDDDEEEEEFFFFF0000099999 url=https://mine.example/z",
