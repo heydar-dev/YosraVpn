@@ -96,6 +96,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cargo install cargo-ndk --locked
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
           for abi in arm64-v8a armeabi-v7a x86_64; do
             rm -f "app/src/main/jniLibs/$abi/libyosra.so"
