@@ -109,10 +109,6 @@ object PowCoreConfig {
         put("h2_large_windows", settings.h2LargeWindows)
         // MASQUE H2 data-plane check + keepalive tuning (core env vars,
         // set from these in apply_runtime_options).
-        put("masque_data_check", settings.validated().masqueDataCheck)
-        put("masque_validate_secs", settings.validated().masqueValidateSecs)
-        put("h2_keepalive_secs", settings.validated().h2KeepaliveSecs)
-        put("h2_keepalive_timeout_secs", settings.validated().h2KeepaliveTimeoutSecs)
         put("h2_socket_tuning", settings.h2SocketTuning)
         put("h2_speed_pick", settings.h2SpeedPick)
         put("h2_fingerprint", settings.validated().h2Fingerprint)
