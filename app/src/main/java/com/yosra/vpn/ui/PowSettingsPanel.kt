@@ -523,25 +523,9 @@ private fun PowAdvancedCard(
             list
         }
     }
-    fun secondsChoices(values: List<Int>, default: Int): List<PowMenuChoice> = values.map { secs ->
-        PowMenuChoice(
-            secs.toString(),
-            homeLtr("$secs s"),
-            if (secs == default) homeText("Default", "پیش‌فرض") else "",
-        )
-    }
-    val validateSecs = secondsChoices(
-        PowEngineSettings.MASQUE_VALIDATE_CHOICES,
-        PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS,
-    )
-    val keepaliveSecs = secondsChoices(
-        PowEngineSettings.H2_KEEPALIVE_CHOICES,
-        PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS,
-    )
-    val keepaliveTimeoutSecs = secondsChoices(
-        PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES,
-        PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
-    )
+    val validateSecs = PowEngineSettings.MASQUE_VALIDATE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "") }
+    val keepaliveSecs = PowEngineSettings.H2_KEEPALIVE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "") }
+    val keepaliveTimeoutSecs = PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "") }
     Column(
         modifier = Modifier
             .fillMaxWidth()
