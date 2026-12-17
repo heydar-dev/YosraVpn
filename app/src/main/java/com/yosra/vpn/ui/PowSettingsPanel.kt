@@ -523,6 +523,25 @@ private fun PowAdvancedCard(
             list
         }
     }
+    fun secondsChoices(values: List<Int>, default: Int): List<PowMenuChoice> = values.map { secs ->
+        PowMenuChoice(
+            secs.toString(),
+            homeLtr("$secs s"),
+            if (secs == default) homeText("Default", "پیش‌فرض") else "",
+        )
+    }
+    val validateSecs = secondsChoices(
+        PowEngineSettings.MASQUE_VALIDATE_CHOICES,
+        PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS,
+    )
+    val keepaliveSecs = secondsChoices(
+        PowEngineSettings.H2_KEEPALIVE_CHOICES,
+        PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS,
+    )
+    val keepaliveTimeoutSecs = secondsChoices(
+        PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES,
+        PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -582,6 +601,21 @@ private fun PowAdvancedCard(
                 selectedId = settings.psiphonStrategy,
                 accent = accent,
                 onSelect = { store.save(settings.copy(psiphonStrategy = it)) },
+            )
+            PowRowDivider()
+            PowSwitchRow(
+                icon = Icons.AutoMirrored.Outlined.AltRoute,
+                title = homeText(
+                    "Try other methods if chosen fails",
+                    "اگه روش انتخابی وصل نشد، بقیه رو امتحان کن",
+                ),
+                subtitle = homeText(
+                    "Chosen method first, then the rest. Auto on MASQUE H2 also falls back after its long window. Applies next connection.",
+                    "اول روش انتخابی، بعد بقیه. حالت خودکار روی MASQUE H2 هم بعد از پنجرهٔ طولانی‌اش سراغ بقیه می‌رود. از اتصال بعدی.",
+                ),
+                checked = settings.psiphonFallback,
+                accent = accent,
+                onCheckedChange = { store.save(settings.copy(psiphonFallback = it)) },
             )
             PowRowDivider()
             PowCatalogRow(accent)
@@ -650,6 +684,83 @@ private fun PowAdvancedCard(
                 onSelect = { store.save(settings.copy(masqueIpVersion = it)) },
             )
             PowRowDivider()
+            PowSniListRow(store = store, settings = settings, accent = accent)
+            PowRowDivider()
+            PowSwitchRow(
+                icon = Icons.Outlined.CheckCircle,
+                title = homeText("Check data really passes", "بررسی عبور واقعی داده"),
+                subtitle = homeText(
+                    "Before accepting a MASQUE H2 server, prove traffic flows through it. Off connects faster but may pick a dead path. Applies next connection.",
+                    "قبل از قبول سرور MASQUE H2 ثابت می‌کند داده از آن رد می‌شود. خاموش سریع‌تر وصل می‌شود ولی ممکن است مسیر مرده انتخاب شود. از اتصال بعدی.",
+                ),
+                checked = settings.masqueDataCheck,
+                accent = accent,
+                onCheckedChange = { store.save(settings.copy(masqueDataCheck = it)) },
+            )
+            PowRowDivider()
+            PowPickerRow(
+                icon = Icons.Outlined.Speed,
+                label = homeText("Data check time limit", "مهلت بررسی داده"),
+                subtitle = homeText(
+                    "How long the data check may take before trying another server",
+                    "بررسی داده چقدر طول بکشد تا سرور دیگری امتحان شود",
+                ),
+                sheetTitle = homeText("Data check time limit", "مهلت بررسی داده"),
+                choices = validateSecs,
+                selectedId = settings.masqueValidateSecs.toString(),
+                accent = accent,
+                onSelect = { id ->
+                    store.save(
+                        settings.copy(
+                            masqueValidateSecs = id.toIntOrNull()
+                                ?: PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS,
+                        ),
+                    )
+                },
+            )
+            PowRowDivider()
+            PowPickerRow(
+                icon = Icons.Outlined.Refresh,
+                label = homeText("Keepalive interval", "فاصلهٔ نگه‌داری اتصال"),
+                subtitle = homeText(
+                    "How often MASQUE H2 pings the server to keep the link alive",
+                    "MASQUE H2 هر چند وقت یک بار به سرور پینگ بزند تا اتصال زنده بماند",
+                ),
+                sheetTitle = homeText("Keepalive interval", "فاصلهٔ نگه‌داری اتصال"),
+                choices = keepaliveSecs,
+                selectedId = settings.h2KeepaliveSecs.toString(),
+                accent = accent,
+                onSelect = { id ->
+                    store.save(
+                        settings.copy(
+                            h2KeepaliveSecs = id.toIntOrNull()
+                                ?: PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS,
+                        ),
+                    )
+                },
+            )
+            PowRowDivider()
+            PowPickerRow(
+                icon = Icons.Outlined.Radar,
+                label = homeText("Keepalive reply wait", "مهلت پاسخ نگه‌داری اتصال"),
+                subtitle = homeText(
+                    "No reply within this time drops the link and rescans",
+                    "اگر در این مدت پاسخی نیاید، اتصال قطع و دوباره اسکن می‌شود",
+                ),
+                sheetTitle = homeText("Keepalive reply wait", "مهلت پاسخ نگه‌داری اتصال"),
+                choices = keepaliveTimeoutSecs,
+                selectedId = settings.h2KeepaliveTimeoutSecs.toString(),
+                accent = accent,
+                onSelect = { id ->
+                    store.save(
+                        settings.copy(
+                            h2KeepaliveTimeoutSecs = id.toIntOrNull()
+                                ?: PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
+                        ),
+                    )
+                },
+            )
+            PowRowDivider()
             PowSwitchRow(
                 icon = Icons.AutoMirrored.Outlined.AltRoute,
                 title = homeText("Two tunnels at once", "دو تونل همزمان"),
@@ -671,6 +782,99 @@ private fun PowAdvancedCard(
                 onCheckedChange = { store.save(settings.copy(logcatMirror = it)) },
             )
         }
+    }
+}
+
+/**
+ * MASQUE H2 SNI list editor: "auto" or comma-separated hostnames tried in
+ * order. The catalog picker (SNI scanner screen) still sets a single name.
+ */
+@Composable
+private fun PowSniListRow(store: PowEngineStore, settings: PowEngineSettings, accent: Color) {
+    var text by remember(settings.masqueH2Sni) { mutableStateOf(settings.masqueH2Sni) }
+    var error by remember { mutableStateOf("") }
+    val invalidText = homeText(
+        "Enter hostnames separated by commas (max 8), or auto.",
+        "نام میزبان‌ها را با ویرگول جدا کنید (حداکثر ۸ تا)، یا auto بنویسید.",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PowPad, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PowGap),
+        ) {
+            PowIconTile(Icons.Outlined.Public, accent)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    homeText("MASQUE H2 SNI list", "فهرست SNI برای MASQUE H2"),
+                    color = YosraColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    homeText(
+                        "Names tried in order, separated by commas — or auto. Applies next connection.",
+                        "نام‌ها به ترتیب امتحان می‌شوند؛ با ویرگول جدا کنید، یا auto. از اتصال بعدی اعمال می‌شود.",
+                    ),
+                    color = YosraColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    text = it.take(512)
+                    error = ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = false,
+                maxLines = 2,
+                label = { Text(homeText("SNI list", "فهرست SNI")) },
+                placeholder = { Text("auto") },
+                isError = error.isNotBlank(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent,
+                    cursorColor = accent,
+                    focusedLabelColor = accent,
+                ),
+            )
+        }
+        if (error.isNotBlank()) {
+            Text(
+                error,
+                color = YosraColors.ErrorRed,
+                fontSize = PowHintSize,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        PowButton(
+            text = homeText("Apply SNI list", "اعمال فهرست SNI"),
+            enabled = text.trim() != settings.masqueH2Sni,
+            accent = accent,
+            filled = false,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                val normalized = PowEngineSettings.normalizeMasqueH2Sni(text)
+                if (normalized == null) {
+                    error = invalidText
+                } else {
+                    error = ""
+                    text = normalized
+                    store.save(settings.copy(masqueH2Sni = normalized))
+                }
+            },
+        )
     }
 }
 

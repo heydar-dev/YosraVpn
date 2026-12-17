@@ -54,6 +54,7 @@ class TorEngineStore private constructor(context: Context) {
             .putBoolean(KEY_REDUCED_PADDING, validated.reducedPadding)
             .putBoolean(KEY_SINGLE_PROCESS, validated.singleProcess)
             .putBoolean(KEY_STAGE_TIMEOUTS, validated.stageTimeouts)
+            .putInt(KEY_BOOTSTRAP_TIMEOUT, validated.bootstrapTimeoutSecs)
             .putBoolean(KEY_WATCHDOG, validated.watchdog)
             .putBoolean(KEY_BRIDGE_REFRESH, validated.bridgeRefresh)
             .putString(KEY_BRIDGE_REFRESH_URL, validated.bridgeRefreshUrl)
@@ -128,6 +129,7 @@ class TorEngineStore private constructor(context: Context) {
         reducedPadding = prefs.getBoolean(KEY_REDUCED_PADDING, true),
         singleProcess = prefs.getBoolean(KEY_SINGLE_PROCESS, true),
         stageTimeouts = prefs.getBoolean(KEY_STAGE_TIMEOUTS, true),
+        bootstrapTimeoutSecs = prefs.getInt(KEY_BOOTSTRAP_TIMEOUT, TorEngineSettings.BOOTSTRAP_TIMEOUT_DEFAULT_SECS),
         watchdog = prefs.getBoolean(KEY_WATCHDOG, true),
         bridgeRefresh = prefs.getBoolean(KEY_BRIDGE_REFRESH, false),
         bridgeRefreshUrl = prefs.getString(KEY_BRIDGE_REFRESH_URL, "").orEmpty(),
@@ -169,6 +171,7 @@ class TorEngineStore private constructor(context: Context) {
         private const val KEY_REDUCED_PADDING = "reduced_padding"
         private const val KEY_SINGLE_PROCESS = "single_process"
         private const val KEY_STAGE_TIMEOUTS = "stage_timeouts"
+        private const val KEY_BOOTSTRAP_TIMEOUT = "bootstrap_timeout_secs"
         private const val KEY_WATCHDOG = "watchdog"
         private const val KEY_BRIDGE_REFRESH = "bridge_refresh"
         private const val KEY_BRIDGE_REFRESH_URL = "bridge_refresh_url"

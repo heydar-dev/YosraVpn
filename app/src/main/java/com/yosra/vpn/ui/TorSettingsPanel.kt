@@ -514,6 +514,18 @@ private fun TorSettingsPanel() {
                     onCheckedChange = { store.save(settings.copy(stageTimeouts = it)) },
                 )
                 PowRowDivider()
+                PowPickerRow(
+                    icon = Icons.Outlined.Timer,
+                    label = homeText("Bootstrap timeout", "مهلت اتصال اولیه"),
+                    sheetTitle = homeText("Tor bootstrap timeout", "مهلت اتصال اولیه Tor"),
+                    choices = TorEngineSettings.BOOTSTRAP_TIMEOUT_CHOICES.sorted().map { secs ->
+                        PowMenuChoice(secs.toString(), homeText("$secs seconds", "$secs ثانیه"), "")
+                    },
+                    selectedId = settings.bootstrapTimeoutSecs.toString(),
+                    accent = accent,
+                    onSelect = { id -> store.save(settings.copy(bootstrapTimeoutSecs = id.toIntOrNull() ?: 240)) },
+                )
+                PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Block,
                     title = homeText("Block UDP", "مسدود کردن UDP"),

@@ -20,7 +20,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.torproject.jni.TorService
 import kotlin.coroutines.coroutineContext
 
@@ -36,6 +35,7 @@ class TorDaemon(context: Context) {
     @Volatile private var lastSettings: TorEngineSettings = TorEngineSettings.DEFAULT
     @Volatile private var verifyNext = true
     @Volatile var lastStartWasCold: Boolean = true
+    @Volatile private var lastTransportIds: List<String> = emptyList()
         private set
 
     /** True when the previous start failed: run --verify-config before the next one. */
@@ -90,6 +90,7 @@ class TorDaemon(context: Context) {
         if (!isRunning() || lines == null) return@withContext false
         val torrcLines = bridges.map { it.torrcLine().removePrefix("Bridge ").trim() }
         if (!TorControlClient.setBridges(lastControlPort, lastControlSocket, torrcLines)) return@withContext false
+        lastTransportIds = bridges.map { it.transport.id }
         AppLogRepository.info(LogSource.TOR, "Swapped ${bridges.size} bridge(s) via control port (no restart)")
         lines.clear()
         try {
@@ -115,6 +116,7 @@ class TorDaemon(context: Context) {
     ) = withContext(Dispatchers.IO) {
         stop()
         lastSettings = settings.validated()
+        lastTransportIds = bridges.map { it.transport.id }
         if (bridges.isNotEmpty()) {
             TorLiveFlow.start(TorFlowStageId.ARCH)
             try {
@@ -526,7 +528,7 @@ class TorDaemon(context: Context) {
         daemonAlive: () -> Boolean,
     ) {
         withContext(Dispatchers.IO) {
-            withTimeout(timeoutMs) {
+            run {
                 val stdout = processStdout?.let { BufferedReader(InputStreamReader(it.inputStream)) }
                 val recent = ArrayDeque<String>()
                 var lastPercent = 0
@@ -539,7 +541,7 @@ class TorDaemon(context: Context) {
                 val ptCrashes = PtCrashCounter()
                 var ptDeaths = 0
                 TorLiveFlow.newAttempt()
-                TorLiveFlow.start(TorFlowStageId.PT, "webtunnel", listOf("cache" to if (coldStart) "cold" else "warm"))
+                TorLiveFlow.start(TorFlowStageId.PT, TorBootstrapWatch.transportLabel(lastTransportIds).lowercase(), listOf("cache" to if (coldStart) "cold" else "warm"))
                 TorLiveFlow.fact(TorFlowStageId.DIRECTORY, "cache", if (coldStart) "cold (download)" else "warm (on disk)")
                 try {
                     while (true) {
@@ -564,7 +566,7 @@ class TorDaemon(context: Context) {
                         }
                         if (ptCrashes.record(line, System.currentTimeMillis()) && !reachedHandshake) {
                             throw TorPtCrashLoopException(
-                                "WebTunnel plugin keeps crashing (${PtCrashCounter.LIMIT}x in " +
+                                "${TorBootstrapWatch.transportLabel(lastTransportIds)} plugin keeps crashing (${PtCrashCounter.LIMIT}x in " +
                                     "${PtCrashCounter.WINDOW_MS / 1000}s): ${sanitize(line)}",
                             )
                         }
@@ -595,7 +597,7 @@ class TorDaemon(context: Context) {
                             )
                             if (percent >= 100) {
                                 waitForSocks(settings.daemonSocksPort)
-                                return@withTimeout
+                                return@run
                             }
                         }
                         line = logLines.poll() ?: if (stdout?.ready() == true) stdout.readLine() else null
@@ -624,7 +626,7 @@ class TorDaemon(context: Context) {
                         )
                         if (controlPercent >= 100) {
                             waitForSocks(settings.daemonSocksPort)
-                            return@withTimeout
+                            return@run
                         }
                     }
                     if (!daemonAlive() && lastPercent < 100) {
@@ -662,7 +664,18 @@ class TorDaemon(context: Context) {
                     if (stalled) {
                         error(
                             lastProblem.ifBlank {
-                                "Tor stuck at $lastPercent%. WebTunnel bridge is not completing the circuit."
+                                "Tor stuck at $lastPercent%. ${TorBootstrapWatch.transportLabel(lastTransportIds)} bridge is not completing the circuit."
+                            },
+                        )
+                    }
+                    val capMs = TorBootstrapWatch.capMs(timeoutMs, settings.validated().bootstrapTimeoutSecs, lastTransportIds)
+                    val deadline = TorBootstrapWatch.extendedDeadlineMs(startedAt, timeoutMs, capMs, lastChangeAt)
+                    if (System.currentTimeMillis() >= deadline) {
+                        error(
+                            lastProblem.ifBlank {
+                                "Tor bootstrap timed out at $lastPercent% after " +
+                                    "${(System.currentTimeMillis() - startedAt) / 1000}s " +
+                                    "(${TorBootstrapWatch.transportLabel(lastTransportIds)}, cap ${capMs / 1000}s)"
                             },
                         )
                     }

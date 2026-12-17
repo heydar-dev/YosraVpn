@@ -146,25 +146,59 @@ internal object PowPsiphonProtocols {
         },
     )
 
+    /** Every manual method, in the order fallbacks are tried after the chosen one. */
+    val MANUAL_METHODS = listOf("A", "F", "U", "S")
+
+    private fun manualStrategy(direct: Boolean, selection: String, manual: Boolean): PowPsiphonStrategy {
+        val existing = ladder(direct)
+        return when (selection) {
+            "A", "F" -> existing.first { it.name == selection }.copy(manual = manual)
+            else -> {
+                val protocols = if (selection == "U") {
+                    listOf("UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH", "UNFRONTED-MEEK-SESSION-TICKET-OSSH")
+                } else {
+                    listOf("SHADOWSOCKS-OSSH")
+                }
+                val label = if (selection == "U") "Unfronted Meek" else "Shadowsocks"
+                PowPsiphonStrategy(selection, label, 40, protocols, manual = manual) { config ->
+                    config.put("LimitTunnelProtocols", JSONArray(protocols))
+                }
+            }
+        }
+    }
+
+    /**
+     * With [fallback] on (the default), a manual method is tried first and
+     * the remaining methods follow if it fails, instead of the connect
+     * ending on that one method's timeout. Only the chosen method keeps
+     * `manual = true` (DisableTactics hard boundary); fallback attempts let
+     * tactics widen their protocol limits, which only helps them connect.
+     * Auto behind MASQUE H2 keeps the long native window first, then the
+     * fronted (A) and light (F) methods with their normal, much shorter
+     * timeouts. The coordinator already walks the whole ladder on failure.
+     */
     fun selectedLadder(
         direct: Boolean,
         selection: String,
         masqueH2: Boolean = false,
+        fallback: Boolean = true,
     ): List<PowPsiphonStrategy> {
         // Tunnel-core filters out protocols that it cannot dial through SOCKS.
         // Keep one establish window so it can advance through its candidates.
-        if (!direct && masqueH2 && selection == "auto") return masqueH2Auto
-        val existing = ladder(direct)
-        val protocols = when (selection) {
-            "A", "F" -> return listOf(existing.first { it.name == selection }.copy(manual = true))
-            "U" -> listOf("UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH", "UNFRONTED-MEEK-SESSION-TICKET-OSSH")
-            "S" -> listOf("SHADOWSOCKS-OSSH")
-            else -> return existing
+        if (!direct && masqueH2 && selection == "auto") {
+            if (!fallback) return masqueH2Auto
+            val existing = ladder(direct)
+            return masqueH2Auto + listOf(
+                existing.first { it.name == "A" },
+                existing.first { it.name == "F" },
+            )
         }
-        val label = if (selection == "U") "Unfronted Meek" else "Shadowsocks"
-        return listOf(PowPsiphonStrategy(selection, label, 40, protocols, manual = true) { config ->
-            config.put("LimitTunnelProtocols", JSONArray(protocols))
-        })
+        if (selection !in MANUAL_METHODS) return ladder(direct)
+        val chosen = manualStrategy(direct, selection, manual = true)
+        if (!fallback) return listOf(chosen)
+        val rest = MANUAL_METHODS.filter { it != selection }
+            .map { manualStrategy(direct, it, manual = false) }
+        return listOf(chosen) + rest
     }
 
     fun signature(): String = LADDER.joinToString(",") { it.name }

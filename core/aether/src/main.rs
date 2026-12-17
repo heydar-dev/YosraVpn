@@ -105,6 +105,15 @@ pub struct StartOptions {
     pub h2_socket_tuning: bool,
     /// HTTP/2: race the top saved clean addresses and keep the quickest.
     pub h2_speed_pick: bool,
+    /// MASQUE H2: prove the data plane carries traffic before accepting a
+    /// peer (`AETHER_MASQUE_NO_DATA_CHECK` when off).
+    pub masque_data_check: bool,
+    /// MASQUE H2 data-plane validation budget, seconds (`AETHER_MASQUE_VALIDATE_SECS`).
+    pub masque_validate_secs: u64,
+    /// HTTP/2 PING keepalive interval, seconds (`AETHER_MASQUE_H2_KEEPALIVE_SECS`).
+    pub h2_keepalive_secs: u64,
+    /// HTTP/2 keepalive PONG wait, seconds (`AETHER_MASQUE_H2_KEEPALIVE_TIMEOUT_SECS`).
+    pub h2_keepalive_timeout_secs: u64,
     /// Android owns the outer-protocol ladder. One failed hunt must return so
     /// Kotlin can try the next transport instead of sleeping inside a rescan loop
     /// until the app kills the process.
@@ -242,6 +251,10 @@ impl StartOptions {
             h2_large_windows: true,
             h2_socket_tuning: true,
             h2_speed_pick: true,
+            masque_data_check: true,
+            masque_validate_secs: 10,
+            h2_keepalive_secs: 15,
+            h2_keepalive_timeout_secs: 20,
             h2_tls_fingerprint: "default".into(),
             ip_scan_strict: false,
         }
@@ -323,6 +336,20 @@ pub async fn run_cli() -> Result<()> {
     options.h2_socket_tuning = h2_flag("AETHER_MASQUE_H2_SOCKET_TUNING");
     options.h2_speed_pick = h2_flag("AETHER_MASQUE_H2_SPEED_PICK");
     options.h2_tls_fingerprint = std::env::var("AETHER_MASQUE_H2_FINGERPRINT").unwrap_or_else(|_| "default".into());
+    // Same for the MASQUE data-check / keepalive knobs: read the CLI env
+    // into the options so apply_runtime_options writes back the same values
+    // instead of clobbering them with defaults.
+    options.masque_data_check = std::env::var_os("AETHER_MASQUE_NO_DATA_CHECK").is_none();
+    let env_secs = |key: &str, default: u64| {
+        std::env::var(key)
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(default)
+    };
+    options.masque_validate_secs = env_secs("AETHER_MASQUE_VALIDATE_SECS", 10);
+    options.h2_keepalive_secs = env_secs("AETHER_MASQUE_H2_KEEPALIVE_SECS", 15);
+    options.h2_keepalive_timeout_secs = env_secs("AETHER_MASQUE_H2_KEEPALIVE_TIMEOUT_SECS", 20);
     options.endpoint_discovery =
         EndpointDiscovery::parse(&std::env::var("AETHER_DISCOVERY").unwrap_or_default());
     options.scan_once = std::env::var("AETHER_SCAN_ONCE").is_ok_and(|v| {
@@ -476,6 +503,25 @@ pub fn apply_runtime_options(options: &StartOptions) {
         std::env::set_var(key, if on { "1" } else { "0" });
     }
     masque_h2::set_tls_fingerprint(&options.h2_tls_fingerprint);
+    // MASQUE H2 data-plane check + keepalive: masque_h2.rs reads these env
+    // vars at connect time. Presence of NO_DATA_CHECK disables the check.
+    if options.masque_data_check {
+        std::env::remove_var("AETHER_MASQUE_NO_DATA_CHECK");
+    } else {
+        std::env::set_var("AETHER_MASQUE_NO_DATA_CHECK", "1");
+    }
+    std::env::set_var(
+        "AETHER_MASQUE_VALIDATE_SECS",
+        options.masque_validate_secs.clamp(3, 60).to_string(),
+    );
+    std::env::set_var(
+        "AETHER_MASQUE_H2_KEEPALIVE_SECS",
+        options.h2_keepalive_secs.clamp(3, 120).to_string(),
+    );
+    std::env::set_var(
+        "AETHER_MASQUE_H2_KEEPALIVE_TIMEOUT_SECS",
+        options.h2_keepalive_timeout_secs.clamp(3, 120).to_string(),
+    );
     match options.api_camo.trim() {
         "auto" | "ech" | "fragment" | "external" | "doh" | "relay" | "oob" => {
             std::env::set_var("AETHER_API_CAMO", options.api_camo.trim())
@@ -1290,24 +1336,48 @@ fn use_aether_consumer_h2_pool(options: &StartOptions) -> bool {
 
 pub(crate) const POW_H2_SERVICE_SNI: &str = "consumer-masque.cloudflareclient.com";
 
+/// SNI names tried for the MASQUE H2 ClientHello, in order. `auto` is the
+/// built-in Cloudflare-fronted set; anything else is one hostname or a
+/// comma-separated list (deduped, capped at 8, mirroring the Kotlin side).
 fn pow_h2_snis(raw: &str) -> Result<Vec<String>> {
-    let raw = raw.trim();
-    let name = raw.strip_suffix('.').unwrap_or(raw).to_ascii_lowercase();
-    if name == "auto" {
-        return Ok(["chatgpt.com", POW_H2_SERVICE_SNI].map(str::to_owned).into());
+    let tokens: Vec<String> = raw
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .map(|token| token.trim().strip_suffix('.').unwrap_or(token.trim()).to_ascii_lowercase())
+        .filter(|token| !token.is_empty())
+        .collect();
+    if tokens.len() == 1 && tokens[0] == "auto" {
+        return Ok(["chatgpt.com", "cdnjs.cloudflare.com", POW_H2_SERVICE_SNI]
+            .map(str::to_owned)
+            .into());
     }
-    let valid = name.len() <= 253 && name.rsplit_once('.').is_some_and(|(_, last)| {
-        last.bytes().any(|byte| byte.is_ascii_alphabetic())
-    }) && name.split('.').all(|part| {
-        !part.is_empty() && part.len() <= 63
-            && !part.starts_with('-') && !part.ends_with('-')
-            && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    });
-    if valid {
-        Ok(vec![name])
-    } else {
-        Err(AetherError::Other("MASQUE H2 SNI must be a DNS hostname".into()))
+    let valid_name = |name: &str| {
+        name.len() <= 253
+            && name.rsplit_once('.').is_some_and(|(_, last)| {
+                last.bytes().any(|byte| byte.is_ascii_alphabetic())
+            })
+            && name.split('.').all(|part| {
+                !part.is_empty()
+                    && part.len() <= 63
+                    && !part.starts_with('-')
+                    && !part.ends_with('-')
+                    && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+    };
+    if tokens.is_empty() || !tokens.iter().all(|name| valid_name(name)) {
+        return Err(AetherError::Other(
+            "MASQUE H2 SNI must be a DNS hostname or comma-separated list".into(),
+        ));
     }
+    let mut names: Vec<String> = Vec::new();
+    for name in tokens {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+        if names.len() == 8 {
+            break;
+        }
+    }
+    Ok(names)
 }
 
 fn pow_h2_network(options: &StartOptions) -> Option<&str> {
@@ -4717,10 +4787,24 @@ mod tests {
     fn pow_h2_auto_uses_alternatives_and_validates_manual_names() {
         assert_eq!(
             pow_h2_snis("auto").unwrap(),
-            ["chatgpt.com", "consumer-masque.cloudflareclient.com"]
+            ["chatgpt.com", "cdnjs.cloudflare.com", "consumer-masque.cloudflareclient.com"]
         );
         assert_eq!(pow_h2_snis(" CDNJS.Cloudflare.COM. ").unwrap(), ["cdnjs.cloudflare.com"]);
         for invalid in ["", "*.example.com", "192.0.2.1", "https://example.com", "bad..example.com", "bad\\.example.com", "-bad.example.com"] {
+            assert!(pow_h2_snis(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn pow_h2_sni_list_is_normalized_deduped_and_capped() {
+        assert_eq!(
+            pow_h2_snis("ChatGPT.com, cdnjs.cloudflare.com.,chatgpt.com").unwrap(),
+            ["chatgpt.com", "cdnjs.cloudflare.com"]
+        );
+        let many = (1..=10).map(|i| format!("h{i}.example.com")).collect::<Vec<_>>().join(",");
+        assert_eq!(pow_h2_snis(&many).unwrap().len(), 8);
+        // "auto" only stands alone; one bad entry rejects the whole list.
+        for invalid in ["auto,chatgpt.com", "chatgpt.com,*.example.com", "chatgpt.com,,192.0.2.1"] {
             assert!(pow_h2_snis(invalid).is_err(), "{invalid}");
         }
     }

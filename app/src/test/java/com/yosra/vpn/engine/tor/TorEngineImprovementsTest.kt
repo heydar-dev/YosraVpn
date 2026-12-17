@@ -161,3 +161,30 @@ class TorEngineImprovementsTest {
         assertTrue(TorBridgeRefresh.due(0L, TorBridgeRefresh.INTERVAL_MS))
     }
 }
+class TorBootstrapTimeoutTest {
+    @org.junit.Test fun nonWebTunnelCapIsLonger() {
+        org.junit.Assert.assertEquals(240_000L, TorBootstrapWatch.capMs(90_000, 90, listOf("obfs4")))
+        org.junit.Assert.assertEquals(90_000L, TorBootstrapWatch.capMs(90_000, 90, listOf("webtunnel")))
+        org.junit.Assert.assertEquals(360_000L, TorBootstrapWatch.capMs(90_000, 360, listOf("webtunnel")))
+    }
+    @org.junit.Test fun deadlineExtendsWithProgressButNotPastCap() {
+        // progress at 80s extends 90s window to 170s
+        org.junit.Assert.assertEquals(170_000L, TorBootstrapWatch.extendedDeadlineMs(0, 90_000, 240_000, 80_000))
+        // progress at 200s capped at 240s
+        org.junit.Assert.assertEquals(240_000L, TorBootstrapWatch.extendedDeadlineMs(0, 90_000, 240_000, 200_000))
+        // no progress: base window
+        org.junit.Assert.assertEquals(90_000L, TorBootstrapWatch.extendedDeadlineMs(0, 90_000, 240_000, 0))
+    }
+    @org.junit.Test fun transportLabelAndDirectoryStall() {
+        org.junit.Assert.assertEquals("obfs4", TorBootstrapWatch.transportLabel(listOf("obfs4", "obfs4")))
+        org.junit.Assert.assertEquals("WebTunnel", TorBootstrapWatch.transportLabel(listOf("webtunnel")))
+        org.junit.Assert.assertEquals(
+            TorBootstrapWatch.DIRECTORY_STALL_MS,
+            TorBootstrapWatch.stallBudgetMs(25, reachedHandshake = true, coldStart = true),
+        )
+    }
+    @org.junit.Test fun settingValidated() {
+        org.junit.Assert.assertEquals(240, TorEngineSettings(bootstrapTimeoutSecs = 999).validated().bootstrapTimeoutSecs)
+        org.junit.Assert.assertEquals(360, TorEngineSettings(bootstrapTimeoutSecs = 360).validated().bootstrapTimeoutSecs)
+    }
+}

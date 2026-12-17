@@ -171,6 +171,30 @@ struct NativeStartOptions {
     /// `ip_scan` is the user's IP setting rather than the recipe's choice.
     #[serde(default)]
     ip_scan_strict: bool,
+    /// MASQUE H2 data-plane check. Missing = on (the old behaviour).
+    #[serde(default = "default_true")]
+    masque_data_check: bool,
+    /// Data-plane validation budget, seconds. Missing = 10 (core default).
+    #[serde(default = "default_validate_secs")]
+    masque_validate_secs: u64,
+    /// HTTP/2 PING keepalive interval, seconds. Missing = 15.
+    #[serde(default = "default_keepalive_secs")]
+    h2_keepalive_secs: u64,
+    /// HTTP/2 keepalive PONG wait, seconds. Missing = 20.
+    #[serde(default = "default_keepalive_timeout_secs")]
+    h2_keepalive_timeout_secs: u64,
+}
+
+fn default_validate_secs() -> u64 {
+    10
+}
+
+fn default_keepalive_secs() -> u64 {
+    15
+}
+
+fn default_keepalive_timeout_secs() -> u64 {
+    20
 }
 
 impl Default for NativeStartOptions {
@@ -226,6 +250,10 @@ impl Default for NativeStartOptions {
             h2_speed_pick: true,
             h2_fingerprint: None,
             ip_scan_strict: false,
+            masque_data_check: true,
+            masque_validate_secs: default_validate_secs(),
+            h2_keepalive_secs: default_keepalive_secs(),
+            h2_keepalive_timeout_secs: default_keepalive_timeout_secs(),
         }
     }
 }
@@ -307,6 +335,10 @@ impl TryFrom<NativeStartOptions> for StartOptions {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "default".into());
         options.ip_scan_strict = value.ip_scan_strict;
+        options.masque_data_check = value.masque_data_check;
+        options.masque_validate_secs = value.masque_validate_secs.clamp(3, 60);
+        options.h2_keepalive_secs = value.h2_keepalive_secs.clamp(3, 120);
+        options.h2_keepalive_timeout_secs = value.h2_keepalive_timeout_secs.clamp(3, 120);
         options.http_proxy = match value.http_proxy.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(raw) => Some(parse_address("http_proxy", raw)?),

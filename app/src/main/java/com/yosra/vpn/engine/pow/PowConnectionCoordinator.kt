@@ -1304,7 +1304,13 @@ class PowConnectionCoordinator(
                 coroutineContext.ensureActive()
                 if (connected == true && canUseInnerPath(path)) {
                     if (currentSettings.psiphonStrategy != "auto") {
-                        AppLogRepository.info(LogSource.POW, "Manual method ${currentSettings.psiphonStrategy} established in ${SystemClock.elapsedRealtime() - attemptStarted}ms")
+                        val won = activeLadder().getOrNull(ladderIndex)?.name ?: currentSettings.psiphonStrategy
+                        val via = if (won == currentSettings.psiphonStrategy) {
+                            "Manual method $won"
+                        } else {
+                            "Manual method ${currentSettings.psiphonStrategy} fell back to $won, which"
+                        }
+                        AppLogRepository.info(LogSource.POW, "$via established in ${SystemClock.elapsedRealtime() - attemptStarted}ms")
                     }
                     publishPsiphonConnected()
                     accepted = true
@@ -1360,7 +1366,12 @@ class PowConnectionCoordinator(
         ladderAttempts += 1
         if (ladderAttempts >= ladder.size) {
             if (currentSettings.psiphonStrategy != "auto") {
-                error("Psiphon method ${currentSettings.psiphonStrategy}: no tunnel established within its attempt budget")
+                val tried = if (currentSettings.psiphonFallback) {
+                    "method ${currentSettings.psiphonStrategy} and its fallbacks"
+                } else {
+                    "method ${currentSettings.psiphonStrategy}"
+                }
+                error("Psiphon $tried: no tunnel established within its attempt budget")
             }
             error("Could not connect on this carrier. Try Wi-Fi or another SIM.")
         }
@@ -1417,6 +1428,10 @@ class PowConnectionCoordinator(
 
     private fun recordLadderWinner() {
         if (startupSelecting || warpOnly || currentSettings.psiphonStrategy != "auto") return
+        // The auto+H2 ladder (native, A, F) is not the F/A ladder the
+        // remembered index describes; saving its index would start the
+        // other ladder (or this one) at the wrong strategy.
+        if (usesMasqueH2()) return
         if (activeLadder().size == 1) return
         val winner = winnerIndex()
         val shape = PowPsiphonProtocols.signature(directPsiphon)
@@ -1428,7 +1443,12 @@ class PowConnectionCoordinator(
     private fun usesMasqueH2(): Boolean = !directPsiphon && lastOuterProtocol == "masque" && wonTransport == "h2"
 
     private fun activeLadder(): List<PowPsiphonStrategy> =
-        PowPsiphonProtocols.selectedLadder(directPsiphon, currentSettings.psiphonStrategy, masqueH2 = usesMasqueH2())
+        PowPsiphonProtocols.selectedLadder(
+            directPsiphon,
+            currentSettings.psiphonStrategy,
+            masqueH2 = usesMasqueH2(),
+            fallback = currentSettings.psiphonFallback,
+        )
 
     // RTTs are kept per leg: "c" behind WARP, "d" direct.
     private fun rttKey(strategy: String): String = (if (directPsiphon) "d" else "c") + strategy
@@ -1436,6 +1456,9 @@ class PowConnectionCoordinator(
     /** Remembered winner for this network, or the lower-RTT strategy when both were measured. */
     private fun rememberedLadderStart(): Int {
         if (currentSettings.psiphonStrategy != "auto") return 0
+        // Auto behind MASQUE H2 always starts with the native window; the
+        // remembered F/A index must not skip it for a fallback method.
+        if (usesMasqueH2()) return 0
         val ladder = activeLadder()
         if (ladder.size == 1) return 0
         val remembered = store.rememberedStrategyIndex(PowPsiphonProtocols.signature(directPsiphon), ladder.size)
@@ -1447,6 +1470,7 @@ class PowConnectionCoordinator(
     private fun recordStrategyRtt(rttMs: Long) {
         if (currentSettings.psiphonStrategy != "auto" || rttMs <= 0L || warpOnly || !innerReady) return
         val strategy = activeLadder().getOrNull(winnerIndex()) ?: return
+        if (strategy.name == "native") return
         store.saveStrategyRtt(rttKey(strategy.name), rttMs)
     }
 

@@ -23,6 +23,8 @@ data class TorEngineSettings(
     val singleProcess: Boolean = true,
     /** Stage-specific bootstrap deadlines (handshake / directory). */
     val stageTimeouts: Boolean = true,
+    /** Max seconds for one bootstrap attempt while progress continues. */
+    val bootstrapTimeoutSecs: Int = BOOTSTRAP_TIMEOUT_DEFAULT_SECS,
     /** 60 s SOCKS check while the screen is on, SIGNAL ACTIVE on network change. */
     val watchdog: Boolean = true,
     /** Once a day, fetch fresh bridges (all transports) through Tor itself. */
@@ -65,6 +67,7 @@ data class TorEngineSettings(
         exitCountryCode = TorExitCountry.normalize(exitCountryCode),
         bridgeRefreshUrl = bridgeRefreshUrl.trim(),
         tunMtu = if (tunMtu in MTU_CHOICES) tunMtu else 0,
+        bootstrapTimeoutSecs = if (bootstrapTimeoutSecs in BOOTSTRAP_TIMEOUT_CHOICES) bootstrapTimeoutSecs else BOOTSTRAP_TIMEOUT_DEFAULT_SECS,
     )
 
     companion object {
@@ -79,5 +82,7 @@ data class TorEngineSettings(
         val BRIDGE_TRANSPORTS = TorBridgeTransportSelection.CHOICES
         val DEFAULT = TorEngineSettings()
         val MTU_CHOICES = setOf(1280, 1350, 1400)
+        const val BOOTSTRAP_TIMEOUT_DEFAULT_SECS = 240
+        val BOOTSTRAP_TIMEOUT_CHOICES = setOf(90, 150, 240, 360)
     }
 }

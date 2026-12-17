@@ -46,7 +46,19 @@ class PowEngineStore private constructor(context: Context) {
 
     init {
         if (!prefs.contains(KEY_MASQUE_H2_SNI)) {
-            prefs.edit().putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_CHATGPT).apply()
+            prefs.edit().putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO).apply()
+        }
+        if (!prefs.getBoolean(KEY_MASQUE_SNI_AUTO_MIGRATION, false)) {
+            // One-time: the old default was the single chatgpt.com SNI. Move
+            // exactly that stored value to "auto" (the core then tries
+            // chatgpt.com first, then the other Cloudflare-fronted names).
+            // A name picked by hand afterwards is left alone, because this
+            // flag is already set by then.
+            val edit = prefs.edit().putBoolean(KEY_MASQUE_SNI_AUTO_MIGRATION, true)
+            if (prefs.getString(KEY_MASQUE_H2_SNI, null) == PowEngineSettings.MASQUE_SNI_CHATGPT) {
+                edit.putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO)
+            }
+            edit.apply()
         }
         // Toggles removed: force seamless/H2 speed features on for everyone.
         if (!prefs.getBoolean(KEY_ADV_ALWAYS_ON_MIGRATION, false)) {
@@ -130,6 +142,7 @@ class PowEngineStore private constructor(context: Context) {
             .putBoolean(KEY_H2_SOCKET_TUNING, true)
             .putBoolean(KEY_H2_SPEED_PICK, true)
             .putString(KEY_PSIPHON_STRATEGY, validated.psiphonStrategy)
+            .putBoolean(KEY_PSIPHON_FALLBACK, validated.psiphonFallback)
             .putBoolean(KEY_STARTUP_SPEED_TEST, validated.startupSpeedTest)
             .putString(KEY_H2_OBFUSCATION, validated.h2Obfuscation)
             .putInt(KEY_TUN_MTU, validated.tunMtu)
@@ -138,6 +151,10 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_H2_FINGERPRINT, validated.h2Fingerprint)
             .putString(KEY_MASQUE_IP_VERSION, validated.masqueIpVersion)
             .putString(KEY_MASQUE_H2_SNI, validated.masqueH2Sni)
+            .putBoolean(KEY_MASQUE_DATA_CHECK, validated.masqueDataCheck)
+            .putInt(KEY_MASQUE_VALIDATE_SECS, validated.masqueValidateSecs)
+            .putInt(KEY_H2_KEEPALIVE_SECS, validated.h2KeepaliveSecs)
+            .putInt(KEY_H2_KEEPALIVE_TIMEOUT_SECS, validated.h2KeepaliveTimeoutSecs)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -251,6 +268,7 @@ class PowEngineStore private constructor(context: Context) {
         h2SocketTuning = true, // always on (UI toggle removed)
         h2SpeedPick = true, // always on (UI toggle removed)
         psiphonStrategy = prefs.getString(KEY_PSIPHON_STRATEGY, "auto").orEmpty(),
+        psiphonFallback = prefs.getBoolean(KEY_PSIPHON_FALLBACK, true),
         startupSpeedTest = prefs.getBoolean(KEY_STARTUP_SPEED_TEST, false),
         h2Obfuscation = prefs.getString(KEY_H2_OBFUSCATION, PowEngineSettings.H2_OBFS_UNCHANGED).orEmpty(),
         tunMtu = prefs.getInt(KEY_TUN_MTU, PowEngineSettings.TUN_MTU_DEFAULT),
@@ -258,7 +276,17 @@ class PowEngineStore private constructor(context: Context) {
         socketProtectEnabled = prefs.getBoolean(KEY_SOCKET_PROTECT, true),
         h2Fingerprint = prefs.getString(KEY_H2_FINGERPRINT, PowEngineSettings.H2_FP_DEFAULT).orEmpty(),
         masqueIpVersion = prefs.getString(KEY_MASQUE_IP_VERSION, PowEngineSettings.MASQUE_IP_AUTO).orEmpty(),
-        masqueH2Sni = prefs.getString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_CHATGPT).orEmpty(),
+        masqueH2Sni = prefs.getString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO).orEmpty(),
+        masqueDataCheck = prefs.getBoolean(KEY_MASQUE_DATA_CHECK, true),
+        masqueValidateSecs = prefs.getInt(
+            KEY_MASQUE_VALIDATE_SECS,
+            PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS,
+        ),
+        h2KeepaliveSecs = prefs.getInt(KEY_H2_KEEPALIVE_SECS, PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS),
+        h2KeepaliveTimeoutSecs = prefs.getInt(
+            KEY_H2_KEEPALIVE_TIMEOUT_SECS,
+            PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
+        ),
     ).validated()
 
     private fun readLastConnect(): PowLastConnect {
@@ -301,6 +329,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_H2_SOCKET_TUNING = "adv_h2_socket_tuning"
         private const val KEY_H2_SPEED_PICK = "adv_h2_speed_pick"
         private const val KEY_PSIPHON_STRATEGY = "psiphon_connection_strategy"
+        private const val KEY_PSIPHON_FALLBACK = "psiphon_fallback"
         private const val KEY_STARTUP_SPEED_TEST = "adv_startup_speed_test"
         private const val KEY_H2_OBFUSCATION = "adv_h2_obfuscation"
         private const val KEY_TUN_MTU = "adv_tun_mtu"
@@ -311,6 +340,11 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_H2_FINGERPRINT = "adv_h2_fingerprint"
         private const val KEY_MASQUE_IP_VERSION = "adv_masque_ip_version"
         private const val KEY_MASQUE_H2_SNI = "adv_masque_h2_sni"
+        private const val KEY_MASQUE_SNI_AUTO_MIGRATION = "masque_sni_auto_v1"
+        private const val KEY_MASQUE_DATA_CHECK = "adv_masque_data_check"
+        private const val KEY_MASQUE_VALIDATE_SECS = "adv_masque_validate_secs"
+        private const val KEY_H2_KEEPALIVE_SECS = "adv_h2_keepalive_secs"
+        private const val KEY_H2_KEEPALIVE_TIMEOUT_SECS = "adv_h2_keepalive_timeout_secs"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"

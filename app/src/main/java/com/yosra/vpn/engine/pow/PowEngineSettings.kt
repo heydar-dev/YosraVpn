@@ -26,6 +26,8 @@ data class PowEngineSettings(
     val h2SpeedPick: Boolean = true,
     /** Optional real-download comparison, only before MASQUE H2 + Psiphon connects. */
     val psiphonStrategy: String = "auto",
+    /** Manual method first, then the remaining methods if it fails (auto+H2: native, then A, F). */
+    val psiphonFallback: Boolean = true,
     val startupSpeedTest: Boolean = false,
     val h2Obfuscation: String = H2_OBFS_UNCHANGED,
     val tunMtu: Int = TUN_MTU_DEFAULT,
@@ -36,7 +38,16 @@ data class PowEngineSettings(
     val h2Fingerprint: String = H2_FP_DEFAULT,
     /** MASQUE IP family: "auto" = the recipe decides (old behaviour), else v4 / v6 / both. */
     val masqueIpVersion: String = MASQUE_IP_AUTO,
-    val masqueH2Sni: String = MASQUE_SNI_CHATGPT,
+    /** "auto", one hostname, or a comma-separated hostname list (max [MASQUE_SNI_MAX]). */
+    val masqueH2Sni: String = MASQUE_SNI_AUTO,
+    /** Prove the MASQUE H2 data plane carries traffic before accepting a peer. */
+    val masqueDataCheck: Boolean = true,
+    /** Seconds the data-plane check may take (core default 10). */
+    val masqueValidateSecs: Int = MASQUE_VALIDATE_DEFAULT_SECS,
+    /** HTTP/2 PING keepalive interval in seconds (core default 15). */
+    val h2KeepaliveSecs: Int = H2_KEEPALIVE_DEFAULT_SECS,
+    /** Seconds to wait for the keepalive PONG before dropping the session (core default 20). */
+    val h2KeepaliveTimeoutSecs: Int = H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
 ) {
     fun validated(): PowEngineSettings = validatedRaw().let { it.copy(chainPsiphon = it.exitMode != EXIT_WARP) }
 
@@ -66,7 +77,12 @@ data class PowEngineSettings(
             h2FragmentMode = h2FragmentMode.trim().lowercase().let { if (it in H2_FRAG_CHOICES) it else H2_FRAG_AUTO },
             h2Fingerprint = h2Fingerprint.trim().lowercase().let { if (it in H2_FP_CHOICES) it else H2_FP_DEFAULT },
             masqueIpVersion = masqueIpVersion.trim().lowercase().let { if (it in MASQUE_IP_CHOICES) it else MASQUE_IP_AUTO },
-            masqueH2Sni = normalizeMasqueH2Sni(masqueH2Sni) ?: MASQUE_SNI_CHATGPT,
+            masqueH2Sni = normalizeMasqueH2Sni(masqueH2Sni) ?: MASQUE_SNI_AUTO,
+            masqueValidateSecs = snapToChoice(masqueValidateSecs, MASQUE_VALIDATE_CHOICES),
+            h2KeepaliveSecs = snapToChoice(h2KeepaliveSecs, H2_KEEPALIVE_CHOICES),
+            // Any interval/timeout combination is allowed; the choice list
+            // already keeps the timeout at 5s or more (>= the 3s floor).
+            h2KeepaliveTimeoutSecs = snapToChoice(h2KeepaliveTimeoutSecs, H2_KEEPALIVE_TIMEOUT_CHOICES),
             // Always on — toggles removed from UI; ignore any old off prefs.
             ghostHandover = true,
             h2LargeWindows = true,
@@ -99,10 +115,34 @@ data class PowEngineSettings(
         const val MASQUE_SNI_AUTO = "auto"
         const val MASQUE_SNI_CHATGPT = DEFAULT_MASQUE_SNI
         const val MASQUE_SNI_WARP = "consumer-masque.cloudflareclient.com"
+        const val MASQUE_SNI_MAX = 8
+        const val MASQUE_VALIDATE_DEFAULT_SECS = 10
+        val MASQUE_VALIDATE_CHOICES = listOf(5, MASQUE_VALIDATE_DEFAULT_SECS, 20)
+        const val H2_KEEPALIVE_DEFAULT_SECS = 15
+        val H2_KEEPALIVE_CHOICES = listOf(5, 10, H2_KEEPALIVE_DEFAULT_SECS, 30)
+        const val H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS = 20
+        val H2_KEEPALIVE_TIMEOUT_CHOICES = listOf(5, 10, H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS)
 
+        /** Nearest allowed choice, so a stray stored value lands on a picker entry. */
+        fun snapToChoice(value: Int, choices: List<Int>): Int =
+            choices.minByOrNull { kotlin.math.abs(it - value) } ?: value
+
+        /**
+         * "auto" alone, or a comma/space separated hostname list: each name
+         * normalized, duplicates dropped (first wins), capped at
+         * [MASQUE_SNI_MAX]. Any invalid entry (including "auto" mixed into a
+         * list) rejects the whole value so a typo is not silently dropped.
+         */
         fun normalizeMasqueH2Sni(raw: String): String? {
-            if (raw.trim().removeSuffix(".").equals(MASQUE_SNI_AUTO, ignoreCase = true)) return MASQUE_SNI_AUTO
-            return normalizeSniHostname(raw)
+            val tokens = raw.split(Regex("[,\\s]+")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return null
+            if (tokens.size == 1 &&
+                tokens[0].removeSuffix(".").equals(MASQUE_SNI_AUTO, ignoreCase = true)
+            ) {
+                return MASQUE_SNI_AUTO
+            }
+            val names = tokens.map { normalizeSniHostname(it) ?: return null }
+            return names.distinct().take(MASQUE_SNI_MAX).joinToString(",")
         }
     }
 }

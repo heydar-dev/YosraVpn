@@ -121,7 +121,7 @@ class PowPsiphonProtocolsTest {
     }
 
     private fun manual(selection: String, expectedCount: Int): JSONObject {
-        val strategy = PowPsiphonProtocols.selectedLadder(false, selection).single()
+        val strategy = PowPsiphonProtocols.selectedLadder(false, selection, fallback = false).single()
         assertEquals(selection, strategy.name)
         val cfg = config(strategy)
         assertEquals(true, cfg.getBoolean("DisableTactics"))
@@ -145,7 +145,7 @@ class PowPsiphonProtocolsTest {
     }
 
     @Test fun h2AutoLetsPsiphonSelectProxyCompatibleProtocolsInOneAttempt() {
-        val strategy = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true).single()
+        val strategy = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false).single()
         val cfg = config(strategy)
         assertEquals("socks5://127.0.0.1:1820", cfg.getString("UpstreamProxyURL"))
         assertEquals(180, cfg.getInt("EstablishTunnelTimeoutSeconds"))
@@ -160,8 +160,8 @@ class PowPsiphonProtocolsTest {
     @Test fun h2AutoPolicyDoesNotChangeExplicitMethodsOrDirectPsiphon() {
         for (method in listOf("A", "F", "U", "S")) {
             assertEquals(
-                config(PowPsiphonProtocols.selectedLadder(false, method).single()).toString(),
-                config(PowPsiphonProtocols.selectedLadder(false, method, masqueH2 = true).single()).toString(),
+                config(PowPsiphonProtocols.selectedLadder(false, method, fallback = false).single()).toString(),
+                config(PowPsiphonProtocols.selectedLadder(false, method, masqueH2 = true, fallback = false).single()).toString(),
             )
         }
         assertEquals(
@@ -191,5 +191,57 @@ class PowPsiphonProtocolsTest {
 
     @Test fun manualShadowsocksUsesOnlyShadowsocks() {
         assertEquals(listOf("SHADOWSOCKS-OSSH"), protocols(manual("S", 16), "LimitTunnelProtocols"))
+    }
+
+    @Test fun manualMethodFallsBackToRemainingMethodsByDefault() {
+        // Chosen first (manual hard boundary), then A/F/U/S remainder in
+        // that order, without the manual flag.
+        val expected = mapOf(
+            "A" to listOf("A", "F", "U", "S"),
+            "F" to listOf("F", "A", "U", "S"),
+            "U" to listOf("U", "A", "F", "S"),
+            "S" to listOf("S", "A", "F", "U"),
+        )
+        for ((method, names) in expected) {
+            for (direct in listOf(false, true)) {
+                val ladder = PowPsiphonProtocols.selectedLadder(direct, method)
+                assertEquals(names, ladder.map { it.name })
+                assertEquals(true, ladder.first().manual)
+                assertEquals(listOf(false, false, false), ladder.drop(1).map { it.manual })
+                assertEquals(true, config(ladder.first(), direct = direct).getBoolean("DisableTactics"))
+                for (fallback in ladder.drop(1)) {
+                    assertEquals(false, config(fallback, direct = direct).has("DisableTactics"))
+                }
+            }
+            // Fallback off keeps the old single-method behaviour.
+            assertEquals(
+                listOf(method),
+                PowPsiphonProtocols.selectedLadder(false, method, fallback = false).map { it.name },
+            )
+        }
+        // Chained F fallback keeps the light 20s window; A keeps 40s.
+        val afterA = PowPsiphonProtocols.selectedLadder(false, "A")
+        assertEquals(40, afterA[0].timeoutSeconds)
+        assertEquals(20, afterA[1].timeoutSeconds)
+    }
+
+    @Test fun h2AutoFallsBackToAAndFAfterNativeWindow() {
+        val ladder = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true)
+        assertEquals(listOf("native", "A", "F"), ladder.map { it.name })
+        assertEquals(listOf(180, 40, 20), ladder.map { it.timeoutSeconds })
+        assertEquals(
+            listOf("native"),
+            PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false)
+                .map { it.name },
+        )
+        // Direct auto and non-H2 auto ladders are unchanged by fallback.
+        assertEquals(
+            PowPsiphonProtocols.ladder(true),
+            PowPsiphonProtocols.selectedLadder(true, "auto", masqueH2 = true),
+        )
+        assertEquals(
+            PowPsiphonProtocols.ladder(false),
+            PowPsiphonProtocols.selectedLadder(false, "auto"),
+        )
     }
 }

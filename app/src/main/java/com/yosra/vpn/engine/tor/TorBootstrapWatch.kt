@@ -9,7 +9,7 @@ internal object TorBootstrapWatch {
 
     /** The long directory budget is only for a cold start (no cached consensus). */
     fun stallBudgetMs(percent: Int, reachedHandshake: Boolean, coldStart: Boolean = true): Long =
-        if (reachedHandshake && percent in 45..74) {
+        if (reachedHandshake && percent in 20..74) {
             if (coldStart) DIRECTORY_STALL_MS else DIRECTORY_STALL_WARM_MS
         } else {
             STALL_MS
@@ -23,6 +23,31 @@ internal object TorBootstrapWatch {
         enabled && !reachedHandshake && elapsedMs >= handshakeDeadlineMs(coldStart)
 
     fun marksHandshake(percent: Int): Boolean = percent >= 15
+
+    /** Hard cap for one bootstrap attempt; non-WebTunnel transports download slower. */
+    fun capMs(baseMs: Long, settingSecs: Int, transportIds: Collection<String>): Long {
+        val nonWebTunnel = transportIds.any { it != "webtunnel" }
+        val floor = if (nonWebTunnel) NON_WEBTUNNEL_CAP_MS else baseMs
+        return maxOf(baseMs, floor, settingSecs.coerceIn(30, 600) * 1000L)
+    }
+
+    const val NON_WEBTUNNEL_CAP_MS = 240_000L
+
+    /** While % advances, deadline extends by one base window, never past cap. */
+    fun extendedDeadlineMs(startedAt: Long, baseMs: Long, capMs: Long, lastProgressAt: Long): Long =
+        minOf(startedAt + capMs, maxOf(startedAt + baseMs, lastProgressAt + baseMs))
+
+    fun transportLabel(transportIds: Collection<String>): String {
+        val ids = transportIds.distinct()
+        return when {
+            ids.isEmpty() -> "Tor"
+            ids.size == 1 -> when (ids[0]) {
+                "webtunnel" -> "WebTunnel"; "obfs4" -> "obfs4"; "snowflake" -> "Snowflake"
+                "meek_lite" -> "meek"; "conjure" -> "Conjure"; else -> ids[0]
+            }
+            else -> ids.joinToString("/")
+        }
+    }
 
     /** The PT would not use TOR_PT_PROXY (our local fragment proxy). */
     fun isProxyRefusal(line: String): Boolean {

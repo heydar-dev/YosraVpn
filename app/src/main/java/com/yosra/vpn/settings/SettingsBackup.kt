@@ -849,6 +849,29 @@ object SettingsBackup {
             socketProtectEnabled = bag.bool("${p}socket_protect_enabled", current.socketProtectEnabled),
             h2Fingerprint = bag.choice("${p}adv_h2_fingerprint", current.h2Fingerprint, d.h2Fingerprint, PowEngineSettings.H2_FP_CHOICES.toSet()),
             masqueIpVersion = bag.choice("${p}adv_masque_ip_version", current.masqueIpVersion, d.masqueIpVersion, PowEngineSettings.MASQUE_IP_CHOICES.toSet()),
+            masqueH2Sni = bag.text("${p}adv_masque_h2_sni", current.masqueH2Sni) { raw ->
+                PowEngineSettings.normalizeMasqueH2Sni(raw)
+            } ?: d.masqueH2Sni,
+            masqueDataCheck = bag.bool("${p}adv_masque_data_check", current.masqueDataCheck),
+            masqueValidateSecs = bag.num("${p}adv_masque_validate_secs", current.masqueValidateSecs, d.masqueValidateSecs) {
+                it in PowEngineSettings.MASQUE_VALIDATE_CHOICES
+            },
+            h2KeepaliveSecs = bag.num("${p}adv_h2_keepalive_secs", current.h2KeepaliveSecs, d.h2KeepaliveSecs) {
+                it in PowEngineSettings.H2_KEEPALIVE_CHOICES
+            },
+            h2KeepaliveTimeoutSecs = bag.num(
+                "${p}adv_h2_keepalive_timeout_secs",
+                current.h2KeepaliveTimeoutSecs,
+                d.h2KeepaliveTimeoutSecs,
+            ) { it in PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES },
+            psiphonStrategy = bag.choice(
+                "${p}psiphon_connection_strategy",
+                current.psiphonStrategy,
+                d.psiphonStrategy,
+                setOf("auto", "A", "F", "U", "S"),
+                lower = false,
+            ),
+            psiphonFallback = bag.bool("${p}psiphon_fallback", current.psiphonFallback),
         ).validated().also { validated ->
             bag.noteDerivedBool("${p}chain_psiphon", validated.chainPsiphon)
         }
@@ -880,6 +903,7 @@ object SettingsBackup {
             reducedPadding = bag.bool("${p}reduced_padding", current.reducedPadding),
             singleProcess = bag.bool("${p}single_process", current.singleProcess),
             stageTimeouts = bag.bool("${p}stage_timeouts", current.stageTimeouts),
+            bootstrapTimeoutSecs = bag.num("${p}bootstrap_timeout_secs", current.bootstrapTimeoutSecs, d.bootstrapTimeoutSecs) { it in TorEngineSettings.BOOTSTRAP_TIMEOUT_CHOICES },
             watchdog = bag.bool("${p}watchdog", current.watchdog),
             bridgeRefresh = bag.bool("${p}bridge_refresh", current.bridgeRefresh),
             bridgeRefreshUrl = bag.text("${p}bridge_refresh_url", current.bridgeRefreshUrl) { raw ->
@@ -1037,6 +1061,13 @@ object SettingsBackup {
         settings.putTyped("${p}socket_protect_enabled", "bool", value.socketProtectEnabled)
         settings.putTyped("${p}adv_h2_fingerprint", "string", value.h2Fingerprint)
         settings.putTyped("${p}adv_masque_ip_version", "string", value.masqueIpVersion)
+        settings.putTyped("${p}adv_masque_h2_sni", "string", value.masqueH2Sni)
+        settings.putTyped("${p}adv_masque_data_check", "bool", value.masqueDataCheck)
+        settings.putTyped("${p}adv_masque_validate_secs", "int", value.masqueValidateSecs)
+        settings.putTyped("${p}adv_h2_keepalive_secs", "int", value.h2KeepaliveSecs)
+        settings.putTyped("${p}adv_h2_keepalive_timeout_secs", "int", value.h2KeepaliveTimeoutSecs)
+        settings.putTyped("${p}psiphon_connection_strategy", "string", value.psiphonStrategy)
+        settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)
     }
 
     private fun putTor(settings: JSONObject, value: TorEngineSettings) {
@@ -1056,6 +1087,7 @@ object SettingsBackup {
         settings.putTyped("${p}reduced_padding", "bool", value.reducedPadding)
         settings.putTyped("${p}single_process", "bool", value.singleProcess)
         settings.putTyped("${p}stage_timeouts", "bool", value.stageTimeouts)
+        settings.putTyped("${p}bootstrap_timeout_secs", "int", value.bootstrapTimeoutSecs)
         settings.putTyped("${p}watchdog", "bool", value.watchdog)
         settings.putTyped("${p}bridge_refresh", "bool", value.bridgeRefresh)
         settings.putTyped("${p}bridge_refresh_url", "string", value.bridgeRefreshUrl)
@@ -1188,6 +1220,10 @@ object SettingsBackup {
         "${POW}adv_logcat_mirror", "${POW}adv_h2_obfuscation", "${POW}adv_tun_mtu",
         "${POW}adv_h2_fragment_mode", "${POW}socket_protect_enabled",
         "${POW}adv_h2_fingerprint", "${POW}adv_masque_ip_version",
+        "${POW}adv_masque_h2_sni", "${POW}adv_masque_data_check",
+        "${POW}adv_masque_validate_secs", "${POW}adv_h2_keepalive_secs",
+        "${POW}adv_h2_keepalive_timeout_secs",
+        "${POW}psiphon_connection_strategy", "${POW}psiphon_fallback",
         "${TOR}bridge_lines", "${TOR}socks_port", "${TOR}control_port", "${TOR}fragment_mode",
         "${TOR}fragment_packet", "${TOR}fragment_length", "${TOR}fragment_delay",
         "${TOR}exit_country", "${TOR}exit_strict", "${TOR}fast_exit", "${TOR}block_udp",
