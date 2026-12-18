@@ -27,10 +27,14 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -192,6 +196,7 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                     }
                 }
             }
+            item { BatteryVendorCard(accent) }
             item { Box(Modifier.height(4.dp)) }
         }
     }
@@ -242,6 +247,86 @@ private fun BatteryScore(score: Int, segments: Int, accent: Color) {
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
             )
+        }
+    }
+}
+
+/**
+ * Opens the phone maker's own autostart/battery screen (or the standard
+ * Android one). That switch lives outside the app and its state cannot be
+ * read back, so this card only opens the screen and says so plainly — it
+ * never claims the setting is already correct.
+ */
+@Composable
+private fun BatteryVendorCard(accent: Color) {
+    val context = LocalContext.current
+    val vendor = remember { BatteryVendorIntents.detectedVendor() }
+    val maker = remember { BatteryVendorIntents.detectedMakerLabel() }
+    var openFailed by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BatterySectionTitle(homeText("Phone battery settings", "تنظیمات باتری گوشی"))
+        PowCard {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PowIconTile(Icons.Outlined.BatteryChargingFull, accent)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = homeText(
+                                "Detected phone: $maker (${vendor.labelEn})",
+                                "گوشی شناسایی‌شده: ${homeLtr(maker)} (${vendor.labelFa})",
+                            ),
+                            color = YosraColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = homeText(
+                                "Some phones also stop background apps in their own autostart or " +
+                                    "battery screen. Open it and allow YosraVpn there. The app cannot " +
+                                    "read that switch, so it cannot confirm it for you.",
+                                "بعضی گوشی‌ها در صفحهٔ اجرای خودکار یا باتریِ خودشان هم برنامه‌های " +
+                                    "پس‌زمینه را متوقف می‌کنند. آن صفحه را باز کنید و به یسرا وی‌پی‌ان " +
+                                    "اجازه بدهید. برنامه نمی‌تواند وضعیت آن گزینه را بخواند، پس نمی‌تواند " +
+                                    "درست بودنش را تأیید کند.",
+                            ),
+                            color = YosraColors.TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                }
+                Button(
+                    onClick = { openFailed = BatteryVendorIntents.open(context).opened == null },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                ) {
+                    Text(
+                        text = homeText("Open phone battery settings", "باز کردن تنظیمات باتری گوشی"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (openFailed) {
+                    Text(
+                        text = homeText(
+                            "No battery settings screen could be opened on this phone. " +
+                                "Look for YosraVpn under Settings, Apps, Battery.",
+                            "هیچ صفحهٔ تنظیمات باتری روی این گوشی باز نشد. در تنظیمات گوشی، " +
+                                "بخش برنامه‌ها و باتری، دنبال یسرا وی‌پی‌ان بگردید.",
+                        ),
+                        color = YosraColors.TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
         }
     }
 }

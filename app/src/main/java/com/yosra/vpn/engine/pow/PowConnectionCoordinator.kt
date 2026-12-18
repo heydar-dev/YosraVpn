@@ -137,6 +137,11 @@ class PowConnectionCoordinator(
     @Volatile private var connectedSignal: CompletableDeferred<Unit>? = null
     @Volatile private var innerAttempt: InnerAttempt? = null
     @Volatile private var currentSettings = PowEngineSettings.DEFAULT
+    /** Carrier flipped to after repeated blackhole deaths (auto mode only). */
+    @Volatile private var flippedCarrier: String? = null
+    @Volatile private var blackholeStrikes = 0
+    @Volatile private var idleProbeMisses = 0
+    @Volatile private var idleIntervals = 0
     @Volatile private var startupSelecting = false
     @Volatile private var sessionMtu = PowTunRelayConfig.DEFAULT_MTU
     @Volatile private var qualityJob: Job? = null
@@ -255,7 +260,7 @@ class PowConnectionCoordinator(
         lastRetuneAt = 0L
         qualityRetunes.set(0)
         crashRecovers.set(0)
-        currentSettings = store.snapshot()
+        currentSettings = PowCarrierFlip.effectiveSettings(store.snapshot(), flippedCarrier)
         startupSelecting = true
         proxyMode = settings.connectionMode == CONNECTION_MODE_PROXY
         socksPort = if (proxyMode) settings.socksPort else PowCoreConfig.SOCKS_PORT
@@ -285,7 +290,7 @@ class PowConnectionCoordinator(
                     )
                 }
                 psiphonOnly = currentSettings.exitMode == PowEngineSettings.EXIT_PSIPHON
-                val outer = if (psiphonOnly) {
+                var outer = if (psiphonOnly) {
                     AppLogRepository.info(LogSource.POW, "Exit: Psiphon only - WARP leg skipped")
                     null
                 } else {
@@ -293,6 +298,28 @@ class PowConnectionCoordinator(
                     raiseOuterLeg(
                         scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
                     )
+                }
+                if (outer == null && !psiphonOnly && PowCarrierFlip.flipAllowed(currentSettings)) {
+                    // Equal carrier test: the first MASQUE carrier greeted
+                    // but carried nothing (or never came up) — give the
+                    // other carrier the same chance before giving up.
+                    val current = PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)
+                    if (current != null) {
+                        val other = PowCarrierFlip.otherCarrier(current)
+                        AppLogRepository.warning(
+                            LogSource.POW,
+                            "MASQUE ${current.uppercase()} carried nothing; trying ${other.uppercase()}",
+                        )
+                        flippedCarrier = other
+                        currentSettings = PowCarrierFlip.effectiveSettings(
+                            store.snapshot(),
+                            flippedCarrier,
+                        )
+                        outer = raiseOuterLeg(
+                            scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
+                        )
+                        if (outer != null) blackholeStrikes = 0
+                    }
                 }
                 val chain = currentSettings.chainPsiphon
                 val carriedH3 = currentSettings.linkRecipe == PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2
@@ -595,6 +622,31 @@ class PowConnectionCoordinator(
         cancelSimSwitchWork()
         unregisterSubscriptionListener()
         runCatching { appContext.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+    }
+
+    /**
+     * Record a blackhole death (handshake ok, data dead). After repeated
+     * deaths in auto mode the carrier flips for the next reconnect.
+     */
+    private fun noteBlackholeDeath(where: String) {
+        if (!PowCarrierFlip.flipAllowed(store.snapshot())) return
+        blackholeStrikes += 1
+        val current = flippedCarrier
+            ?: PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)
+        val next = PowCarrierFlip.carrierAfterBlackhole(
+            store.snapshot(),
+            current,
+            blackholeStrikes,
+        )
+        if (next != null) {
+            flippedCarrier = next
+            blackholeStrikes = 0
+            currentSettings = PowCarrierFlip.effectiveSettings(store.snapshot(), flippedCarrier)
+            AppLogRepository.warning(
+                LogSource.POW,
+                "MASQUE carrier flipped to ${next.uppercase()} after repeated blackhole ($where)",
+            )
+        }
     }
 
     private fun beginNetworkRestore(reason: String) {
@@ -2261,6 +2313,9 @@ class PowConnectionCoordinator(
             if (sample <= 0L && session == sessionGeneration.get() &&
                 sessionSupposedUp() && !retuning.get()
             ) {
+                // Handover blackhole: greeted after the network change but
+                // carries nothing — count it toward a carrier flip.
+                noteBlackholeDeath("network handover")
                 beginNetworkRestore("network lost")
             }
         } finally {
@@ -2289,8 +2344,43 @@ class PowConnectionCoordinator(
                 is PowWatchdog.Verdict.Healthy -> {
                     watchdogProcessMisses = 0
                     watchdogStallStrikes = 0
+                    val idle = stats.txBytes == watchdogTx && stats.rxBytes == watchdogRx
                     watchdogTx = stats.txBytes
                     watchdogRx = stats.rxBytes
+                    if (!idle) {
+                        blackholeStrikes = 0
+                        idleProbeMisses = 0
+                        idleIntervals = 0
+                    } else if (currentSettings.idleBridgeCheck && !retuning.get()) {
+                        // Idle bridge proof: socket state is not proof the
+                        // tunnel carries; do a real round trip now and then.
+                        idleIntervals += 1
+                        val every = if (isScreenOn()) 4 else 2
+                        if (idleIntervals >= every) {
+                            idleIntervals = 0
+                            val sample = try {
+                                PowPathProbe.measureMsLite(socksPort)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                -1L
+                            }
+                            if (sample > 0L) {
+                                idleProbeMisses = 0
+                            } else {
+                                idleProbeMisses += 1
+                                AppLogRepository.debug(
+                                    LogSource.POW,
+                                    "Idle bridge round trip failed ($idleProbeMisses)",
+                                )
+                                if (idleProbeMisses >= 2) {
+                                    idleProbeMisses = 0
+                                    noteBlackholeDeath("idle bridge check")
+                                    notifyPathLost("idle bridge round trip failed")
+                                }
+                            }
+                        }
+                    }
                 }
                 is PowWatchdog.Verdict.Strike -> {
                     if (verdict.reason == "engine process exited") {
@@ -2312,6 +2402,9 @@ class PowConnectionCoordinator(
                     watchdogTx = stats.txBytes
                     watchdogRx = stats.rxBytes
                     AppLogRepository.warning(LogSource.POW, "Watchdog: ${verdict.reason}")
+                    if (verdict.reason.contains("answered nothing")) {
+                        noteBlackholeDeath("watchdog")
+                    }
                     notifyPathLost(verdict.reason)
                 }
             }

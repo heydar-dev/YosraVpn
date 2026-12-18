@@ -864,6 +864,9 @@ object SettingsBackup {
                 current.h2KeepaliveTimeoutSecs,
                 d.h2KeepaliveTimeoutSecs,
             ) { it in PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES },
+            masqueCarrierMode = bag.choice("${p}adv_masque_carrier_mode", current.masqueCarrierMode, d.masqueCarrierMode, PowEngineSettings.CARRIER_CHOICES.toSet()),
+            carrierFlipEnabled = bag.bool("${p}adv_carrier_flip", current.carrierFlipEnabled),
+            idleBridgeCheck = bag.bool("${p}adv_idle_bridge_check", current.idleBridgeCheck),
             psiphonStrategy = bag.choice(
                 "${p}psiphon_connection_strategy",
                 current.psiphonStrategy,
@@ -1066,6 +1069,9 @@ object SettingsBackup {
         settings.putTyped("${p}adv_masque_validate_secs", "int", value.masqueValidateSecs)
         settings.putTyped("${p}adv_h2_keepalive_secs", "int", value.h2KeepaliveSecs)
         settings.putTyped("${p}adv_h2_keepalive_timeout_secs", "int", value.h2KeepaliveTimeoutSecs)
+        settings.putTyped("${p}adv_masque_carrier_mode", "string", value.masqueCarrierMode)
+        settings.putTyped("${p}adv_carrier_flip", "bool", value.carrierFlipEnabled)
+        settings.putTyped("${p}adv_idle_bridge_check", "bool", value.idleBridgeCheck)
         settings.putTyped("${p}psiphon_connection_strategy", "string", value.psiphonStrategy)
         settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)
     }
@@ -1222,7 +1228,8 @@ object SettingsBackup {
         "${POW}adv_h2_fingerprint", "${POW}adv_masque_ip_version",
         "${POW}adv_masque_h2_sni", "${POW}adv_masque_data_check",
         "${POW}adv_masque_validate_secs", "${POW}adv_h2_keepalive_secs",
-        "${POW}adv_h2_keepalive_timeout_secs",
+        "${POW}adv_h2_keepalive_timeout_secs", "${POW}adv_masque_carrier_mode",
+        "${POW}adv_carrier_flip", "${POW}adv_idle_bridge_check",
         "${POW}psiphon_connection_strategy", "${POW}psiphon_fallback",
         "${TOR}bridge_lines", "${TOR}socks_port", "${TOR}control_port", "${TOR}fragment_mode",
         "${TOR}fragment_packet", "${TOR}fragment_length", "${TOR}fragment_delay",

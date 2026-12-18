@@ -668,8 +668,6 @@ private fun PowAdvancedCard(
                 onSelect = { store.save(settings.copy(masqueIpVersion = it)) },
             )
             PowRowDivider()
-            PowSniListRow(store = store, settings = settings, accent = accent)
-            PowRowDivider()
             PowSwitchRow(
                 icon = Icons.Outlined.CheckCircle,
                 title = homeText("Check data really passes", "بررسی عبور واقعی داده"),
@@ -745,6 +743,8 @@ private fun PowAdvancedCard(
                 },
             )
             PowRowDivider()
+            PowCarrierSettingsPanel()
+            PowRowDivider()
             PowSwitchRow(
                 icon = Icons.AutoMirrored.Outlined.AltRoute,
                 title = homeText("Two tunnels at once", "دو تونل همزمان"),
@@ -766,99 +766,6 @@ private fun PowAdvancedCard(
                 onCheckedChange = { store.save(settings.copy(logcatMirror = it)) },
             )
         }
-    }
-}
-
-/**
- * MASQUE H2 SNI list editor: "auto" or comma-separated hostnames tried in
- * order. The catalog picker (SNI scanner screen) still sets a single name.
- */
-@Composable
-private fun PowSniListRow(store: PowEngineStore, settings: PowEngineSettings, accent: Color) {
-    var text by remember(settings.masqueH2Sni) { mutableStateOf(settings.masqueH2Sni) }
-    var error by remember { mutableStateOf("") }
-    val invalidText = homeText(
-        "Enter hostnames separated by commas (max 8), or auto.",
-        "نام میزبان‌ها را با ویرگول جدا کنید (حداکثر ۸ تا)، یا auto بنویسید.",
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = PowPad, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PowGap),
-        ) {
-            PowIconTile(Icons.Outlined.Public, accent)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    homeText("MASQUE H2 SNI list", "فهرست SNI برای MASQUE H2"),
-                    color = YosraColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    homeText(
-                        "Names tried in order, separated by commas — or auto. Applies next connection.",
-                        "نام‌ها به ترتیب امتحان می‌شوند؛ با ویرگول جدا کنید، یا auto. از اتصال بعدی اعمال می‌شود.",
-                    ),
-                    color = YosraColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = {
-                    text = it.take(512)
-                    error = ""
-                },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = false,
-                maxLines = 2,
-                label = { Text(homeText("SNI list", "فهرست SNI")) },
-                placeholder = { Text("auto") },
-                isError = error.isNotBlank(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accent,
-                    cursorColor = accent,
-                    focusedLabelColor = accent,
-                ),
-            )
-        }
-        if (error.isNotBlank()) {
-            Text(
-                error,
-                color = YosraColors.ErrorRed,
-                fontSize = PowHintSize,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
-        PowButton(
-            text = homeText("Apply SNI list", "اعمال فهرست SNI"),
-            enabled = text.trim() != settings.masqueH2Sni,
-            accent = accent,
-            filled = false,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                val normalized = PowEngineSettings.normalizeMasqueH2Sni(text)
-                if (normalized == null) {
-                    error = invalidText
-                } else {
-                    error = ""
-                    text = normalized
-                    store.save(settings.copy(masqueH2Sni = normalized))
-                }
-            },
-        )
     }
 }
 

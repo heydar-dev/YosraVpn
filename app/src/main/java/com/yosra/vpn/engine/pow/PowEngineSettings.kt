@@ -48,6 +48,12 @@ data class PowEngineSettings(
     val h2KeepaliveSecs: Int = H2_KEEPALIVE_DEFAULT_SECS,
     /** Seconds to wait for the keepalive PONG before dropping the session (core default 20). */
     val h2KeepaliveTimeoutSecs: Int = H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
+    /** MASQUE carrier: auto (recipe decides, flip allowed), or pinned h2 / h3. */
+    val masqueCarrierMode: String = CARRIER_AUTO,
+    /** In auto mode, flip H2<->H3 after repeated blackhole deaths. */
+    val carrierFlipEnabled: Boolean = true,
+    /** Prove the local tunnel with a real round trip while traffic is idle. */
+    val idleBridgeCheck: Boolean = true,
 ) {
     fun validated(): PowEngineSettings = validatedRaw().let { it.copy(chainPsiphon = it.exitMode != EXIT_WARP) }
 
@@ -83,6 +89,7 @@ data class PowEngineSettings(
             // Any interval/timeout combination is allowed; the choice list
             // already keeps the timeout at 5s or more (>= the 3s floor).
             h2KeepaliveTimeoutSecs = snapToChoice(h2KeepaliveTimeoutSecs, H2_KEEPALIVE_TIMEOUT_CHOICES),
+            masqueCarrierMode = masqueCarrierMode.trim().lowercase().let { if (it in CARRIER_CHOICES) it else CARRIER_AUTO },
             // Always on — toggles removed from UI; ignore any old off prefs.
             ghostHandover = true,
             h2LargeWindows = true,
@@ -122,6 +129,10 @@ data class PowEngineSettings(
         val H2_KEEPALIVE_CHOICES = listOf(5, 10, H2_KEEPALIVE_DEFAULT_SECS, 30)
         const val H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS = 20
         val H2_KEEPALIVE_TIMEOUT_CHOICES = listOf(5, 10, H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS)
+        const val CARRIER_AUTO = "auto"
+        const val CARRIER_H2 = "h2"
+        const val CARRIER_H3 = "h3"
+        val CARRIER_CHOICES = listOf(CARRIER_AUTO, CARRIER_H2, CARRIER_H3)
 
         /** Nearest allowed choice, so a stray stored value lands on a picker entry. */
         fun snapToChoice(value: Int, choices: List<Int>): Int =

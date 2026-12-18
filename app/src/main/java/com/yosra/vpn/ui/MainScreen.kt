@@ -696,6 +696,11 @@ fun MainScreen(
                     onDismiss = { updateDialogVisible = false },
                 )
             }
+            // One-time maintainer announcement; only after connecting, and
+            // never stacked on top of the update dialog.
+            AnnouncementDialogHost(
+                connected = state == ConnectionState.CONNECTED && !updateDialogVisible,
+            )
             if (themeEditorEnabled) {
                 NeonHomeTuner(
                     onHome = selectedDestination == DrawerDestination.HOME,
