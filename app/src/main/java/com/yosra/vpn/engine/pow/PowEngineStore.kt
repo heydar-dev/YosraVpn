@@ -130,6 +130,8 @@ class PowEngineStore private constructor(context: Context) {
             .putBoolean(KEY_OPTIMIZED_MODE, validated.optimizedMode)
             .putString(KEY_FIREWALL, validated.firewallProfile)
             .putString(KEY_LINK_RECIPE, validated.linkRecipe)
+            .putString(KEY_CARRIER_CHOICE, validated.carrierChoice)
+            .putBoolean(KEY_SAVED_IPS_ONLY, validated.savedIpsOnly)
             .putBoolean(KEY_CHAIN_PSIPHON, validated.chainPsiphon)
             .putString(KEY_EXIT_MODE, validated.exitMode)
             .putString(KEY_FETCH, validated.keyFetch)
@@ -259,6 +261,8 @@ class PowEngineStore private constructor(context: Context) {
         optimizedMode = prefs.getBoolean(KEY_OPTIMIZED_MODE, true),
         firewallProfile = prefs.getString(KEY_FIREWALL, PowCoreConfig.FIREWALL_AUTO).orEmpty(),
         linkRecipe = prefs.getString(KEY_LINK_RECIPE, PowCoreConfig.RECIPE_MASQUE_H2).orEmpty(),
+        carrierChoice = prefs.getString(KEY_CARRIER_CHOICE, "").orEmpty(),
+        savedIpsOnly = prefs.getBoolean(KEY_SAVED_IPS_ONLY, false),
         chainPsiphon = prefs.getBoolean(KEY_CHAIN_PSIPHON, true),
         // Migration: no exit_mode yet -> derive from the old chain/WARP boolean.
         exitMode = prefs.getString(KEY_EXIT_MODE, null)
@@ -325,6 +329,8 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_OPTIMIZED_MODE = "optimized_mode"
         private const val KEY_FIREWALL = "firewall_profile"
         private const val KEY_LINK_RECIPE = "link_recipe"
+        private const val KEY_CARRIER_CHOICE = "carrier_choice"
+        private const val KEY_SAVED_IPS_ONLY = "saved_ips_only"
         private const val KEY_CHAIN_PSIPHON = "chain_psiphon"
         private const val KEY_EXIT_MODE = "exit_mode"
         private const val KEY_FETCH = "key_fetch"

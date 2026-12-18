@@ -21,18 +21,17 @@ import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.ui.theme.YosraColors
 
 /**
- * Carrier flip + idle bridge check, shown under the connection method.
- * The method above (Auto / MASQUE HTTP/2 / HTTP/3) is the single H2/H3
- * choice. The flip switch only exists in Auto method: a manual H2/H3
- * pin must never be overridden by flipping. Applies from the next
- * connection.
+ * Carrier flip + saved-IPs + idle bridge check, shown under the
+ * protocol/carrier choice. The flip switch only exists in Auto carrier:
+ * a manual pin must never be overridden by flipping. Applies from the
+ * next connection.
  */
 @Composable
 internal fun PowCarrierSettingsPanel() {
     val context = LocalContext.current
     val store = PowEngineStore.get(context)
     val settings by store.settings.collectAsStateWithLifecycle()
-    val flipApplies = settings.linkRecipe == PowCoreConfig.RECIPE_AUTO
+    val flipApplies = settings.carrierChoice == PowCoreConfig.CHOICE_AUTO
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -48,13 +47,27 @@ internal fun PowCarrierSettingsPanel() {
             CarrierSwitchRow(
                 title = homeText("Flip carrier on blackhole", "چرخش حامل هنگام سیاه‌چاله"),
                 subtitle = homeText(
-                    "Auto method only. If the carrier connects but carries no data repeatedly, switch between HTTP/2 and HTTP/3 by itself. Applies next connection.",
-                    "فقط در روش خودکار. اگر حامل وصل شد ولی مکرراً داده رد نکرد، خودش بین HTTP/2 و HTTP/3 بچرخد. از اتصال بعدی.",
+                    "Auto carrier only. If the carrier connects but carries no data repeatedly, switch between HTTP/2 and HTTP/3 by itself. Applies next connection.",
+                    "فقط در حامل خودکار. اگر حامل وصل شد ولی مکرراً داده رد نکرد، خودش بین HTTP/2 و HTTP/3 بچرخد. از اتصال بعدی.",
                 ),
                 checked = settings.carrierFlipEnabled,
                 enabled = true,
                 onCheckedChange = {
                     store.save(store.snapshot().copy(carrierFlipEnabled = it))
+                },
+            )
+        }
+        if (settings.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H2) {
+            CarrierSwitchRow(
+                title = homeText("Saved IPs only", "فقط آی‌پی‌های ذخیره‌شده"),
+                subtitle = homeText(
+                    "Use saved clean addresses only, no scan. Applies next connection.",
+                    "فقط آی‌پی‌های تمیز ذخیره‌شده، بدون اسکن. از اتصال بعدی.",
+                ),
+                checked = settings.savedIpsOnly,
+                enabled = true,
+                onCheckedChange = {
+                    store.save(store.snapshot().copy(savedIpsOnly = it))
                 },
             )
         }

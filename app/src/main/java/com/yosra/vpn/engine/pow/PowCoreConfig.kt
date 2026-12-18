@@ -88,11 +88,11 @@ object PowCoreConfig {
         put("endpoint_cache_path", masqueCachePath(context).absolutePath)
         put(
             "endpoint_discovery",
-            if (settings.linkRecipe == RECIPE_MASQUE_H2_SAVED) "clean" else discovery,
+            if (plan.savedIpsOnly) "clean" else discovery,
         )
         put("masque_transport", when {
             protocol != "masque" -> "h3"
-            settings.linkRecipe == RECIPE_MASQUE_H3_EXPERIMENTAL -> NATIVE_H3_EXPERIMENTAL
+            settings.validated().carrierChoice == CHOICE_MASQUE_H3_EXPERIMENTAL -> NATIVE_H3_EXPERIMENTAL
             else -> plan.masqueTransport
         })
         if (protocol == "masque" && plan.masqueTransport == "h2") {
@@ -214,6 +214,21 @@ object PowCoreConfig {
     const val RECIPE_MASQUE_H3_OVER_H2 = "masque-h3-over-h2"
     const val RECIPE_MASQUE_H2_SPLIT = "masque-h2-split"
     const val RECIPE_MASQUE_H2_SAVED = "masque-h2-saved"
+    // Separate protocol/carrier choice (under the operator profile).
+    // MASQUE values reuse the old recipe ids; WireGuard/WoW are plain names.
+    const val CHOICE_AUTO = "auto"
+    const val CHOICE_MASQUE_H2 = RECIPE_MASQUE_H2
+    const val CHOICE_MASQUE_H3 = RECIPE_MASQUE_H3
+    const val CHOICE_MASQUE_H3_EXPERIMENTAL = RECIPE_MASQUE_H3_EXPERIMENTAL
+    const val CHOICE_MASQUE_H3_OVER_H2 = RECIPE_MASQUE_H3_OVER_H2
+    const val CHOICE_WIREGUARD = "wireguard"
+    const val CHOICE_WOW = "wow"
+    val CARRIER_CHOICES = setOf(
+        CHOICE_AUTO, CHOICE_MASQUE_H2, CHOICE_MASQUE_H3,
+        CHOICE_MASQUE_H3_EXPERIMENTAL, CHOICE_MASQUE_H3_OVER_H2,
+        CHOICE_WIREGUARD, CHOICE_WOW,
+    )
+
     val RECIPES = setOf(
         RECIPE_AUTO,
         RECIPE_WARP_V6,
@@ -270,32 +285,40 @@ object PowCoreConfig {
         else -> PowCarrier.carrierClass(context) != "irancell"
     }
 
+    /**
+     * Plan from operator profile ([mci] = Hamrah Aval firewall) combined
+     * with the separate protocol/carrier choice. Auto keeps the old
+     * operator behaviour exactly: MCI = MASQUE H2 on both IP families,
+     * Irancell = the MASQUE H3 / WoW / WireGuard ladder. A manual choice
+     * fixes only the protocol/carrier; IP family, H2 fragment and saved
+     * IPs live in their own settings.
+     */
     fun outerPlan(settings: PowEngineSettings, mci: Boolean): PowOuterPlan {
-        val recipe = settings.validated().linkRecipe
-        return when (recipe) {
-            RECIPE_WARP_V6 -> PowOuterPlan(listOf("wireguard"), "v6", "h3", false, true, "WARP IPv6")
-            RECIPE_WARP_ANY -> PowOuterPlan(listOf("wireguard"), "both", "h3", false, true, "WARP any IP")
-            RECIPE_WOW_V6 -> PowOuterPlan(listOf("gool"), "v6", "h3", false, true, "WARP-in-WARP IPv6")
-            RECIPE_WOW_ANY -> PowOuterPlan(listOf("gool"), "both", "h3", false, true, "WARP-in-WARP any IP")
-            RECIPE_MASQUE_H2 -> PowOuterPlan(listOf("masque"), "both", "h2", false, true, "MASQUE HTTP/2")
-            RECIPE_MASQUE_H3 -> PowOuterPlan(listOf("masque"), "v4", "h3", false, true, "MASQUE HTTP/3")
-            RECIPE_MASQUE_H3_EXPERIMENTAL ->
-                PowOuterPlan(listOf("masque"), "v4", "h3", false, true, "MASQUE HTTP/3 experimental")
-            RECIPE_MASQUE_H3_OVER_H2 ->
-                PowOuterPlan(listOf("masque"), "v4", NATIVE_H3_OVER_H2, false, true, H3_NEW_METHOD_LABEL)
-            RECIPE_MASQUE_H2_SPLIT -> PowOuterPlan(listOf("masque"), "v4", "h2", true, true, "MASQUE HTTP/2 split hello")
-            RECIPE_MASQUE_H2_SAVED -> PowOuterPlan(listOf("masque"), "both", "h2", false, true, "MASQUE HTTP/2 saved IPs")
+        val s = settings.validated()
+        val ipChoice = s.masqueIpVersion.takeIf { it != PowEngineSettings.MASQUE_IP_AUTO }
+        return when (s.carrierChoice) {
+            CHOICE_WIREGUARD -> PowOuterPlan(
+                listOf("wireguard"), ipChoice ?: "both", "h3", false, true, "WireGuard",
+            )
+            CHOICE_WOW -> PowOuterPlan(
+                listOf("gool"), ipChoice ?: "both", "h3", false, true, "WARP-in-WARP",
+            )
+            CHOICE_MASQUE_H2 -> PowOuterPlan(
+                listOf("masque"), "both", "h2", false, true,
+                if (s.savedIpsOnly) "MASQUE HTTP/2 saved IPs" else "MASQUE HTTP/2",
+                savedIpsOnly = s.savedIpsOnly,
+            )
+            CHOICE_MASQUE_H3 -> PowOuterPlan(listOf("masque"), "v4", "h3", false, true, "MASQUE HTTP/3")
+            CHOICE_MASQUE_H3_EXPERIMENTAL -> PowOuterPlan(
+                listOf("masque"), "v4", "h3", false, true, "MASQUE HTTP/3 experimental",
+            )
+            CHOICE_MASQUE_H3_OVER_H2 -> PowOuterPlan(
+                listOf("masque"), "v4", NATIVE_H3_OVER_H2, false, true, H3_NEW_METHOD_LABEL,
+            )
             else -> if (mci) {
                 // Same dial that connected on an MCI modem with the Irancell
                 // firewall selected: HTTP/2, full ClientHello, v4 and v6.
-                PowOuterPlan(
-                    listOf("masque"),
-                    "both",
-                    "h2",
-                    false,
-                    true,
-                    "MASQUE HTTP/2",
-                )
+                PowOuterPlan(listOf("masque"), "both", "h2", false, true, "MASQUE HTTP/2")
             } else {
                 PowOuterPlan(OUTER_LADDER, "v4", "h3", false, false, "Irancell ladder")
             }
@@ -310,6 +333,8 @@ class PowOuterPlan(
     val fragment: Boolean,
     val fixedOrder: Boolean,
     val summary: String,
+    /** MASQUE H2: saved clean addresses only, no scan. */
+    val savedIpsOnly: Boolean = false,
 ) {
     fun ipFor(protocol: String): String = when (ipMode) {
         "v6-warp" -> if (protocol == "wireguard" || protocol == "gool") "v6" else "v4"

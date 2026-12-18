@@ -227,7 +227,7 @@ private fun PowSettingsPanel() {
     val lastConnect by store.lastConnect.collectAsStateWithLifecycle()
     val powStatus by PowStatusStore.status.collectAsStateWithLifecycle()
     val sessionUp = powStatus.phase == PowPhase.CONNECTED
-    val cleanPeers = remember(settings.linkRecipe, sessionUp) {
+    val cleanPeers = remember(settings.carrierChoice, sessionUp) {
         PowCoreConfig.cleanH2Peers(context)
     }
     val accent = YosraColors.DisconnectedBlue
@@ -235,25 +235,66 @@ private fun PowSettingsPanel() {
         PowMenuChoice(
             PowCoreConfig.FIREWALL_AUTO,
             homeText("Automatic", "خودکار"),
-            homeText("Detects the network's filter on its own.", "فیلتر شبکه خودکار تشخیص داده می‌شود."),
+            homeText("Detects the operator and applies its base profile.", "اپراتور خودکار تشخیص داده و پروفایل پایه‌اش اعمال می‌شود."),
         ),
         PowMenuChoice(
             PowCoreConfig.FIREWALL_IRANCELL,
             homeText("Irancell", "ایرانسل"),
-            homeText("Routes tuned for the Irancell firewall.", "مسیرهای مناسب فایروال ایرانسل."),
+            homeText("Irancell base profile: ladder routes tuned for its firewall.", "پروفایل پایه ایرانسل: مسیرهای نردبانی مناسب فایروالش."),
         ),
         PowMenuChoice(
             PowCoreConfig.FIREWALL_MCI,
             homeText("Hamrah Aval", "همراه اول"),
-            homeText("Routes tuned for the Hamrah Aval firewall.", "مسیرهای مناسب فایروال همراه اول."),
+            homeText("Hamrah Aval base profile: routes tuned for its firewall.", "پروفایل پایه همراه اول: مسیرهای مناسب فایروالش."),
         ),
     )
-    val recipes = listOf(
-        PowCoreConfig.RECIPE_AUTO to homeText("Automatic", "خودکار"),
-        PowCoreConfig.RECIPE_MASQUE_H2 to homeLtr("MASQUE · HTTP/2"),
-        PowCoreConfig.RECIPE_MASQUE_H3 to homeLtr("MASQUE · HTTP/3"),
-        PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2 to homeLtr(PowCoreConfig.H3_NEW_METHOD_LABEL),
-    ).map { (id, title) -> PowMenuChoice(id, title, recipeHint(id)) }
+    val carriers = listOf(
+        PowMenuChoice(
+            PowCoreConfig.CHOICE_AUTO,
+            homeText("Automatic", "خودکار"),
+            homeText(
+                "Operator ladder: Hamrah Aval starts on MASQUE HTTP/2, Irancell tries HTTP/3, WARP-in-WARP, then WireGuard.",
+                "نردبان اپراتور: همراه اول با MASQUE HTTP/2 شروع می‌کند، ایرانسل HTTP/3، بعد WARP داخل WARP و WireGuard را امتحان می‌کند.",
+            ),
+        ),
+        PowMenuChoice(
+            PowCoreConfig.CHOICE_MASQUE_H2,
+            homeLtr("MASQUE · HTTP/2"),
+            homeText(
+                "Only the carrier is fixed. IP type, fragment and saved IPs stay in their own settings.",
+                "فقط حامل ثابت می‌شود؛ نوع IP، تکه‌کردن و آی‌پی ذخیره‌شده در تنظیمات خودشان می‌مانند.",
+            ),
+        ),
+        PowMenuChoice(
+            PowCoreConfig.CHOICE_MASQUE_H3,
+            homeLtr("MASQUE · HTTP/3"),
+            homeText("MASQUE over QUIC/UDP only.", "فقط MASQUE روی QUIC/UDP."),
+        ),
+        PowMenuChoice(
+            PowCoreConfig.CHOICE_MASQUE_H3_OVER_H2,
+            homeLtr(PowCoreConfig.H3_NEW_METHOD_LABEL),
+            homeText(
+                "A new MASQUE connection method for HTTP/3.",
+                "روش جدید MASQUE برای اتصال HTTP/3.",
+            ),
+        ),
+        PowMenuChoice(
+            PowCoreConfig.CHOICE_WIREGUARD,
+            homeLtr("WireGuard"),
+            homeText(
+                "Plain WireGuard WARP. IP type comes from the IP setting below.",
+                "WARP با WireGuard ساده؛ نوع IP از تنظیم IP پایین می‌آید.",
+            ),
+        ),
+        PowMenuChoice(
+            PowCoreConfig.CHOICE_WOW,
+            homeText("WARP-in-WARP", "WARP داخل WARP"),
+            homeText(
+                "WARP inside WARP. IP type comes from the IP setting below.",
+                "WARP داخل WARP؛ نوع IP از تنظیم IP پایین می‌آید.",
+            ),
+        ),
+    )
     val scans = listOf(
         PowMenuChoice(
             PowCoreConfig.SCAN_TURBO,
@@ -339,11 +380,9 @@ private fun PowSettingsPanel() {
             ),
         ),
     )
-    val usesCleanH2 = settings.linkRecipe in setOf(
-        PowCoreConfig.RECIPE_AUTO,
-        PowCoreConfig.RECIPE_MASQUE_H2,
-        PowCoreConfig.RECIPE_MASQUE_H2_SAVED,
-        PowCoreConfig.RECIPE_MASQUE_H2_SPLIT,
+    val usesCleanH2 = settings.carrierChoice in setOf(
+        PowCoreConfig.CHOICE_AUTO,
+        PowCoreConfig.CHOICE_MASQUE_H2,
     )
 
     PowDirectional {
@@ -370,8 +409,8 @@ private fun PowSettingsPanel() {
             PowCard {
                 PowPickerRow(
                     icon = Icons.Outlined.CellTower,
-                    label = homeText("Carrier", "اپراتور"),
-                    sheetTitle = homeText("Carrier firewall", "فایروال اپراتور"),
+                    label = homeText("Operator profile", "پروفایل اپراتور"),
+                    sheetTitle = homeText("Operator profile", "پروفایل اپراتور"),
                     choices = firewalls,
                     selectedId = settings.firewallProfile,
                     accent = accent,
@@ -380,13 +419,13 @@ private fun PowSettingsPanel() {
                 PowRowDivider()
                 PowPickerRow(
                     icon = Icons.Outlined.Route,
-                    label = homeText("Connection method", "روش اتصال"),
-                    sheetTitle = homeText("Connection method", "روش اتصال"),
-                    choices = recipes,
-                    selectedId = settings.linkRecipe,
-                    unlistedTitle = homeText("Saved method", "روش ذخیره‌شده"),
+                    label = homeText("Carrier type", "نوع حامل"),
+                    sheetTitle = homeText("Carrier type", "نوع حامل"),
+                    choices = carriers,
+                    selectedId = settings.carrierChoice,
+                    unlistedTitle = homeText("Saved choice", "انتخاب ذخیره‌شده"),
                     accent = accent,
-                    onSelect = { store.save(settings.copy(linkRecipe = it)) },
+                    onSelect = { store.save(settings.copy(carrierChoice = it)) },
                 )
                 PowRowDivider()
                 PowCarrierSettingsPanel()
@@ -474,7 +513,7 @@ private fun PowAdvancedCard(
         PowMenuChoice(
             PowEngineSettings.H2_FRAG_AUTO,
             homeText("Auto", "خودکار"),
-            homeText("Recipe default; turns on when DPI is suspected.", "پیش‌فرض روش؛ اگه DPI حس بشه روشن می‌شه."),
+            homeText("Turns on by itself when DPI is suspected.", "اگه DPI حس بشه خودش روشن می‌شه."),
         ),
         PowMenuChoice(
             PowEngineSettings.H2_FRAG_ON,
@@ -870,54 +909,6 @@ private fun PowStatusCard(
             }
         }
     }
-}
-
-@Composable
-private fun recipeHint(recipe: String): String = when (recipe) {
-    PowCoreConfig.RECIPE_WARP_V6 -> homeText(
-        "WireGuard over IPv6 only. Skipped quickly if this phone has no IPv6.",
-        "WireGuard فقط روی IPv6؛ اگر گوشی IPv6 نداشته باشد سریع رد می‌شود.",
-    )
-    PowCoreConfig.RECIPE_WARP_ANY -> homeText(
-        "WireGuard over IPv4 and IPv6.",
-        "WireGuard روی IPv4 و IPv6.",
-    )
-    PowCoreConfig.RECIPE_WOW_V6 -> homeText(
-        "WARP inside WARP, IPv6 only.",
-        "WARP داخل WARP، فقط روی IPv6.",
-    )
-    PowCoreConfig.RECIPE_WOW_ANY -> homeText(
-        "WARP inside WARP, over IPv4 and IPv6.",
-        "WARP داخل WARP، روی IPv4 و IPv6.",
-    )
-    PowCoreConfig.RECIPE_MASQUE_H2 -> homeText(
-        "Tries saved clean addresses first, then scans HTTP/2 and saves any new one.",
-        "اول آی‌پی‌های تمیز ذخیره‌شده، بعد اسکن HTTP/2 و ذخیره آی‌پی جدید.",
-    )
-    PowCoreConfig.RECIPE_MASQUE_H2_SAVED -> homeText(
-        "Saved clean addresses only, no scan.",
-        "فقط آی‌پی‌های ذخیره‌شده، بدون اسکن.",
-    )
-    PowCoreConfig.RECIPE_MASQUE_H3 -> homeText(
-        "MASQUE over HTTP/3 and IPv4.",
-        "MASQUE روی HTTP/3 و IPv4.",
-    )
-    PowCoreConfig.RECIPE_MASQUE_H3_EXPERIMENTAL -> homeText(
-        "Requires native QUIC and verifies traffic before starting Psiphon.",
-        "به QUIC نیاز دارد و پیش از شروع Psiphon، عبور ترافیک را بررسی می‌کند.",
-    )
-    PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2 -> homeText(
-        "A new MASQUE connection method for HTTP/3.",
-        "روش جدید MASQUE برای اتصال HTTP/3.",
-    )
-    PowCoreConfig.RECIPE_MASQUE_H2_SPLIT -> homeText(
-        "MASQUE over HTTP/2 with a split ClientHello.",
-        "MASQUE روی HTTP/2 با ClientHello تکه‌تکه.",
-    )
-    else -> homeText(
-        "Picks the best route for your network.",
-        "بهترین مسیر برای شبکه‌ات خودکار انتخاب می‌شود.",
-    )
 }
 
 @Composable

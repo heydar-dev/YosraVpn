@@ -188,7 +188,7 @@ private fun PowLivePathContent(modifier: Modifier) {
     val recipe = when {
         live.outerProtocol == "masque" -> "MASQUE " + (if (live.outerTransport == "h3") "HTTP/3" else "HTTP/2")
         live.outerProtocol.isNotBlank() -> PowCoreConfig.outerLabel(live.outerProtocol)
-        else -> settings.linkRecipe
+        else -> settings.carrierChoice
     }
     val gateway = last.peer.ifBlank { last.ip }.ifBlank { "—" }
     val obfs = PowCoreConfig.obfuscationFor(

@@ -6,17 +6,17 @@ package com.yosra.vpn.engine.pow
  * A carrier that handshakes but blackholes (data never flows, keepalive
  * PONGs missed, watchdog "accepted traffic but answered nothing") should
  * not be retried forever: after [BLACKHOLE_STRIKES_TO_FLIP] consecutive
- * blackhole deaths the other carrier gets its turn. The connection
- * method (linkRecipe) is the single H2/H3 choice; flipping only applies
- * in Auto method while its switch is on. A manual H2/H3 pin is never
+ * blackhole deaths the other carrier gets its turn. The carrier choice
+ * under the operator profile is the single H2/H3 choice; flipping only
+ * applies in Auto carrier while its switch is on. A manual pin is never
  * overridden by flipping, even if the stored switch is still on.
  */
 internal object PowCarrierFlip {
     const val BLACKHOLE_STRIKES_TO_FLIP = 2
 
-    fun recipeForCarrier(carrier: String): String = when (carrier) {
-        PowEngineSettings.CARRIER_H3 -> PowCoreConfig.RECIPE_MASQUE_H3
-        else -> PowCoreConfig.RECIPE_MASQUE_H2
+    fun choiceForCarrier(carrier: String): String = when (carrier) {
+        PowEngineSettings.CARRIER_H3 -> PowCoreConfig.CHOICE_MASQUE_H3
+        else -> PowCoreConfig.CHOICE_MASQUE_H2
     }
 
     /** Carrier a recipe rides on, or null for non-MASQUE recipes. */
@@ -40,10 +40,9 @@ internal object PowCarrierFlip {
 
     /**
      * Settings actually used for a connect: a previously flipped carrier
-     * rewrites only the Auto recipe while flipping is on. Manual H2/H3
-     * pins, non-MASQUE recipes and specialised MASQUE recipes
-     * (split/saved/experimental) are untouched. A legacy pinned carrier
-     * is migrated into the recipe by validated(), with flipping off, so
+     * rewrites only the Auto carrier choice while flipping is on. Manual
+     * pins and non-MASQUE choices are untouched. A legacy pinned carrier
+     * is migrated into the choice by validated(), with flipping off, so
      * it is never overridden here.
      */
     fun effectiveSettings(
@@ -53,13 +52,13 @@ internal object PowCarrierFlip {
         val s = settings.validated()
         if (!flipAllowed(s)) return s
         val carrier = flippedCarrier ?: return s
-        return s.copy(linkRecipe = recipeForCarrier(carrier))
+        return s.copy(carrierChoice = choiceForCarrier(carrier)).validated()
     }
 
-    /** Flipping is an Auto-method behaviour only; manual pins win. */
+    /** Flipping is an Auto-carrier behaviour only; manual pins win. */
     fun flipAllowed(settings: PowEngineSettings): Boolean {
         val s = settings.validated()
-        return s.carrierFlipEnabled && s.linkRecipe == PowCoreConfig.RECIPE_AUTO
+        return s.carrierFlipEnabled && s.carrierChoice == PowCoreConfig.CHOICE_AUTO
     }
 
     /**

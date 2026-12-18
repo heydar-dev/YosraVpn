@@ -11,7 +11,17 @@ data class PowEngineSettings(
     val scanMode: String = PowCoreConfig.SCAN_BALANCED,
     val optimizedMode: Boolean = true,
     val firewallProfile: String = PowCoreConfig.FIREWALL_AUTO,
+    /** Legacy bundled profile; kept in sync from [carrierChoice] for old code paths. */
     val linkRecipe: String = PowCoreConfig.RECIPE_MASQUE_H2,
+    /**
+     * Separate protocol/carrier choice under the operator profile:
+     * auto (operator ladder), masque-h2, masque-h3, masque-h3-over-h2,
+     * masque-h3-experimental, wireguard, wow. Blank = not migrated yet;
+     * validated() derives it from the legacy [linkRecipe].
+     */
+    val carrierChoice: String = "",
+    /** MASQUE H2 only: saved clean addresses only, no scan (old saved recipe). */
+    val savedIpsOnly: Boolean = false,
     val chainPsiphon: Boolean = true,
     /** chain = Psiphon over WARP, warp = WARP only, psiphon = Psiphon direct (no WARP leg). */
     val exitMode: String = EXIT_CHAIN,
@@ -78,42 +88,105 @@ data class PowEngineSettings(
 
     private fun validatedRaw(): PowEngineSettings {
         val country = PowRegions.normalize(exitCountryCode)
-        val transport = outerTransport.trim().lowercase().ifBlank { PowCoreConfig.OUTER_AUTO }
         val obfuscation = obfuscationProfile.trim().lowercase().ifBlank { "balanced" }
         val firewall = firewallProfile.trim().lowercase()
         val recipe = linkRecipe.trim().lowercase()
         val fetch = keyFetch.trim().lowercase()
         val carrier = masqueCarrierMode.trim().lowercase().let { if (it in CARRIER_CHOICES) it else CARRIER_AUTO }
         val recipeNorm = if (recipe in PowCoreConfig.RECIPES) recipe else PowCoreConfig.RECIPE_AUTO
-        // Unify the old duplicate H2/H3 choice: a pinned carrier becomes the
-        // connection method itself and flipping turns off (pin meant no flip).
-        val migratedRecipe = if (carrier != CARRIER_AUTO && recipeNorm in setOf(
-                PowCoreConfig.RECIPE_AUTO, PowCoreConfig.RECIPE_MASQUE_H2, PowCoreConfig.RECIPE_MASQUE_H3,
-            )
-        ) {
-            if (carrier == CARRIER_H3) PowCoreConfig.RECIPE_MASQUE_H3 else PowCoreConfig.RECIPE_MASQUE_H2
-        } else {
-            recipeNorm
+        // Separate carrier choice: migrate the legacy bundled recipe once.
+        // Its other parts return to their own settings: IP family to
+        // masqueIpVersion (only if still auto), split hello to
+        // h2FragmentMode=on (only if still auto), saved IPs to savedIpsOnly.
+        val rawChoice = carrierChoice.trim().lowercase()
+        val migrating = rawChoice !in PowCoreConfig.CARRIER_CHOICES
+        var migratedIp = masqueIpVersion.trim().lowercase()
+            .let { if (it in MASQUE_IP_CHOICES) it else MASQUE_IP_AUTO }
+        var migratedFrag = h2FragmentMode.trim().lowercase()
+            .let { if (it in H2_FRAG_CHOICES) it else H2_FRAG_AUTO }
+        var migratedSaved = savedIpsOnly
+        var choice = if (!migrating) rawChoice else when (recipeNorm) {
+            PowCoreConfig.RECIPE_AUTO -> PowCoreConfig.CHOICE_AUTO
+            PowCoreConfig.RECIPE_MASQUE_H2 -> PowCoreConfig.CHOICE_MASQUE_H2
+            PowCoreConfig.RECIPE_MASQUE_H3 -> PowCoreConfig.CHOICE_MASQUE_H3
+            PowCoreConfig.RECIPE_MASQUE_H3_EXPERIMENTAL -> PowCoreConfig.CHOICE_MASQUE_H3_EXPERIMENTAL
+            PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2 -> PowCoreConfig.CHOICE_MASQUE_H3_OVER_H2
+            PowCoreConfig.RECIPE_MASQUE_H2_SPLIT -> {
+                if (migratedFrag == H2_FRAG_AUTO) migratedFrag = H2_FRAG_ON
+                if (migratedIp == MASQUE_IP_AUTO) migratedIp = "v4"
+                PowCoreConfig.CHOICE_MASQUE_H2
+            }
+            PowCoreConfig.RECIPE_MASQUE_H2_SAVED -> {
+                migratedSaved = true
+                PowCoreConfig.CHOICE_MASQUE_H2
+            }
+            PowCoreConfig.RECIPE_WARP_V6 -> {
+                if (migratedIp == MASQUE_IP_AUTO) migratedIp = "v6"
+                PowCoreConfig.CHOICE_WIREGUARD
+            }
+            PowCoreConfig.RECIPE_WARP_ANY -> {
+                if (migratedIp == MASQUE_IP_AUTO) migratedIp = "both"
+                PowCoreConfig.CHOICE_WIREGUARD
+            }
+            PowCoreConfig.RECIPE_WOW_V6 -> {
+                if (migratedIp == MASQUE_IP_AUTO) migratedIp = "v6"
+                PowCoreConfig.CHOICE_WOW
+            }
+            else -> {
+                if (migratedIp == MASQUE_IP_AUTO) migratedIp = "both"
+                PowCoreConfig.CHOICE_WOW
+            }
+        }
+        // Legacy pinned carrier (pre-unification) still wins over an
+        // auto/H2/H3 recipe, and flipping turns off (pin meant no flip).
+        val legacyPin = carrier != CARRIER_AUTO && recipeNorm in setOf(
+            PowCoreConfig.RECIPE_AUTO, PowCoreConfig.RECIPE_MASQUE_H2, PowCoreConfig.RECIPE_MASQUE_H3,
+        ) && choice in setOf(
+            PowCoreConfig.CHOICE_AUTO, PowCoreConfig.CHOICE_MASQUE_H2, PowCoreConfig.CHOICE_MASQUE_H3,
+        )
+        if (legacyPin) {
+            choice = if (carrier == CARRIER_H3) PowCoreConfig.CHOICE_MASQUE_H3 else PowCoreConfig.CHOICE_MASQUE_H2
+        }
+        if (choice != PowCoreConfig.CHOICE_MASQUE_H2) migratedSaved = false
+        // Keep the legacy recipe in sync for code paths that still read it.
+        val syncedRecipe = when (choice) {
+            PowCoreConfig.CHOICE_AUTO -> PowCoreConfig.RECIPE_AUTO
+            PowCoreConfig.CHOICE_MASQUE_H3 -> PowCoreConfig.RECIPE_MASQUE_H3
+            PowCoreConfig.CHOICE_MASQUE_H3_EXPERIMENTAL -> PowCoreConfig.RECIPE_MASQUE_H3_EXPERIMENTAL
+            PowCoreConfig.CHOICE_MASQUE_H3_OVER_H2 -> PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2
+            PowCoreConfig.CHOICE_WIREGUARD ->
+                if (migratedIp == "v6") PowCoreConfig.RECIPE_WARP_V6 else PowCoreConfig.RECIPE_WARP_ANY
+            PowCoreConfig.CHOICE_WOW ->
+                if (migratedIp == "v6") PowCoreConfig.RECIPE_WOW_V6 else PowCoreConfig.RECIPE_WOW_ANY
+            else -> when {
+                migratedSaved -> PowCoreConfig.RECIPE_MASQUE_H2_SAVED
+                migratedFrag == H2_FRAG_ON -> PowCoreConfig.RECIPE_MASQUE_H2_SPLIT
+                else -> PowCoreConfig.RECIPE_MASQUE_H2
+            }
+        }
+        val syncedOuter = when (choice) {
+            PowCoreConfig.CHOICE_AUTO -> PowCoreConfig.OUTER_AUTO
+            PowCoreConfig.CHOICE_WIREGUARD -> "wireguard"
+            PowCoreConfig.CHOICE_WOW -> "gool"
+            else -> "masque"
         }
         return copy(
             psiphonStrategy = psiphonStrategy.takeIf { it in setOf("A", "F", "U", "S") } ?: "auto",
             exitCountryCode = country,
-            outerTransport = if (transport == PowCoreConfig.OUTER_AUTO || transport in PowCoreConfig.OUTER_LADDER) {
-                transport
-            } else {
-                PowCoreConfig.OUTER_AUTO
-            },
+            outerTransport = syncedOuter,
             obfuscationProfile = if (obfuscation in OBFUSCATION_PROFILES) obfuscation else "balanced",
             scanMode = PowCoreConfig.normalizeScanMode(scanMode),
             firewallProfile = if (firewall in PowCoreConfig.FIREWALLS) firewall else PowCoreConfig.FIREWALL_AUTO,
-            linkRecipe = migratedRecipe,
+            linkRecipe = syncedRecipe,
+            carrierChoice = choice,
+            savedIpsOnly = migratedSaved,
             keyFetch = if (fetch in PowCoreConfig.KEY_FETCHES) fetch else PowCoreConfig.KEY_AUTO,
             h2Obfuscation = h2Obfuscation.trim().lowercase().let { if (it in H2_OBFS_CHOICES) it else H2_OBFS_UNCHANGED },
             exitMode = exitMode.trim().lowercase().let { if (it in EXIT_MODES) it else EXIT_CHAIN },
             tunMtu = tunMtu.takeIf { it in TUN_MTU_MIN..TUN_MTU_MAX } ?: TUN_MTU_DEFAULT,
-            h2FragmentMode = h2FragmentMode.trim().lowercase().let { if (it in H2_FRAG_CHOICES) it else H2_FRAG_AUTO },
+            h2FragmentMode = migratedFrag,
             h2Fingerprint = h2Fingerprint.trim().lowercase().let { if (it in H2_FP_CHOICES) it else H2_FP_DEFAULT },
-            masqueIpVersion = masqueIpVersion.trim().lowercase().let { if (it in MASQUE_IP_CHOICES) it else MASQUE_IP_AUTO },
+            masqueIpVersion = migratedIp,
             masqueH2Sni = normalizeMasqueH2Sni(masqueH2Sni) ?: MASQUE_SNI_AUTO,
             masqueValidateSecs = snapToChoice(masqueValidateSecs, MASQUE_VALIDATE_CHOICES),
             h2KeepaliveSecs = snapToChoice(h2KeepaliveSecs, H2_KEEPALIVE_CHOICES),
@@ -121,7 +194,7 @@ data class PowEngineSettings(
             // already keeps the timeout at 5s or more (>= the 3s floor).
             h2KeepaliveTimeoutSecs = snapToChoice(h2KeepaliveTimeoutSecs, H2_KEEPALIVE_TIMEOUT_CHOICES),
             masqueCarrierMode = CARRIER_AUTO,
-            carrierFlipEnabled = if (carrier != CARRIER_AUTO && migratedRecipe != recipeNorm) false else carrierFlipEnabled,
+            carrierFlipEnabled = if (legacyPin) false else carrierFlipEnabled,
             // Always on — toggles removed from UI; ignore any old off prefs.
             ghostHandover = true,
             h2LargeWindows = true,

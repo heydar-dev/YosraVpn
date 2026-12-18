@@ -139,12 +139,11 @@ class PowEngineIsolationTest {
         assertEquals(listOf("masque"), h2.protocols)
         assertEquals("both", h2.ipFor("masque"))
         assertFalse(h2.fragment)
-        assertTrue(
-            PowCoreConfig.outerPlan(
-                PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2_SPLIT),
-                mci = false,
-            ).fragment,
-        )
+        // Split hello migrated to its own setting: fragment mode on, IPv4.
+        val split = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2_SPLIT).validated()
+        assertEquals(PowCoreConfig.CHOICE_MASQUE_H2, split.carrierChoice)
+        assertEquals(PowEngineSettings.H2_FRAG_ON, split.h2FragmentMode)
+        assertEquals("v4", split.masqueIpVersion)
         assertEquals(PowCoreConfig.RECIPE_AUTO, PowEngineSettings(linkRecipe = "nope").validated().linkRecipe)
         assertEquals(PowCoreConfig.FIREWALL_AUTO, PowEngineSettings(firewallProfile = "mtn").validated().firewallProfile)
         assertTrue(PowEngineSettings.DEFAULT.chainPsiphon)
