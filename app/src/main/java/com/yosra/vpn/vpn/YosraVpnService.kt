@@ -26,6 +26,9 @@ import android.os.PowerManager
 import android.net.VpnService
 import android.os.SystemClock
 import android.system.OsConstants
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -2733,21 +2736,29 @@ class YosraVpnService : VpnService() {
             .setShowWhen(false)
             .addAction(
                 R.drawable.ic_notification_disconnect,
-                copy.getString(R.string.notification_disconnect),
+                coloredActionTitle(copy.getString(R.string.notification_disconnect), 0xFFFF5252.toInt()),
                 disconnect,
             )
             .addAction(
                 R.drawable.ic_notification_pause,
-                copy.getString(if (VpnPauseStore.isPaused()) R.string.notification_resume else R.string.notification_pause),
+                coloredActionTitle(
+                    copy.getString(if (VpnPauseStore.isPaused()) R.string.notification_resume else R.string.notification_pause),
+                    0xFFFCD34D.toInt(),
+                ),
                 pause,
             )
             .addAction(
                 R.drawable.ic_notification_close,
-                copy.getString(R.string.notification_close),
+                coloredActionTitle(copy.getString(R.string.notification_close), 0xFF9FB8AD.toInt()),
                 close,
             )
             .build()
     }
+
+    private fun coloredActionTitle(title: String, color: Int): CharSequence =
+        SpannableString(title).apply {
+            setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
 
     private fun engineShortName(): String {
         val engine = engineModeStore.snapshot()
