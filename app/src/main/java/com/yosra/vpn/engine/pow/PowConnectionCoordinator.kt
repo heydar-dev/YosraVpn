@@ -124,6 +124,13 @@ class PowConnectionCoordinator(
     @Volatile private var outerCommitted = false
     @Volatile private var directPsiphon = false
     @Volatile private var warpOnly = false
+    /**
+     * Chained-exit entry: this coordinator only raises the WARP leg for the
+     * Xray Auto exit dialling through it. The VPN service owns connection
+     * state, health and recovery, so this mode publishes neither Connected
+     * nor its own session watch (watchdog / quality / network restore).
+     */
+    @Volatile private var chainEntryMode = false
     /** User picked 'Psiphon only': no PoW core/WARP leg at all, for connect and every retune. */
     @Volatile private var psiphonOnly = false
     @Volatile private var innerReady = false
@@ -203,6 +210,16 @@ class PowConnectionCoordinator(
 
     fun socksPort(): Int = socksPort
 
+    fun isChainEntry(): Boolean = chainEntryMode
+
+    /** Store settings with the chain-entry WARP-only exit forced (never persisted). */
+    private fun effectiveStoreSettings(): PowEngineSettings =
+        if (chainEntryMode) {
+            store.snapshot().copy(exitMode = PowEngineSettings.EXIT_WARP)
+        } else {
+            store.snapshot()
+        }
+
     private fun tunByteTotal(): Long = runCatching {
         val stats = tunStats()
         stats.txBytes + stats.rxBytes
@@ -225,8 +242,10 @@ class PowConnectionCoordinator(
         settings: AdvancedSettingsData,
         backend: TunBackend,
         establishTun: (PowTun2Socks.PrivateAddress, Int) -> ParcelFileDescriptor?,
+        chainEntry: Boolean = false,
     ) {
         stop()
+        chainEntryMode = chainEntry
         coroutineContext.ensureActive()
         qualityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         tunBackend = backend
@@ -260,10 +279,17 @@ class PowConnectionCoordinator(
         lastRetuneAt = 0L
         qualityRetunes.set(0)
         crashRecovers.set(0)
-        currentSettings = PowCarrierFlip.effectiveSettings(store.snapshot(), flippedCarrier)
+        currentSettings = PowCarrierFlip.effectiveSettings(effectiveStoreSettings(), flippedCarrier)
         startupSelecting = true
-        proxyMode = settings.connectionMode == CONNECTION_MODE_PROXY
-        socksPort = if (proxyMode) settings.socksPort else PowCoreConfig.SOCKS_PORT
+        // Chain entry is proxy-only on the native core's own SOCKS port, so
+        // Xray dials 127.0.0.1:CHAIN_SOCKS_PORT directly (no relay singleton,
+        // no TUN). That port must stay distinct from the Xray SOCKS inbound.
+        proxyMode = chainEntryMode || settings.connectionMode == CONNECTION_MODE_PROXY
+        socksPort = when {
+            chainEntryMode -> PowCoreConfig.CHAIN_SOCKS_PORT
+            proxyMode -> settings.socksPort
+            else -> PowCoreConfig.SOCKS_PORT
+        }
         PowLiveExit.reset()
         armRegionPhase()
         ladderIndex = rememberedLadderStart()
@@ -312,7 +338,7 @@ class PowConnectionCoordinator(
                         )
                         flippedCarrier = other
                         currentSettings = PowCarrierFlip.effectiveSettings(
-                            store.snapshot(),
+                            effectiveStoreSettings(),
                             flippedCarrier,
                         )
                         outer = raiseOuterLeg(
@@ -395,8 +421,10 @@ class PowConnectionCoordinator(
                 startupSelecting = false
                 recordLadderWinner()
                 maybeStartSidecar()
-                rememberConnectedMode()
+                if (!chainEntryMode) rememberConnectedMode()
                 val ready = when {
+                    chainEntryMode ->
+                        "WARP chain entry ready · SOCKS 127.0.0.1:$socksPort (Xray exit behind WARP)"
                     proxyMode -> "Yosra PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
                     warpOnly -> "Yosra PoW ready · Tunnel VPN through WARP"
                     directPsiphon -> "Yosra PoW ready · Tunnel VPN through Psiphon"
@@ -417,9 +445,12 @@ class PowConnectionCoordinator(
                 // Arm before markConnected: VPN-up callbacks race the service's second
                 // markConnected and must not treat TUN bring-up as path loss.
                 connectGraceUntilMs = SystemClock.elapsedRealtime() + CONNECT_GRACE_MS
-                ConnectionStateStore.markConnected()
+                // Chain entry: the Xray exit is not up yet; the service marks
+                // Connected only after its own candidate probe passes, and its
+                // health monitor owns recovery (no second session watch here).
+                if (!chainEntryMode) ConnectionStateStore.markConnected()
             }
-            startSessionWatch()
+            if (!chainEntryMode) startSessionWatch()
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { stop() }
             throw cancelled
@@ -641,7 +672,7 @@ class PowConnectionCoordinator(
         if (next != null) {
             flippedCarrier = next
             blackholeStrikes = 0
-            currentSettings = PowCarrierFlip.effectiveSettings(store.snapshot(), flippedCarrier)
+            currentSettings = PowCarrierFlip.effectiveSettings(effectiveStoreSettings(), flippedCarrier)
             AppLogRepository.warning(
                 LogSource.POW,
                 "MASQUE carrier flipped to ${next.uppercase()} after repeated blackhole ($where)",
@@ -709,32 +740,38 @@ class PowConnectionCoordinator(
 
     private fun publishReconnecting(reason: String) {
         if (stopRequested.get()) return
-        ConnectionStateStore.markConnecting()
+        if (!chainEntryMode) ConnectionStateStore.markConnecting()
         PowStatusStore.update(
             PowPhase.STARTING,
             8,
             PowNetworkRestore.statusDetail(reason),
         )
-        notificationSink?.invoke(false)
+        if (!chainEntryMode) notificationSink?.invoke(false)
     }
 
     private fun publishConnected() {
         if (stopRequested.get()) return
         lastRadioIdentity = PowCarrier.radioIdentity(appContext)
-        ConnectionStateStore.markConnecting()
-        ConnectionStateStore.markConnected()
+        if (!chainEntryMode) {
+            ConnectionStateStore.markConnecting()
+            ConnectionStateStore.markConnected()
+        }
         val outer = PowStatusStore.status.value.outerLabel.ifBlank {
             PowCoreConfig.outerLabel(lastOuterProtocol.ifBlank { store.rememberedOuterProtocol().orEmpty() })
         }
         val ready = when {
+            chainEntryMode ->
+                "WARP chain entry ready · SOCKS 127.0.0.1:$socksPort (Xray exit behind WARP)"
             proxyMode -> "Yosra PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
             warpOnly -> "Yosra PoW ready · Tunnel VPN through WARP"
             directPsiphon -> "Yosra PoW ready · Tunnel VPN through Psiphon"
             else -> "Yosra PoW ready · Tunnel VPN through Psiphon over WARP"
         }
         PowStatusStore.update(PowPhase.CONNECTED, 100, ready, outerLabel = outer)
-        notificationSink?.invoke(true)
-        startSessionWatch()
+        if (!chainEntryMode) {
+            notificationSink?.invoke(true)
+            startSessionWatch()
+        }
     }
 
     private suspend fun retuneInnerOnly(reason: String): Boolean {
@@ -1150,7 +1187,7 @@ class PowConnectionCoordinator(
             routing = true
             socksPort = warpSocks
         }
-        PowLiveExit.publish(socksPort, warp = true)
+        if (!chainEntryMode) PowLiveExit.publish(socksPort, warp = true)
     }
 
     /** Bounded startup-only comparison of existing H2 peers and Psiphon strategies. */
@@ -1631,6 +1668,7 @@ class PowConnectionCoordinator(
         if (PowStatusStore.status.value.phase != PowPhase.FAILED) {
             PowStatusStore.reset()
         }
+        chainEntryMode = false
     }
 
     private fun sidecarWanted(): Boolean =
@@ -2275,13 +2313,13 @@ class PowConnectionCoordinator(
 
     private fun publishSimSwitchReconnecting() {
         if (stopRequested.get()) return
-        ConnectionStateStore.markConnecting()
+        if (!chainEntryMode) ConnectionStateStore.markConnecting()
         PowStatusStore.update(
             PowPhase.STARTING,
             20,
             PowNetworkRestore.simSwitchDetail(),
         )
-        notificationSink?.invoke(false)
+        if (!chainEntryMode) notificationSink?.invoke(false)
     }
 
     private fun cancelSimSwitchWork() {
@@ -2694,6 +2732,17 @@ class PowConnectionCoordinator(
                 return false
             }
             if (stopRequested.get()) return false
+            if (warpOnly) {
+                // WARP-only (incl. chain entry): the fresh outer leg is the
+                // whole path; never rebuild a Psiphon inner behind it.
+                innerReady = true
+                lastRetuneAt = SystemClock.elapsedRealtime()
+                AppLogRepository.success(
+                    LogSource.POW,
+                    "WARP-only path refreshed via $outer",
+                )
+                return true
+            }
             armRegionPhase(retune = true)
             ladderIndex = rememberedLadderStart()
             ladderAttempts = 0

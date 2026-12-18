@@ -867,6 +867,7 @@ object SettingsBackup {
             masqueCarrierMode = bag.choice("${p}adv_masque_carrier_mode", current.masqueCarrierMode, d.masqueCarrierMode, PowEngineSettings.CARRIER_CHOICES.toSet()),
             carrierFlipEnabled = bag.bool("${p}adv_carrier_flip", current.carrierFlipEnabled),
             idleBridgeCheck = bag.bool("${p}adv_idle_bridge_check", current.idleBridgeCheck),
+            chainExitBehindWarp = bag.bool("${p}adv_chain_exit_behind_warp", current.chainExitBehindWarp),
             psiphonStrategy = bag.choice(
                 "${p}psiphon_connection_strategy",
                 current.psiphonStrategy,
@@ -1072,6 +1073,7 @@ object SettingsBackup {
         settings.putTyped("${p}adv_masque_carrier_mode", "string", value.masqueCarrierMode)
         settings.putTyped("${p}adv_carrier_flip", "bool", value.carrierFlipEnabled)
         settings.putTyped("${p}adv_idle_bridge_check", "bool", value.idleBridgeCheck)
+        settings.putTyped("${p}adv_chain_exit_behind_warp", "bool", value.chainExitBehindWarp)
         settings.putTyped("${p}psiphon_connection_strategy", "string", value.psiphonStrategy)
         settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)
     }

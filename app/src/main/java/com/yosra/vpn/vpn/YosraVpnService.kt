@@ -116,6 +116,14 @@ class YosraVpnService : VpnService() {
     private val autoBootstrapper by lazy { AutoConfigBootstrapper(applicationContext) }
     /** The Patterniha link Auto is connected with, so a health failure can be charged to it. */
     @Volatile private var activeAutoUri: String? = null
+    /**
+     * Chained exit behind WARP (Xray Auto only): the PoW coordinator is up as
+     * a WARP-only entry on PowCoreConfig.CHAIN_SOCKS_PORT and Xray proxy
+     * outbounds dial through it. Owned by the Auto connect; every teardown
+     * path stops it via cleanupRoute unless explicitly kept for the next
+     * candidate / bootstrap round of the same connect.
+     */
+    @Volatile private var chainEntryActive = false
     @Volatile private var connectJob: Job? = null
     @Volatile private var healthJob: Job? = null
     @Volatile private var statsJob: Job? = null
@@ -304,7 +312,9 @@ class YosraVpnService : VpnService() {
         runCatching { unregisterReceiver(screenOnReceiver) }
         stopNotificationTraffic(resetCounters = true)
         val workers = serviceScope.coroutineContext[Job]
-        if (activeEngine.isPow && !releasedByDisconnect) runCatching { powCoordinator.signalStop() }
+        if ((activeEngine.isPow || chainEntryActive) && !releasedByDisconnect) {
+            runCatching { powCoordinator.signalStop() }
+        }
         powCoordinator.notificationSink = null
         serviceScope.cancel()
         routeLifecycle.retire(workers) {
@@ -704,13 +714,13 @@ class YosraVpnService : VpnService() {
                 }
                 val profile = profileStore.activeProfile() ?: profileStore.selectedProfile()
                 if (isProxyMode()) {
-                    proxyCore.start(edge, candidate.settings, profile, candidate.runtimeOptions)
+                    proxyCore.start(edge, candidate.settings, profile, effectiveRuntimeOptions(candidate))
                 } else {
                     nativeTunEngine.reloadKeepingTun(
                         edge,
                         candidate.settings,
                         profile,
-                        candidate.runtimeOptions,
+                        effectiveRuntimeOptions(candidate),
                         aiRoute = aiRoutePlan,
                     )
                 }
@@ -768,13 +778,13 @@ class YosraVpnService : VpnService() {
                 }
                 val profile = profileStore.activeProfile() ?: profileStore.selectedProfile()
                 if (isProxyMode()) {
-                    proxyCore.start(edge, candidate.settings, profile, candidate.runtimeOptions)
+                    proxyCore.start(edge, candidate.settings, profile, effectiveRuntimeOptions(candidate))
                 } else {
                     nativeTunEngine.reloadKeepingTun(
                         edge,
                         candidate.settings,
                         profile,
-                        candidate.runtimeOptions,
+                        effectiveRuntimeOptions(candidate),
                         aiRoute = aiRoutePlan,
                     )
                 }
@@ -795,7 +805,7 @@ class YosraVpnService : VpnService() {
         if (disconnectGate.repeatStop(closeAppTasks)) {
             // Idempotent: a second tap (or notification + app) must not start a second teardown.
             AppLogRepository.info(LogSource.SERVICE, "Disconnect already in progress")
-            if (activeEngine.isPow) runCatching { powCoordinator.signalStop() }
+            if (activeEngine.isPow || chainEntryActive) runCatching { powCoordinator.signalStop() }
             return
         }
         activeRouteProbeId?.let {
@@ -806,7 +816,7 @@ class YosraVpnService : VpnService() {
         disconnectGate.begin(stopToken, closeAppTasks)
         // Tell the PoW engine right away so a blocking native step (key race, certificate
         // renewal, address scan, MASQUE dial) aborts before we start joining jobs.
-        if (activeEngine.isPow) runCatching { powCoordinator.signalStop() }
+        if (activeEngine.isPow || chainEntryActive) runCatching { powCoordinator.signalStop() }
         val pendingJobs = listOfNotNull(
             routeProbeJob, connectJob, healthJob, statsJob, latencyJob, adaptiveLearningJob, networkWatchJob,
         ).distinct()
@@ -847,7 +857,7 @@ class YosraVpnService : VpnService() {
     private fun warnDisconnectStillDraining(stopToken: Long) {
         if (destroyed || generation.get() != stopToken || !disconnectGate.isStopping(stopToken)) return
         AppLogRepository.warning(LogSource.SERVICE, "Disconnect still draining; keeping reconnect queued")
-        if (activeEngine.isPow) runCatching { powCoordinator.signalStop() }
+        if (activeEngine.isPow || chainEntryActive) runCatching { powCoordinator.signalStop() }
     }
 
     @Synchronized
@@ -1076,6 +1086,7 @@ class YosraVpnService : VpnService() {
         snapshot: UnderlyingNetworkSnapshot,
         settings: AdvancedSettingsData,
         systemDns: List<java.net.InetAddress>,
+        chainSocksPort: Int? = null,
     ) {
         autoSpeedJob?.cancel()
         val power = getSystemService(PowerManager::class.java)
@@ -1090,11 +1101,75 @@ class YosraVpnService : VpnService() {
                 self?.cancel()
             }
             try {
-                runCatching { autoBootstrapper.measureSpeeds(snapshot, settings, systemDns, ::wanted) }
+                runCatching {
+                    autoBootstrapper.measureSpeeds(snapshot, settings, systemDns, ::wanted, chainSocksPort)
+                }
             } finally {
                 watcher.cancel()
                 com.yosra.vpn.auto.XrayLiveFlow.done(com.yosra.vpn.auto.XrayFlowStageId.SPEED_RANK)
             }
+        }
+    }
+
+    private fun chainSocksPortOrNull(): Int? =
+        if (chainEntryActive) PowCoreConfig.CHAIN_SOCKS_PORT else null
+
+    /** Candidate options plus the WARP chain entry port while it is up. */
+    private fun effectiveRuntimeOptions(
+        candidate: AdaptiveCandidate,
+    ): com.yosra.vpn.mci.MciXrayRuntimeOptions =
+        candidate.runtimeOptions.copy(chainSocksPort = chainSocksPortOrNull())
+
+    /**
+     * Chained exit behind WARP (opt-in, Auto only): raise the WARP-only PoW
+     * entry and wait until it carries, before any Xray candidate is tried.
+     * No-op when the setting is off, so the plain Auto path is unchanged.
+     * Throws on failure: the user asked for the chain, so never fall back
+     * to dialling the exit directly.
+     */
+    private suspend fun startChainEntryIfEnabled(token: Long, settings: AdvancedSettingsData) {
+        if (!powEngineStore.snapshot().chainExitBehindWarp) return
+        if (chainEntryActive && powCoordinator.isChainEntry() && powCoordinator.isRunning()) {
+            AppLogRepository.info(LogSource.POW, "WARP chain entry already up; reusing it")
+            return
+        }
+        chainEntryActive = true
+        try {
+            check(settings.socksPort != PowCoreConfig.CHAIN_SOCKS_PORT) {
+                "Xray SOCKS port ${settings.socksPort} collides with the WARP chain entry port; " +
+                    "change the SOCKS port in advanced settings"
+            }
+            AppLogRepository.info(
+                LogSource.POW,
+                "Chained exit behind WARP: raising WARP entry on 127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}",
+            )
+            powCoordinator.connect(
+                settings.copy(
+                    connectionMode = CONNECTION_MODE_PROXY,
+                    socksAddress = "127.0.0.1",
+                    socksPort = PowCoreConfig.CHAIN_SOCKS_PORT,
+                ).validated(),
+                sessionTunBackend,
+                { _, _ -> null },
+                chainEntry = true,
+            )
+            coroutineContext.ensureActive()
+            if (token != generation.get()) throw CancellationException("stale connect generation")
+            check(powCoordinator.isRunning()) { "WARP chain entry did not stay up" }
+            AppLogRepository.success(
+                LogSource.POW,
+                "WARP chain entry up; Xray exit will dial through 127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}",
+            )
+        } catch (cancelled: CancellationException) {
+            chainEntryActive = false
+            runCatching { powCoordinator.stop() }
+            throw cancelled
+        } catch (error: Throwable) {
+            chainEntryActive = false
+            runCatching { powCoordinator.stop() }
+            AutoBootstrapStore.fail("ورودی WARP بالا نیامد؛ خروجی زنجیره‌ای متوقف شد")
+            AppLogRepository.error(LogSource.POW, "WARP chain entry failed; failing closed", error)
+            throw error
         }
     }
 
@@ -1110,6 +1185,10 @@ class YosraVpnService : VpnService() {
         }.getOrDefault(emptyList())
         val failedUri = activeAutoUri.takeIf { recovering }
         activeAutoUri = null
+        // Chained exit: WARP entry first, so cached candidates and the
+        // bootstrap batch are all tested from inside WARP. A failed entry
+        // fails the connect closed (no silent direct fallback).
+        startChainEntryIfEnabled(token, settings)
         if (failedUri != null) {
             autoBootstrapper.recordFailure(snapshot, failedUri)
             AppLogRepository.warning(LogSource.ADAPTIVE, "AUTO config failed health check; trying the next cached configs")
@@ -1127,7 +1206,7 @@ class YosraVpnService : VpnService() {
                     activeAutoUri = uri
                     autoBootstrapper.recordSuccess(snapshot, uri)
                     AutoBootstrapStore.stage(AutoStage.CONNECT, AutoStageState.DONE)
-                    scheduleAutoSpeedRanking(token, snapshot, settings, systemDns)
+                    scheduleAutoSpeedRanking(token, snapshot, settings, systemDns, chainSocksPortOrNull())
                     return true
                 }
                 autoBootstrapper.recordFailure(snapshot, uri)
@@ -1151,8 +1230,8 @@ class YosraVpnService : VpnService() {
             com.yosra.vpn.auto.XrayLiveFlow.branch("کانفیگ‌های ذخیره‌شده", "هیچ‌کدام وصل نشد", "جستجوی تازه")
         }
 
-        cleanupRoute(holdVpn = true)
-        val ranked = autoBootstrapper.bootstrap(snapshot, settings, systemDns)
+        cleanupRoute(holdVpn = true, keepChainEntry = true)
+        val ranked = autoBootstrapper.bootstrap(snapshot, settings, systemDns, chainSocksPortOrNull())
             .map(AutoRankedEntry::uri)
             .filter { it != failedUri }
         if (ranked.isNotEmpty() && tryEntries(ranked.take(AUTO_FAILOVER_TRIES))) return
@@ -1224,7 +1303,7 @@ class YosraVpnService : VpnService() {
                 if (token != generation.get()) throw CancellationException("stale connect generation")
                 ConnectionStateStore.updateConnectRouteProgress(progressOffset + index + 1, progressTotal)
                 try {
-                    cleanupRoute(holdVpn = true)
+                    cleanupRoute(holdVpn = true, keepChainEntry = true)
                     val edge = candidate.edge
                     if (rescueGeneration != 0L) {
                         ConnectRescueStore.update(rescueGeneration) { current ->
@@ -1257,7 +1336,12 @@ class YosraVpnService : VpnService() {
                     )
                     activeConnectionMode = candidateSettings.connectionMode
                     if (isProxyMode()) {
-                        val timing = proxyCore.start(edge, candidateSettings, profile, candidate.runtimeOptions)
+                        val timing = proxyCore.start(
+                            edge,
+                            candidateSettings,
+                            profile,
+                            effectiveRuntimeOptions(candidate),
+                        )
                         AppLogRepository.info(
                             LogSource.PROXY,
                             "Local SOCKS5 ready ${candidateSettings.socksAddress}:${candidateSettings.socksPort} " +
@@ -1269,7 +1353,7 @@ class YosraVpnService : VpnService() {
                             edge = edge,
                             settings = candidateSettings,
                             profile = profile,
-                            runtimeOptions = candidate.runtimeOptions,
+                            runtimeOptions = effectiveRuntimeOptions(candidate),
                             aiRoute = aiRoutePlan,
                             backend = sessionTunBackend,
                         ) { establishTun(candidateSettings) }
@@ -1351,7 +1435,7 @@ class YosraVpnService : VpnService() {
                     adaptiveProfileStore.recordFailure(fingerprint, profile, signature, candidate.id)
                     Log.w(TAG, "adaptive candidate ${candidate.id} failed", error)
                     AppLogRepository.warning(LogSource.ADAPTIVE, "Candidate ${candidate.id} rejected", error)
-                    cleanupRoute(holdVpn = true)
+                    cleanupRoute(holdVpn = true, keepChainEntry = true)
                     resourcesActive = false
                     if (index + 1 < candidates.size) {
                         val next = candidates[index + 1]
@@ -1549,6 +1633,7 @@ class YosraVpnService : VpnService() {
         DirectStatusStore.reset()
         // Drop any leftover Tor / PoW / Xray listeners before Direct starts.
         runCatching { torCoordinator.stop() }
+        chainEntryActive = false
         runCatching { powCoordinator.stop() }
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
@@ -1736,7 +1821,7 @@ class YosraVpnService : VpnService() {
         job.invokeOnCompletion { if (aiRouteJob === job) aiRouteJob = null }
     }
 
-    private suspend fun cleanupRoute(holdVpn: Boolean = false) {
+    private suspend fun cleanupRoute(holdVpn: Boolean = false, keepChainEntry: Boolean = false) {
         val armed = holdVpn && shouldHoldKillSwitch()
         if (armed) {
             establishKillSwitchTun()
@@ -1757,7 +1842,14 @@ class YosraVpnService : VpnService() {
         latencyJob = null
         runCatching { torCoordinator.stop() }
         runCatching { directCoordinator.stop() }
-        runCatching { powCoordinator.stop() }
+        if (keepChainEntry && chainEntryActive) {
+            // Same Auto connect, next candidate/bootstrap round: the WARP
+            // entry stays up so exits keep dialling through it.
+            AppLogRepository.debug(LogSource.POW, "WARP chain entry kept for next Auto round")
+        } else {
+            chainEntryActive = false
+            runCatching { powCoordinator.stop() }
+        }
         nativeTunEngine.stop()
         proxyCore.stop()
         TunPacketFilter.stop()
@@ -2725,7 +2817,7 @@ class YosraVpnService : VpnService() {
     }
 
     fun onEvent(json: String) {
-        if (activeEngine.isPow) powCoordinator.onNativeEvent(json)
+        if (activeEngine.isPow || chainEntryActive) powCoordinator.onNativeEvent(json)
     }
 
     companion object {

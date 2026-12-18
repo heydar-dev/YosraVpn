@@ -158,6 +158,7 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_MASQUE_CARRIER_MODE, validated.masqueCarrierMode)
             .putBoolean(KEY_CARRIER_FLIP, validated.carrierFlipEnabled)
             .putBoolean(KEY_IDLE_BRIDGE_CHECK, validated.idleBridgeCheck)
+            .putBoolean(KEY_CHAIN_EXIT_BEHIND_WARP, validated.chainExitBehindWarp)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -293,6 +294,7 @@ class PowEngineStore private constructor(context: Context) {
         masqueCarrierMode = prefs.getString(KEY_MASQUE_CARRIER_MODE, PowEngineSettings.CARRIER_AUTO).orEmpty(),
         carrierFlipEnabled = prefs.getBoolean(KEY_CARRIER_FLIP, true),
         idleBridgeCheck = prefs.getBoolean(KEY_IDLE_BRIDGE_CHECK, true),
+        chainExitBehindWarp = prefs.getBoolean(KEY_CHAIN_EXIT_BEHIND_WARP, false),
     ).validated()
 
     private fun readLastConnect(): PowLastConnect {
@@ -354,6 +356,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_MASQUE_CARRIER_MODE = "adv_masque_carrier_mode"
         private const val KEY_CARRIER_FLIP = "adv_carrier_flip"
         private const val KEY_IDLE_BRIDGE_CHECK = "adv_idle_bridge_check"
+        private const val KEY_CHAIN_EXIT_BEHIND_WARP = "adv_chain_exit_behind_warp"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"

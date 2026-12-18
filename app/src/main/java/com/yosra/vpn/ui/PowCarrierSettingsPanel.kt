@@ -79,6 +79,18 @@ internal fun PowCarrierSettingsPanel() {
             },
         )
         CarrierSwitchRow(
+            title = homeText("Chained exit behind WARP", "خروجی زنجیره‌ای پشت WARP"),
+            subtitle = homeText(
+                "Xray Auto only: WARP comes up first and the exit config dials through it, so the carrier sees only WARP. Slower to connect. Applies next connection.",
+                "فقط Xray خودکار: اول WARP بالا می‌آید و کانفیگ خروجی از داخل آن وصل می‌شود تا اپراتور فقط WARP را ببیند. اتصال کندتر می‌شود. از اتصال بعدی.",
+            ),
+            checked = settings.chainExitBehindWarp,
+            enabled = true,
+            onCheckedChange = {
+                store.save(store.snapshot().copy(chainExitBehindWarp = it))
+            },
+        )
+        CarrierSwitchRow(
             title = homeText("Idle tunnel round-trip check", "اثبات تونل در سکون"),
             subtitle = homeText(
                 "While idle, prove the tunnel with a real request instead of trusting socket state.",

@@ -81,6 +81,7 @@ class AutoConfigBootstrapper(context: Context) {
         snapshot: UnderlyingNetworkSnapshot,
         settings: AdvancedSettingsData,
         systemDns: List<InetAddress>,
+        chainSocksPort: Int? = null,
     ): List<AutoRankedEntry> {
         val fingerprint = snapshot.fingerprint
         val key = networkKey(snapshot)
@@ -203,7 +204,7 @@ class AutoConfigBootstrapper(context: Context) {
         val ok = ArrayList<Pair<AutoCandidate, Long>>()
         for (batch in prepared.chunked(BATCH_SIZE).take(MAX_BATCHES)) {
             coroutineContext.ensureActive()
-            ok += testBatch(batch, settings, depth = 0) {
+            ok += testBatch(batch, settings, depth = 0, chainSocksPort = chainSocksPort) {
                 val done = tested.incrementAndGet()
                 ConnectionStateStore.updateConnectRouteProgress(done, total)
                 AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "$done/$total")
@@ -247,6 +248,7 @@ class AutoConfigBootstrapper(context: Context) {
         settings: AdvancedSettingsData,
         systemDns: List<InetAddress>,
         stillWanted: () -> Boolean,
+        chainSocksPort: Int? = null,
     ) {
         val key = networkKey(snapshot)
         val now = System.currentTimeMillis()
@@ -280,6 +282,7 @@ class AutoConfigBootstrapper(context: Context) {
                     preserveEmptyAlpn = true,
                     preserveTransportFields = true,
                     quietLogging = true,
+                    chainSocksPort = chainSocksPort,
                 ),
             )
         }
@@ -353,6 +356,7 @@ class AutoConfigBootstrapper(context: Context) {
         batch: List<Prepared>,
         settings: AdvancedSettingsData,
         depth: Int,
+        chainSocksPort: Int? = null,
         onTested: () -> Unit,
     ): List<Pair<AutoCandidate, Long>> {
         if (batch.isEmpty()) return emptyList()
@@ -373,6 +377,7 @@ class AutoConfigBootstrapper(context: Context) {
                     preserveEmptyAlpn = true,
                     preserveTransportFields = true,
                     quietLogging = true,
+                    chainSocksPort = chainSocksPort,
                 ),
             )
         }
@@ -388,8 +393,8 @@ class AutoConfigBootstrapper(context: Context) {
                     return emptyList()
                 }
                 val half = batch.size / 2
-                return testBatch(batch.take(half), settings, depth + 1, onTested) +
-                    testBatch(batch.drop(half), settings, depth + 1, onTested)
+                return testBatch(batch.take(half), settings, depth + 1, chainSocksPort, onTested) +
+                    testBatch(batch.drop(half), settings, depth + 1, chainSocksPort, onTested)
             }
             val results = ConcurrentHashMap<Int, Long>()
             val jobs = batch.indices.map { i ->

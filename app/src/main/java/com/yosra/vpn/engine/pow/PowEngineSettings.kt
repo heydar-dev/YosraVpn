@@ -54,6 +54,12 @@ data class PowEngineSettings(
     val carrierFlipEnabled: Boolean = true,
     /** Prove the local tunnel with a real round trip while traffic is idle. */
     val idleBridgeCheck: Boolean = true,
+    /**
+     * Chained exit behind WARP: in Xray Auto mode, raise a WARP-only PoW
+     * entry first and dial the Xray exit through it (dialerProxy), so the
+     * carrier only sees the WARP leg. Off by default; applies next connect.
+     */
+    val chainExitBehindWarp: Boolean = false,
 ) {
     fun validated(): PowEngineSettings = validatedRaw().let { it.copy(chainPsiphon = it.exitMode != EXIT_WARP) }
 

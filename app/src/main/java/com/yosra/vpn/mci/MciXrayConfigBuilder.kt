@@ -21,6 +21,12 @@ data class MciXrayRuntimeOptions(
     val muxEnabledOverride: Boolean? = null,
     /** Xray `debug` log level. Off by default: debug logging costs CPU and battery. */
     val verboseLogging: Boolean = false,
+    /**
+     * Chained exit behind WARP: local SOCKS port of the WARP-only PoW entry.
+     * When set, every proxy outbound dials through a `warp-entry` socks
+     * outbound (sockopt dialerProxy); null keeps the config unchanged.
+     */
+    val chainSocksPort: Int? = null,
 ) {
     companion object {
         val DEFAULT = MciXrayRuntimeOptions()
@@ -49,6 +55,7 @@ internal object MciXrayConfigBuilder {
         socksTunPort: Int? = null,
     ): String {
         val s = settings.validated()
+        validateChainSocksPort(runtimeOptions.chainSocksPort, listOfNotNull(s.socksPort, socksTunPort))
         val identity = runtimeOptions.identityOverride ?: profile.runtimeIdentity(s)
         validateIdentity(identity, runtimeOptions)
         // Built first so an unusable AI exit drops the outbound and its routing rule
@@ -77,6 +84,7 @@ internal object MciXrayConfigBuilder {
             )
             add(proxyOutbound("probe-proxy", identity, edge, s, nativeTun, runtimeOptions, false))
             aiOutbound?.let(::add)
+            runtimeOptions.chainSocksPort?.let { add(warpEntryOutbound(it)) }
             add("""{"tag":"dns-out","protocol":"dns","settings":{"rewriteNetwork":"tcp","rules":[{"action":"hijack"}]}}""")
             add("""{"tag":"block","protocol":"blackhole","settings":{}}""")
             // Xray runs outside the VPN (the app is a disallowed application), so direct sockets
@@ -211,6 +219,9 @@ internal object MciXrayConfigBuilder {
         require(normalized.map { it.settings.routingDomainStrategy }.distinct().size == 1) {
             "Batch routes must use one routing domain strategy"
         }
+        val chainPorts = normalized.mapNotNull { it.runtimeOptions.chainSocksPort }.distinct()
+        require(chainPorts.size <= 1) { "Batch routes must share one WARP chain entry port" }
+        validateChainSocksPort(chainPorts.singleOrNull(), normalized.map { it.settings.socksPort })
 
         val sniffing = """"sniffing":{"enabled":true,"destOverride":["http","tls"],"metadataOnly":false}"""
         val inbounds = normalized.joinToString(",\n") { route ->
@@ -233,6 +244,7 @@ internal object MciXrayConfigBuilder {
                     ),
                 )
             }
+            chainPorts.singleOrNull()?.let { add(warpEntryOutbound(it)) }
             add("""{"tag":"block","protocol":"blackhole","settings":{}}""")
         }.joinToString(",\n")
         val rules = buildList {
@@ -253,6 +265,20 @@ internal object MciXrayConfigBuilder {
               "routing":{"domainStrategy":"${q(routingStrategy)}","rules":[$rules]}
             }
         """.trimIndent()
+    }
+
+    const val WARP_ENTRY_TAG = "warp-entry"
+
+    /** The WARP-only PoW entry the proxy outbounds dial through (chained exit). */
+    private fun warpEntryOutbound(port: Int): String =
+        """{"tag":"$WARP_ENTRY_TAG","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":$port}]}}"""
+
+    private fun validateChainSocksPort(chainSocksPort: Int?, inboundSocksPorts: List<Int>) {
+        if (chainSocksPort == null) return
+        require(chainSocksPort in 1..65535) { "WARP chain entry port out of range: $chainSocksPort" }
+        require(chainSocksPort !in inboundSocksPorts) {
+            "WARP chain entry port $chainSocksPort collides with the Xray SOCKS inbound port"
+        }
     }
 
     private fun proxyOutbound(
@@ -407,7 +433,8 @@ internal object MciXrayConfigBuilder {
             else -> ""
         }
         // TCP Fast Open only without a fragmenter: data in the SYN would bypass the ClientHello cut.
-        val sockopt = """"sockopt":{"domainStrategy":"${q(settings.domainStrategy)}","tcpKeepAliveInterval":${settings.keepAliveIntervalSeconds},"tcpKeepAliveIdle":${settings.keepAliveIdleSeconds},${if (finalmask.isBlank()) TcpFastOpenSupport.field(settings.tcpFastOpen) else ""}"tcpNoDelay":true}"""
+        val dialerProxy = if (runtimeOptions.chainSocksPort != null) ",\"dialerProxy\":\"$WARP_ENTRY_TAG\"" else ""
+        val sockopt = """"sockopt":{"domainStrategy":"${q(settings.domainStrategy)}"$dialerProxy,"tcpKeepAliveInterval":${settings.keepAliveIntervalSeconds},"tcpKeepAliveIdle":${settings.keepAliveIdleSeconds},${if (finalmask.isBlank()) TcpFastOpenSupport.field(settings.tcpFastOpen) else ""}"tcpNoDelay":true}"""
         return listOf(
             "\"network\":\"${q(identity.network)}\"",
             "\"security\":\"${q(identity.security)}\"",
