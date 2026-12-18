@@ -49,18 +49,23 @@ class PowCarrierChoiceMigrationTest {
     }
 
     @Test
-    fun autoKeepsOperatorBehaviourAndManualChoiceFixesOnlyCarrier() {
+    fun autoCarrierIsIndependentOfOperatorAndManualChoiceFixesOnlyCarrier() {
+        // Auto carrier must not depend on the operator profile: identical
+        // equal-test plan on Hamrah Aval and Irancell.
         val mciAuto = PowCoreConfig.outerPlan(
             PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO), mci = true,
         )
-        assertEquals(listOf("masque"), mciAuto.protocols)
-        assertEquals("h2", mciAuto.masqueTransport)
-        assertEquals("both", mciAuto.ipFor("masque"))
         val irancellAuto = PowCoreConfig.outerPlan(
             PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO), mci = false,
         )
-        assertEquals(listOf("masque", "gool", "wireguard"), irancellAuto.protocols)
-        assertEquals("h3", irancellAuto.masqueTransport)
+        assertEquals(mciAuto.protocols, irancellAuto.protocols)
+        assertEquals(mciAuto.masqueTransport, irancellAuto.masqueTransport)
+        assertEquals(mciAuto.summary, irancellAuto.summary)
+        assertEquals(listOf("masque"), mciAuto.protocols)
+        assertEquals("h2", mciAuto.masqueTransport)
+        assertEquals("both", mciAuto.ipFor("masque"))
+        assertTrue(mciAuto.autoCarrier)
+        assertTrue(irancellAuto.autoCarrier)
         // Manual carrier wins on either operator profile.
         val h3OnMci = PowCoreConfig.outerPlan(
             PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_MASQUE_H3), mci = true,

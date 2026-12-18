@@ -15,7 +15,7 @@ data class PowEngineSettings(
     val linkRecipe: String = PowCoreConfig.RECIPE_MASQUE_H2,
     /**
      * Separate protocol/carrier choice under the operator profile:
-     * auto (operator ladder), masque-h2, masque-h3, masque-h3-over-h2,
+     * auto (H2/H3 equal test, independent of the operator profile), masque-h2, masque-h3, masque-h3-over-h2,
      * masque-h3-experimental, wireguard, wow. Blank = not migrated yet;
      * validated() derives it from the legacy [linkRecipe].
      */

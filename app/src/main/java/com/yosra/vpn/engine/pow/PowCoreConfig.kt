@@ -188,7 +188,9 @@ object PowCoreConfig {
 
     fun candidates(settings: PowEngineSettings, mci: Boolean = false): List<String> {
         val mode = settings.outerTransport
-        val ladder = if (mci) MCI_LADDER else OUTER_LADDER
+        // Operator profile never reorders carrier candidates; auto
+        // carrier selection is the H2/H3 equal test, not an operator ladder.
+        val ladder = OUTER_LADDER
         return when {
             mode.isEmpty() || mode == OUTER_AUTO -> ladder
             ladder.contains(mode) || OUTER_LADDER.contains(mode) -> listOf(mode)
@@ -196,7 +198,6 @@ object PowCoreConfig {
         }
     }
 
-    private val MCI_LADDER = listOf("wireguard", "gool", "masque")
 
     const val FIREWALL_AUTO = "auto"
     const val FIREWALL_IRANCELL = "irancell"
@@ -286,12 +287,14 @@ object PowCoreConfig {
     }
 
     /**
-     * Plan from operator profile ([mci] = Hamrah Aval firewall) combined
-     * with the separate protocol/carrier choice. Auto keeps the old
-     * operator behaviour exactly: MCI = MASQUE H2 on both IP families,
-     * Irancell = the MASQUE H3 / WoW / WireGuard ladder. A manual choice
-     * fixes only the protocol/carrier; IP family, H2 fragment and saved
-     * IPs live in their own settings.
+     * Plan from the separate protocol/carrier choice. The operator
+     * profile ([mci] = Hamrah Aval firewall) only applies its own base
+     * firewall profile; it never picks the carrier. Auto is independent
+     * of the operator: MASQUE H2 and H3 get an equal test (same scan and
+     * data-pass check, see PowConnectionCoordinator) and the first one
+     * that really carries data wins, with a flip on blackhole. A manual
+     * choice fixes only the protocol/carrier; IP family, H2 fragment and
+     * saved IPs live in their own settings.
      */
     fun outerPlan(settings: PowEngineSettings, mci: Boolean): PowOuterPlan {
         val s = settings.validated()
@@ -315,13 +318,15 @@ object PowCoreConfig {
             CHOICE_MASQUE_H3_OVER_H2 -> PowOuterPlan(
                 listOf("masque"), "v4", NATIVE_H3_OVER_H2, false, true, H3_NEW_METHOD_LABEL,
             )
-            else -> if (mci) {
-                // Same dial that connected on an MCI modem with the Irancell
-                // firewall selected: HTTP/2, full ClientHello, v4 and v6.
-                PowOuterPlan(listOf("masque"), "both", "h2", false, true, "MASQUE HTTP/2")
-            } else {
-                PowOuterPlan(OUTER_LADDER, "v4", "h3", false, false, "Irancell ladder")
-            }
+            // Auto carrier: identical on every operator profile. Starts
+            // on H2 (or the last carrier that worked, via the flip state)
+            // and the coordinator gives H3 the same equal test when H2
+            // carries nothing; [mci] deliberately does not decide this.
+            else -> PowOuterPlan(
+                listOf("masque"), "both", "h2", false, false,
+                "MASQUE auto (H2/H3 equal test)",
+                autoCarrier = true,
+            )
         }
     }
 }
@@ -335,6 +340,8 @@ class PowOuterPlan(
     val summary: String,
     /** MASQUE H2: saved clean addresses only, no scan. */
     val savedIpsOnly: Boolean = false,
+    /** Auto carrier: H2/H3 equal test, independent of the operator profile. */
+    val autoCarrier: Boolean = false,
 ) {
     fun ipFor(protocol: String): String = when (ipMode) {
         "v6-warp" -> if (protocol == "wireguard" || protocol == "gool") "v6" else "v4"

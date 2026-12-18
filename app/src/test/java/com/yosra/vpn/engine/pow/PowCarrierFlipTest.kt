@@ -27,7 +27,7 @@ class PowCarrierFlipTest {
     }
 
     @Test
-    fun autoAppliesFlippedCarrierOnlyWhenFlipEnabled() {
+    fun autoEqualTestAppliesOtherCarrierRegardlessOfBlackholeSwitch() {
         val flipped = PowCarrierFlip.effectiveSettings(
             PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO),
             flippedCarrier = "h3",
@@ -40,7 +40,11 @@ class PowCarrierFlipTest {
             ),
             flippedCarrier = "h3",
         )
-        assertEquals(PowCoreConfig.RECIPE_AUTO, disabled.linkRecipe)
+        // Initial equal test is inherent to Auto carrier; the switch only
+        // governs flipping on blackhole during a live session.
+        assertEquals(PowCoreConfig.RECIPE_MASQUE_H3, disabled.linkRecipe)
+        assertTrue(PowCarrierFlip.autoCarrier(disabled))
+        assertFalse(PowCarrierFlip.flipAllowed(disabled))
     }
 
     @Test

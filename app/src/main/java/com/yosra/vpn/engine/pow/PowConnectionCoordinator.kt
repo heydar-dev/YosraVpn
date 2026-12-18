@@ -360,10 +360,13 @@ class PowConnectionCoordinator(
                         scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
                     )
                 }
-                if (outer == null && !psiphonOnly && PowCarrierFlip.flipAllowed(effectiveStoreSettings())) {
-                    // Equal carrier test: the first MASQUE carrier greeted
-                    // but carried nothing (or never came up) — give the
-                    // other carrier the same chance before giving up.
+                if (outer == null && !psiphonOnly && PowCarrierFlip.autoCarrier(effectiveStoreSettings())) {
+                    // Equal carrier test, independent of the operator
+                    // profile: the first MASQUE carrier greeted but carried
+                    // nothing (or never came up) — give the other carrier
+                    // the same scan and data-pass check before giving up.
+                    // The blackhole flip switch only governs flipping
+                    // during a live session, not this initial equal test.
                     val current = PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)
                     if (current != null) {
                         val other = PowCarrierFlip.otherCarrier(current)

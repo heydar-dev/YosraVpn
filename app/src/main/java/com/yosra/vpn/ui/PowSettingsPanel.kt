@@ -235,17 +235,17 @@ private fun PowSettingsPanel() {
         PowMenuChoice(
             PowCoreConfig.FIREWALL_AUTO,
             homeText("Automatic", "خودکار"),
-            homeText("Detects the operator and applies its base profile.", "اپراتور خودکار تشخیص داده و پروفایل پایه‌اش اعمال می‌شود."),
+            homeText("Detects the operator and applies only its base firewall profile. Carrier choice below stays independent.", "اپراتور خودکار تشخیص داده و فقط پروفایل پایهٔ فایروالش اعمال می‌شود؛ انتخاب حامل پایین مستقل می‌ماند."),
         ),
         PowMenuChoice(
             PowCoreConfig.FIREWALL_IRANCELL,
             homeText("Irancell", "ایرانسل"),
-            homeText("Irancell base profile: ladder routes tuned for its firewall.", "پروفایل پایه ایرانسل: مسیرهای نردبانی مناسب فایروالش."),
+            homeText("Irancell base firewall profile only; it does not pick the carrier.", "فقط پروفایل پایهٔ فایروال ایرانسل؛ حامل را انتخاب نمی‌کند."),
         ),
         PowMenuChoice(
             PowCoreConfig.FIREWALL_MCI,
             homeText("Hamrah Aval", "همراه اول"),
-            homeText("Hamrah Aval base profile: routes tuned for its firewall.", "پروفایل پایه همراه اول: مسیرهای مناسب فایروالش."),
+            homeText("Hamrah Aval base firewall profile only; it does not pick the carrier.", "فقط پروفایل پایهٔ فایروال همراه اول؛ حامل را انتخاب نمی‌کند."),
         ),
     )
     val carriers = listOf(
@@ -253,8 +253,8 @@ private fun PowSettingsPanel() {
             PowCoreConfig.CHOICE_AUTO,
             homeText("Automatic", "خودکار"),
             homeText(
-                "Operator ladder: Hamrah Aval starts on MASQUE HTTP/2, Irancell tries HTTP/3, WARP-in-WARP, then WireGuard.",
-                "نردبان اپراتور: همراه اول با MASQUE HTTP/2 شروع می‌کند، ایرانسل HTTP/3، بعد WARP داخل WARP و WireGuard را امتحان می‌کند.",
+                "Independent of the operator: MASQUE HTTP/2 and HTTP/3 get an equal test and the first that really carries data wins.",
+                "مستقل از اپراتور: MASQUE HTTP/2 و HTTP/3 در شرایط برابر تست می‌شوند و اولین حاملی که واقعاً داده رد کند انتخاب می‌شود.",
             ),
         ),
         PowMenuChoice(
