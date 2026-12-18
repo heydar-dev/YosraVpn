@@ -8,12 +8,14 @@ import org.junit.Test
 
 class PowCarrierFlipTest {
     @Test
-    fun pinnedCarrierRewritesMasqueRecipe() {
+    fun legacyPinnedCarrierMigratesIntoRecipeAndDisablesFlip() {
         val h3 = PowCarrierFlip.effectiveSettings(
             PowEngineSettings(masqueCarrierMode = "h3"),
             flippedCarrier = null,
         )
         assertEquals(PowCoreConfig.RECIPE_MASQUE_H3, h3.linkRecipe)
+        assertEquals("auto", h3.masqueCarrierMode)
+        assertFalse(h3.carrierFlipEnabled)
         val h2 = PowCarrierFlip.effectiveSettings(
             PowEngineSettings(
                 linkRecipe = PowCoreConfig.RECIPE_MASQUE_H3,
@@ -83,7 +85,10 @@ class PowCarrierFlipTest {
     fun carrierModeNormalizesAndDefaults() {
         assertEquals("auto", PowEngineSettings().validated().masqueCarrierMode)
         assertEquals("auto", PowEngineSettings(masqueCarrierMode = "junk").validated().masqueCarrierMode)
-        assertEquals("h3", PowEngineSettings(masqueCarrierMode = " H3 ").validated().masqueCarrierMode)
+        val migrated = PowEngineSettings(masqueCarrierMode = " H3 ").validated()
+        assertEquals("auto", migrated.masqueCarrierMode)
+        assertEquals(PowCoreConfig.RECIPE_MASQUE_H3, migrated.linkRecipe)
+        assertFalse(migrated.carrierFlipEnabled)
         assertTrue(PowEngineSettings().validated().carrierFlipEnabled)
         assertTrue(PowEngineSettings().validated().idleBridgeCheck)
         assertFalse(PowCarrierFlip.flipAllowed(PowEngineSettings(masqueCarrierMode = "h3")))

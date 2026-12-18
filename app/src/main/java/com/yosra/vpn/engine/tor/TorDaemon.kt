@@ -541,8 +541,25 @@ class TorDaemon(context: Context) {
                 val ptCrashes = PtCrashCounter()
                 var ptDeaths = 0
                 TorLiveFlow.newAttempt()
-                TorLiveFlow.start(TorFlowStageId.PT, TorBootstrapWatch.transportLabel(lastTransportIds).lowercase(), listOf("cache" to if (coldStart) "cold" else "warm"))
+                val transportLabel = TorBootstrapWatch.transportLabel(lastTransportIds)
+                TorLiveFlow.start(
+                    TorFlowStageId.PT,
+                    transportLabel,
+                    listOf(
+                        "transport" to transportLabel,
+                        "cache" to if (coldStart) "cold" else "warm",
+                        "bootstrap timeout" to "${settings.validated().bootstrapTimeoutSecs}s",
+                    ),
+                )
                 TorLiveFlow.fact(TorFlowStageId.DIRECTORY, "cache", if (coldStart) "cold (download)" else "warm (on disk)")
+                TorLiveFlow.fact(TorFlowStageId.DIRECTORY, "transport", transportLabel)
+                TorLiveFlow.fact(TorFlowStageId.BOOTSTRAP, "transport", transportLabel)
+                TorLiveFlow.fact(TorFlowStageId.BOOTSTRAP, "bootstrap timeout", "${settings.validated().bootstrapTimeoutSecs}s")
+                AppLogRepository.info(
+                    LogSource.TOR,
+                    "Bootstrap step: transport=$transportLabel cache=${if (coldStart) "cold" else "warm"} " +
+                        "bootstrapTimeout=${settings.validated().bootstrapTimeoutSecs}s",
+                )
                 try {
                     while (true) {
                     coroutineContext.ensureActive()
@@ -585,7 +602,15 @@ class TorDaemon(context: Context) {
                             lastPercent = percent
                             lastChangeAt = System.currentTimeMillis()
                             if (TorBootstrapWatch.marksHandshake(percent)) reachedHandshake = true
-                            TorLiveFlow.onBootstrap(percent, TorLiveFlow.phaseOf(line))
+                            TorLiveFlow.onBootstrap(
+                                percent,
+                                TorLiveFlow.phaseOf(line),
+                                TorBootstrapWatch.stallBudgetMs(
+                                    percent, reachedHandshake,
+                                    coldStart || !settings.stageTimeouts,
+                                    settings.validated().bootstrapTimeoutSecs,
+                                ) / 1000,
+                            )
                             TorStatusStore.update(
                                 phase = if (percent >= 100) TorPhase.CONNECTED else TorPhase.BOOTSTRAPPING,
                                 bootstrapPercent = percent,
@@ -614,7 +639,14 @@ class TorDaemon(context: Context) {
                         lastPercent = controlPercent
                         lastChangeAt = System.currentTimeMillis()
                         if (TorBootstrapWatch.marksHandshake(controlPercent)) reachedHandshake = true
-                        TorLiveFlow.onBootstrap(controlPercent, "")
+                        TorLiveFlow.onBootstrap(
+                            controlPercent, "",
+                            TorBootstrapWatch.stallBudgetMs(
+                                controlPercent, reachedHandshake,
+                                coldStart || !settings.stageTimeouts,
+                                settings.validated().bootstrapTimeoutSecs,
+                            ) / 1000,
+                        )
                         TorStatusStore.update(
                             phase = if (controlPercent >= 100) TorPhase.CONNECTED else TorPhase.BOOTSTRAPPING,
                             bootstrapPercent = controlPercent,
@@ -654,17 +686,22 @@ class TorDaemon(context: Context) {
                         error(
                             lastProblem.ifBlank {
                                 "Tor handshake not done in ${TorBootstrapWatch.handshakeDeadlineMs(coldStart) / 1000}s " +
-                                    "(stage timeout, at $lastPercent%)"
+                                    "(${TorBootstrapWatch.transportLabel(lastTransportIds)}, stage timeout, at $lastPercent%)"
                             },
                         )
                     }
+                    val stallBudgetMs = TorBootstrapWatch.stallBudgetMs(
+                        lastPercent, reachedHandshake,
+                        coldStart || !settings.stageTimeouts,
+                        settings.validated().bootstrapTimeoutSecs,
+                    )
                     val stalled = lastPercent in 1..99 &&
-                        System.currentTimeMillis() - lastChangeAt >=
-                        TorBootstrapWatch.stallBudgetMs(lastPercent, reachedHandshake, coldStart || !settings.stageTimeouts, settings.validated().bootstrapTimeoutSecs)
+                        System.currentTimeMillis() - lastChangeAt >= stallBudgetMs
                     if (stalled) {
                         error(
                             lastProblem.ifBlank {
-                                "Tor stuck at $lastPercent%. ${TorBootstrapWatch.transportLabel(lastTransportIds)} bridge is not completing the circuit."
+                                "Tor stuck at $lastPercent% after ${stallBudgetMs / 1000}s stall budget. " +
+                                    "${TorBootstrapWatch.transportLabel(lastTransportIds)} bridge is not completing the circuit."
                             },
                         )
                     }

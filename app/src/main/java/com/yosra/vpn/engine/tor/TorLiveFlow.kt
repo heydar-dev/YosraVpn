@@ -86,10 +86,21 @@ object TorLiveFlow {
     }
 
     /** Called from the existing bootstrap watcher on every new percentage. */
-    fun onBootstrap(percent: Int, phase: String) {
+    fun onBootstrap(percent: Int, phase: String, stallBudgetSecs: Long = 0L) {
         mutable.update { it.copy(percent = percent, phaseText = phase.ifBlank { it.phaseText }) }
+        val phaseText = phase.ifBlank { snapshot.value.phaseText }
+        val stall = if (stallBudgetSecs > 0L) " · stall budget ${stallBudgetSecs}s" else ""
+        val progressDetail = "$percent% · ${phaseText.ifBlank { "bootstrap" }}$stall"
+        fact(TorFlowStageId.BOOTSTRAP, "percent", "$percent%")
+        if (phaseText.isNotBlank()) fact(TorFlowStageId.BOOTSTRAP, "phase", phaseText)
+        if (stallBudgetSecs > 0L) fact(TorFlowStageId.BOOTSTRAP, "stall budget", "${stallBudgetSecs}s")
+        if (percent in 15..99) {
+            fact(TorFlowStageId.DIRECTORY, "percent", "$percent%")
+            if (phaseText.isNotBlank()) fact(TorFlowStageId.DIRECTORY, "phase", phaseText)
+            if (stallBudgetSecs > 0L) fact(TorFlowStageId.DIRECTORY, "stall budget", "${stallBudgetSecs}s")
+        }
         val ptState = snapshot.value.stage(TorFlowStageId.PT).state
-        if (percent < 2 && ptState == TorFlowState.PENDING) start(TorFlowStageId.PT, "webtunnel")
+        if (percent < 2 && ptState == TorFlowState.PENDING) start(TorFlowStageId.PT, "pluggable transport")
         if (percent >= 2) {
             if (ptState != TorFlowState.DONE) done(TorFlowStageId.PT, "connected to pluggable transport")
             startIfPending(TorFlowStageId.HANDSHAKE)
@@ -98,6 +109,12 @@ object TorLiveFlow {
         if (percent >= 15) {
             doneIfNot(TorFlowStageId.HANDSHAKE)
             startIfPending(TorFlowStageId.DIRECTORY)
+        }
+        if (percent in 15..99 && snapshot.value.stage(TorFlowStageId.DIRECTORY).state == TorFlowState.RUNNING) {
+            set(TorFlowStageId.DIRECTORY) { it.copy(detail = progressDetail) }
+        }
+        if (percent in 2..99 && snapshot.value.stage(TorFlowStageId.BOOTSTRAP).state == TorFlowState.RUNNING) {
+            set(TorFlowStageId.BOOTSTRAP) { it.copy(detail = progressDetail) }
         }
         if (percent >= 75) doneIfNot(TorFlowStageId.DIRECTORY)
         if (percent >= 100) doneIfNot(TorFlowStageId.BOOTSTRAP)

@@ -211,10 +211,21 @@ internal fun ConnectProgressOverlay(
                 val steps = ConnectProgressModel.torSteps(snap)
                 val failedDetail = snap.stages.values.lastOrNull { it.state == TorFlowState.FAILED }?.detail.orEmpty()
                 val focused = steps.getOrNull(ConnectProgressModel.focusIndex(steps))?.detail.orEmpty()
+                val failedCopy = TorStageCopy.detail(failedDetail)
+                val focusedCopy = TorStageCopy.detail(focused)
+                val phaseCopy = TorStageCopy.phase(snap.phaseText)
                 val detail = when {
-                    mode == OverlayMode.FAILED && failedDetail.isNotBlank() -> failedDetail
-                    snap.percent in 1..99 -> homeLtr("${snap.percent}%") + "  " + snap.phaseText.ifBlank { focused }
-                    else -> focused
+                    mode == OverlayMode.FAILED && failedDetail.isNotBlank() ->
+                        homeText(failedCopy.first, failedCopy.second)
+                    snap.percent in 1..99 && snap.phaseText.isNotBlank() -> homeText(
+                        "${snap.percent}%  ${phaseCopy.first}",
+                        "${snap.percent}٪  ${phaseCopy.second}",
+                    )
+                    snap.percent in 1..99 -> homeText(
+                        "${snap.percent}%  ${focusedCopy.first}",
+                        "${snap.percent}٪  ${focusedCopy.second}",
+                    )
+                    else -> homeText(focusedCopy.first, focusedCopy.second)
                 }
                 OverlayData(steps, detail, snap.startedAt)
             }

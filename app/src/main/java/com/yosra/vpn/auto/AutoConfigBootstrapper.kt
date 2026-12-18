@@ -109,9 +109,15 @@ class AutoConfigBootstrapper(context: Context) {
         val fetcher = PatternihaFetcher(store, snapshot.network)
         val list = fetcher.load()
         val primaryParsed = list?.let { PatternihaList.parse(it.text) }.orEmpty()
-        val extraParsed = fetcher.loadExtra().flatMap { result ->
-            PatternihaList.parse(result.text).take(result.feed?.cap ?: 0)
+        val extraResults = fetcher.loadExtra()
+        val extraByFeed = extraResults.map { result ->
+            (result.feed?.name ?: result.source) to
+                PatternihaList.parse(result.text).take(result.feed?.cap ?: 0)
         }
+        extraByFeed.forEach { (name, configs) ->
+            log("AUTO source $name: ${configs.size} configs")
+        }
+        val extraParsed = extraByFeed.flatMap { it.second }
         val parsed = PatternihaList.mergeFeeds(primaryParsed, extraParsed)
         if (extraParsed.isNotEmpty()) {
             log("AUTO extra feeds: ${extraParsed.size} candidates from ${AutoConfigFeed.EXTRA_FEEDS.size} public sources")
@@ -121,12 +127,18 @@ class AutoConfigBootstrapper(context: Context) {
             XrayLiveFlow.fail(XrayFlowStageId.LIST, "GitHub / jsDelivr / API در دسترس نبود")
             return emptyList()
         }
-        AutoBootstrapStore.stage(AutoStage.LIST, AutoStageState.DONE, "${parsed.size} · ${list?.source}")
+        AutoBootstrapStore.stage(
+            AutoStage.LIST,
+            AutoStageState.DONE,
+            "${parsed.size} · ${list?.source}" +
+                if (extraByFeed.isNotEmpty()) " · +${extraParsed.size} از ${extraByFeed.size} منبع اضافه" else "",
+        )
         XrayLiveFlow.done(
             XrayFlowStageId.LIST,
             "${parsed.size} کانفیگ",
             listOf(
                 "source" to (list?.source ?: "-"),
+                "extra sources" to extraByFeed.joinToString(", ") { "${it.first}=${it.second.size}" },
                 "ECH" to parsed.count { it.variant == AutoVariant.ECH }.toString(),
                 "fm+cs" to parsed.count { it.variant == AutoVariant.FM }.toString(),
             ),
@@ -176,7 +188,14 @@ class AutoConfigBootstrapper(context: Context) {
         XrayLiveFlow.start(XrayFlowStageId.ECH, "UDP type-65 → DoH → cache")
 
         // 4. Batch real-delay test
-        AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "0/${ordered.size}")
+        AutoBootstrapStore.stage(
+            AutoStage.TEST,
+            AutoStageState.RUNNING,
+            "0/${ordered.size}" + if (chainSocksPort != null) " · از داخل WARP" else "",
+        )
+        if (chainSocksPort != null) {
+            log("AUTO chained exit: testing ${ordered.size} configs through WARP entry 127.0.0.1:$chainSocksPort")
+        }
         val echCache = HashMap<String, String>()
         var droppedLoopback = 0
         val prepared = ordered.mapNotNull { c ->

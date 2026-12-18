@@ -1143,6 +1143,12 @@ class YosraVpnService : VpnService() {
                 LogSource.POW,
                 "Chained exit behind WARP: raising WARP entry on 127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}",
             )
+            com.yosra.vpn.engine.pow.PowStatusStore.note("Chained exit: raising WARP entry")
+            com.yosra.vpn.auto.XrayLiveFlow.branch(
+                "خروجی زنجیره‌ای",
+                "ورودی WARP بالا می‌آید",
+                "تست کانفیگ از داخل تونل",
+            )
             powCoordinator.connect(
                 settings.copy(
                     connectionMode = CONNECTION_MODE_PROXY,
@@ -1160,6 +1166,7 @@ class YosraVpnService : VpnService() {
                 LogSource.POW,
                 "WARP chain entry up; Xray exit will dial through 127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}",
             )
+            com.yosra.vpn.engine.pow.PowStatusStore.note("Chained exit: WARP entry up; testing exit inside tunnel")
         } catch (cancelled: CancellationException) {
             chainEntryActive = false
             runCatching { powCoordinator.stop() }
@@ -2713,6 +2720,7 @@ class YosraVpnService : VpnService() {
         }
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_yosra)
+            .apply { VpnNotificationAvatar.bitmap(this@YosraVpnService)?.let { setLargeIcon(it) } }
             .setVpnContent(this, message, country, traffic, showRates = engineStatus)
             .setContentIntent(openApp)
             .setColor(ContextCompat.getColor(this, R.color.notification_accent))

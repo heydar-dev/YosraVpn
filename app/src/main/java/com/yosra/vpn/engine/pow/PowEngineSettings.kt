@@ -48,7 +48,11 @@ data class PowEngineSettings(
     val h2KeepaliveSecs: Int = H2_KEEPALIVE_DEFAULT_SECS,
     /** Seconds to wait for the keepalive PONG before dropping the session (core default 20). */
     val h2KeepaliveTimeoutSecs: Int = H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
-    /** MASQUE carrier: auto (recipe decides, flip allowed), or pinned h2 / h3. */
+    /**
+     * Legacy MASQUE carrier pin (auto/h2/h3). The connection method
+     * (linkRecipe) is now the single H2/H3 choice; a stored pin is migrated
+     * into linkRecipe by validated() and this returns to auto.
+     */
     val masqueCarrierMode: String = CARRIER_AUTO,
     /** In auto mode, flip H2<->H3 after repeated blackhole deaths. */
     val carrierFlipEnabled: Boolean = true,
@@ -70,6 +74,18 @@ data class PowEngineSettings(
         val firewall = firewallProfile.trim().lowercase()
         val recipe = linkRecipe.trim().lowercase()
         val fetch = keyFetch.trim().lowercase()
+        val carrier = masqueCarrierMode.trim().lowercase().let { if (it in CARRIER_CHOICES) it else CARRIER_AUTO }
+        val recipeNorm = if (recipe in PowCoreConfig.RECIPES) recipe else PowCoreConfig.RECIPE_AUTO
+        // Unify the old duplicate H2/H3 choice: a pinned carrier becomes the
+        // connection method itself and flipping turns off (pin meant no flip).
+        val migratedRecipe = if (carrier != CARRIER_AUTO && recipeNorm in setOf(
+                PowCoreConfig.RECIPE_AUTO, PowCoreConfig.RECIPE_MASQUE_H2, PowCoreConfig.RECIPE_MASQUE_H3,
+            )
+        ) {
+            if (carrier == CARRIER_H3) PowCoreConfig.RECIPE_MASQUE_H3 else PowCoreConfig.RECIPE_MASQUE_H2
+        } else {
+            recipeNorm
+        }
         return copy(
             psiphonStrategy = psiphonStrategy.takeIf { it in setOf("A", "F", "U", "S") } ?: "auto",
             exitCountryCode = country,
@@ -81,7 +97,7 @@ data class PowEngineSettings(
             obfuscationProfile = if (obfuscation in OBFUSCATION_PROFILES) obfuscation else "balanced",
             scanMode = PowCoreConfig.normalizeScanMode(scanMode),
             firewallProfile = if (firewall in PowCoreConfig.FIREWALLS) firewall else PowCoreConfig.FIREWALL_AUTO,
-            linkRecipe = if (recipe in PowCoreConfig.RECIPES) recipe else PowCoreConfig.RECIPE_AUTO,
+            linkRecipe = migratedRecipe,
             keyFetch = if (fetch in PowCoreConfig.KEY_FETCHES) fetch else PowCoreConfig.KEY_AUTO,
             h2Obfuscation = h2Obfuscation.trim().lowercase().let { if (it in H2_OBFS_CHOICES) it else H2_OBFS_UNCHANGED },
             exitMode = exitMode.trim().lowercase().let { if (it in EXIT_MODES) it else EXIT_CHAIN },
@@ -95,7 +111,8 @@ data class PowEngineSettings(
             // Any interval/timeout combination is allowed; the choice list
             // already keeps the timeout at 5s or more (>= the 3s floor).
             h2KeepaliveTimeoutSecs = snapToChoice(h2KeepaliveTimeoutSecs, H2_KEEPALIVE_TIMEOUT_CHOICES),
-            masqueCarrierMode = masqueCarrierMode.trim().lowercase().let { if (it in CARRIER_CHOICES) it else CARRIER_AUTO },
+            masqueCarrierMode = CARRIER_AUTO,
+            carrierFlipEnabled = if (carrier != CARRIER_AUTO && migratedRecipe != recipeNorm) false else carrierFlipEnabled,
             // Always on — toggles removed from UI; ignore any old off prefs.
             ghostHandover = true,
             h2LargeWindows = true,

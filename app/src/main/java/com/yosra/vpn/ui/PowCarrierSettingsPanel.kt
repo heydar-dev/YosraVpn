@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,77 +16,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.yosra.vpn.engine.pow.PowEngineSettings
+import com.yosra.vpn.engine.pow.PowCoreConfig
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.ui.theme.YosraColors
 
 /**
- * MASQUE carrier settings (auto / pinned H2 / pinned H3, blackhole flip,
- * idle bridge round-trip check). Self-contained panel; embed it in the
- * PoW settings screen. Applies from the next connection.
+ * Carrier flip + idle bridge check, shown under the connection method.
+ * The method above (Auto / MASQUE HTTP/2 / HTTP/3) is the single H2/H3
+ * choice; this panel only decides whether a blackholing carrier flips to
+ * the other one. Applies from the next connection.
  */
 @Composable
 internal fun PowCarrierSettingsPanel() {
     val context = LocalContext.current
     val store = PowEngineStore.get(context)
     val settings by store.settings.collectAsStateWithLifecycle()
+    val flipApplies = settings.linkRecipe in setOf(
+        PowCoreConfig.RECIPE_AUTO,
+        PowCoreConfig.RECIPE_MASQUE_H2,
+        PowCoreConfig.RECIPE_MASQUE_H3,
+    )
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = homeText("MASQUE carrier", "حامل MASQUE"),
+            text = homeText("Carrier flip", "چرخش حامل"),
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             color = YosraColors.TextPrimary,
         )
-        Text(
-            text = homeText(
-                "Auto tries both HTTP/2 and HTTP/3 equally and flips when one connects but carries no data. Applies next connection.",
-                "خودکار هر دو مسیر HTTP/2 و HTTP/3 را برابر امتحان می‌کند و اگر یکی وصل شد ولی داده رد نکرد، به دیگری می‌چرخد. از اتصال بعدی.",
-            ),
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            color = YosraColors.TextSecondary,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(
-                PowEngineSettings.CARRIER_AUTO to homeText("Auto", "خودکار"),
-                PowEngineSettings.CARRIER_H2 to "HTTP/2",
-                PowEngineSettings.CARRIER_H3 to "HTTP/3",
-            ).forEach { (value, label) ->
-                FilterChip(
-                    selected = settings.masqueCarrierMode == value,
-                    onClick = {
-                        store.save(store.snapshot().copy(masqueCarrierMode = value))
-                    },
-                    label = { Text(label, color = YosraColors.TextPrimary) },
-                )
-            }
-        }
         CarrierSwitchRow(
             title = homeText("Flip carrier on blackhole", "چرخش حامل هنگام سیاه‌چاله"),
             subtitle = homeText(
-                "In Auto, switch H2/H3 after repeated connect-but-no-data deaths.",
-                "در حالت خودکار، بعد از مرگ‌های مکررِ وصل‌ولی‌بی‌داده، بین H2 و H3 بچرخ.",
+                "The connection method above picks the starting carrier. If it connects but carries no data repeatedly, switch between HTTP/2 and HTTP/3 by itself. Applies next connection.",
+                "روش اتصال بالا حامل شروع را انتخاب می‌کند. اگر وصل شد ولی مکرراً داده رد نکرد، خودش بین HTTP/2 و HTTP/3 بچرخد. از اتصال بعدی.",
             ),
             checked = settings.carrierFlipEnabled,
-            enabled = settings.masqueCarrierMode == PowEngineSettings.CARRIER_AUTO,
+            enabled = flipApplies,
             onCheckedChange = {
                 store.save(store.snapshot().copy(carrierFlipEnabled = it))
-            },
-        )
-        CarrierSwitchRow(
-            title = homeText("Chained exit behind WARP", "خروجی زنجیره‌ای پشت WARP"),
-            subtitle = homeText(
-                "Xray Auto only: WARP comes up first and the exit config dials through it, so the carrier sees only WARP. Slower to connect. Applies next connection.",
-                "فقط Xray خودکار: اول WARP بالا می‌آید و کانفیگ خروجی از داخل آن وصل می‌شود تا اپراتور فقط WARP را ببیند. اتصال کندتر می‌شود. از اتصال بعدی.",
-            ),
-            checked = settings.chainExitBehindWarp,
-            enabled = true,
-            onCheckedChange = {
-                store.save(store.snapshot().copy(chainExitBehindWarp = it))
             },
         )
         CarrierSwitchRow(

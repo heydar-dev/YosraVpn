@@ -307,6 +307,29 @@ class PowConnectionCoordinator(
                     )
                 }
                 PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra PoW")
+                PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)?.let { carrier ->
+                    PowStatusStore.note(
+                        "MASQUE carrier start ${carrier.uppercase()}" +
+                            if (PowCarrierFlip.flipAllowed(currentSettings)) " · flip on blackhole" else " · flip off",
+                    )
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "MASQUE carrier start=${carrier.uppercase()} flipOnBlackhole=" +
+                            PowCarrierFlip.flipAllowed(currentSettings),
+                    )
+                }
+                if (PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe) != null) {
+                    PowStatusStore.note(
+                        "MASQUE data check " +
+                            if (currentSettings.masqueDataCheck) "on (${currentSettings.masqueValidateSecs}s)" else "off",
+                    )
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "MASQUE data check=${currentSettings.masqueDataCheck} " +
+                            "validate=${currentSettings.masqueValidateSecs}s keepalive=" +
+                            "${currentSettings.h2KeepaliveSecs}s/${currentSettings.h2KeepaliveTimeoutSecs}s",
+                    )
+                }
                 if (!proxyMode) {
                     PowTun2Socks.selectPrivateAddress()
                     sessionMtu = PowTunRelayConfig.mtuForChain(
@@ -335,6 +358,9 @@ class PowConnectionCoordinator(
                         AppLogRepository.warning(
                             LogSource.POW,
                             "MASQUE ${current.uppercase()} carried nothing; trying ${other.uppercase()}",
+                        )
+                        PowStatusStore.note(
+                            "Carrier flip ${current.uppercase()} to ${other.uppercase()}: carried nothing",
                         )
                         flippedCarrier = other
                         currentSettings = PowCarrierFlip.effectiveSettings(
@@ -677,6 +703,7 @@ class PowConnectionCoordinator(
                 LogSource.POW,
                 "MASQUE carrier flipped to ${next.uppercase()} after repeated blackhole ($where)",
             )
+            PowStatusStore.note("Carrier flip to ${next.uppercase()}: blackhole ($where)")
         }
     }
 
@@ -2353,6 +2380,8 @@ class PowConnectionCoordinator(
             ) {
                 // Handover blackhole: greeted after the network change but
                 // carries nothing — count it toward a carrier flip.
+                PowStatusStore.note("Network handover: path carries nothing; checking carrier flip")
+                AppLogRepository.warning(LogSource.POW, "Network handover blackhole; counting toward carrier flip")
                 noteBlackholeDeath("network handover")
                 beginNetworkRestore("network lost")
             }
@@ -2405,11 +2434,19 @@ class PowConnectionCoordinator(
                             }
                             if (sample > 0L) {
                                 idleProbeMisses = 0
-                            } else {
-                                idleProbeMisses += 1
                                 AppLogRepository.debug(
                                     LogSource.POW,
+                                    "Idle bridge round trip ok (${sample}ms)",
+                                )
+                            } else {
+                                idleProbeMisses += 1
+                                AppLogRepository.warning(
+                                    LogSource.POW,
                                     "Idle bridge round trip failed ($idleProbeMisses)",
+                                )
+                                PowStatusStore.note(
+                                    "Idle bridge proof failed ($idleProbeMisses)",
+                                    failed = idleProbeMisses >= 2,
                                 )
                                 if (idleProbeMisses >= 2) {
                                     idleProbeMisses = 0

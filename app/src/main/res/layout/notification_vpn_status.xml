@@ -2,6 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="@drawable/notification_vpn_background"
     android:orientation="vertical">
 
     <LinearLayout
@@ -27,6 +28,7 @@
 
             <TextView
                 android:id="@+id/notification_country"
+                android:textColor="#F5D67B"
                 style="@style/VpnNotificationCell"
                 android:layout_width="0dp"
                 android:layout_weight="1"
@@ -44,6 +46,7 @@
 
             <TextView
                 android:id="@+id/notification_status"
+                android:textColor="#FFFFFF"
                 style="@style/VpnNotificationCell"
                 android:gravity="end|center_vertical"
                 android:textAlignment="viewEnd"
@@ -66,6 +69,7 @@
 
             <TextView
                 android:id="@+id/notification_down"
+                android:textColor="#6EE7B7"
                 style="@style/VpnNotificationCell"
                 android:gravity="start|center_vertical"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Line2"
@@ -80,6 +84,7 @@
 
             <TextView
                 android:id="@+id/notification_up"
+                android:textColor="#FCD34D"
                 style="@style/VpnNotificationCell"
                 android:gravity="end|center_vertical"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Line2"

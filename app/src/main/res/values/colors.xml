@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="status_bar">#03120D</color>
-    <color name="notification_accent">#2DD4BF</color>
+    <color name="notification_accent">#10B981</color>
+    <color name="notification_gold">#E8B84B</color>
 </resources>

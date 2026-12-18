@@ -1661,6 +1661,16 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 val title = if (parts.getOrNull(1) == "trying") "Scanning address" else "Rejected: ${parts.drop(1).joinToString(" ")}"
                 PowStepCopy(title, parts.firstOrNull().orEmpty())
             }
+            text.startsWith("MASQUE carrier start") -> PowStepCopy(
+                "MASQUE carrier: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
+                if ("flip on" in text) "flip on blackhole" else "flip off",
+            )
+            text.startsWith("Carrier flip") -> PowStepCopy("Carrier flip", text.removePrefix("Carrier flip ").trim())
+            text.startsWith("MASQUE data check") -> PowStepCopy("Data check", text.removePrefix("MASQUE data check ").trim())
+            text.startsWith("Idle bridge proof") -> PowStepCopy("Idle bridge proof failed", lastWord(text))
+            text.startsWith("Network handover") -> PowStepCopy("Network handover", "path carries nothing")
+            text.startsWith("Chained exit: raising") -> PowStepCopy("Chained exit", "raising WARP entry")
+            text.startsWith("Chained exit: WARP entry up") -> PowStepCopy("Chained exit", "testing exit inside tunnel")
             else -> PowStepCopy(text)
         }
     }
@@ -1726,6 +1736,19 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         )
         text.startsWith("UDP/1701 did not answer, trying TCP") -> PowStepCopy("UDP/1701 جواب نداد؛ امتحان TCP")
         text.startsWith("UDP/1701 did not answer") -> PowStepCopy("UDP/1701 جواب نداد")
+        text.startsWith("MASQUE carrier start") -> PowStepCopy(
+            "حامل MASQUE: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
+            if ("flip on" in text) "چرخش هنگام سیاه‌چاله روشن" else "چرخش خاموش",
+        )
+        text.startsWith("Carrier flip") -> PowStepCopy("چرخش حامل", text.removePrefix("Carrier flip ").trim())
+        text.startsWith("MASQUE data check") -> PowStepCopy(
+            "بررسی عبور واقعی داده",
+            if (" on" in text) "روشن · " + text.substringAfter("(").substringBefore(")") else "خاموش",
+        )
+        text.startsWith("Idle bridge proof") -> PowStepCopy("اثبات پل در سکون ناموفق", lastWord(text))
+        text.startsWith("Network handover") -> PowStepCopy("جابه‌جایی شبکه", "مسیر داده رد نمی‌کند؛ بررسی چرخش حامل")
+        text.startsWith("Chained exit: raising") -> PowStepCopy("خروجی زنجیره‌ای", "بالا آوردن ورودی WARP")
+        text.startsWith("Chained exit: WARP entry up") -> PowStepCopy("خروجی زنجیره‌ای", "تست خروجی از داخل تونل")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
     }
 }

@@ -476,15 +476,21 @@ class TorConnectionCoordinator(
         }.toMap()
         if (scan.isNotEmpty()) scoreStore.recordScan(networkKey, scan)
         val best = scan.minByOrNull { it.value }
-        TorLiveFlow.done(
-            TorFlowStageId.SCAN,
-            "${scan.size}/${minOf(bridges.size, WebTunnelHandshake.MAX_PROBE)} live",
-            listOf(
-                "probed" to minOf(bridges.size, WebTunnelHandshake.MAX_PROBE).toString(),
-                "live" to scan.size.toString(),
-                "best latency" to (best?.let { "${it.value} ms · ${it.key.label}" } ?: "-"),
-            ),
-        )
+        val webTunnelCount = bridges.count { it.transport == TorTransport.WEBTUNNEL }
+        if (webTunnelCount == 0) {
+            TorLiveFlow.skip(TorFlowStageId.SCAN, "no WebTunnel bridges to TLS-probe")
+        } else {
+            TorLiveFlow.done(
+                TorFlowStageId.SCAN,
+                "WebTunnel TLS ${scan.size}/${minOf(webTunnelCount, WebTunnelHandshake.MAX_PROBE)} live",
+                listOf(
+                    "TLS probe" to "WebTunnel only",
+                    "probed" to minOf(webTunnelCount, WebTunnelHandshake.MAX_PROBE).toString(),
+                    "live" to scan.size.toString(),
+                    "best latency" to (best?.let { "${it.value} ms · ${it.key.label}" } ?: "-"),
+                ),
+            )
+        }
         val scores = scoreStore.scores(networkKey)
         val live = TorBridgeRanking.order(
             scan.entries.sortedBy { it.value }.map { it.key },
@@ -503,9 +509,11 @@ class TorConnectionCoordinator(
             val batch = batches[index]
             TorLiveFlow.start(
                 TorFlowStageId.BATCH,
-                "${index + 1}/${batches.size}",
+                "${index + 1}/${batches.size} · " +
+                    batch.groupingBy { it.transport.id }.eachCount().entries.joinToString { "${it.key}=${it.value}" },
                 listOf(
                     "batch" to "${index + 1}/${batches.size}",
+                    "transports" to batch.groupingBy { it.transport.id }.eachCount().entries.joinToString { "${it.key}=${it.value}" },
                     "bridges" to batch.joinToString { it.label },
                     "start" to if (processUp && torSettings.singleProcess) "control-port swap" else "new tor process",
                 ),
@@ -649,20 +657,6 @@ class TorConnectionCoordinator(
         )
         val scores = scoreStore.scores(networkKey)
         val now = System.currentTimeMillis()
-        if (publish) {
-            TorLiveFlow.done(
-                TorFlowStageId.POOL,
-                "${merged.size} bridges",
-                listOf(
-                    "last-good" to if (engineStore.lastGoodBridge(networkKey).isNullOrBlank()) "0" else "1",
-                    "scored" to merged.count { TorBridgeRanking.scoreFor(it, scores) != null }.toString(),
-                    "pasted" to TorBridgeParser.parseAll(settings.bridgeLines).size.toString(),
-                    "bundled" to bundled.size.toString(),
-                    "refreshed" to refreshed.size.toString(),
-                    "cooled-down" to merged.count { TorBridgeRanking.scoreFor(it, scores)?.coolingDown(now) == true }.toString(),
-                ),
-            )
-        }
         val ranked = TorBridgeRanking.order(merged, scores, now)
         // Prefer transports whose plugin binary is actually on the device;
         // the rest stay in the catalog but are skipped at launch (lyrebird
@@ -692,6 +686,46 @@ class TorConnectionCoordinator(
             else -> AppLogRepository.info(
                 LogSource.TOR,
                 "Bridge transport automatic: ${selection.bridges.size} bridge(s) across all transports",
+            )
+        }
+        if (publish) {
+            val transportCounts = selection.bridges.groupingBy { it.transport.id }.eachCount()
+            val choiceLabel = when {
+                selection.fellBackToAuto -> "transport ${selection.requested?.id} -> auto (no usable ${selection.requested?.id})"
+                selection.requested != null -> "transport ${selection.requested.id}"
+                else -> "transport auto"
+            }
+            val refreshedSource = if (settings.bridgeRefreshUrl.isBlank()) "Moat" else "custom URL"
+            TorLiveFlow.done(
+                TorFlowStageId.POOL,
+                "$choiceLabel · ${selection.bridges.size} bridges · " +
+                    transportCounts.entries.joinToString { "${it.key}=${it.value}" },
+                listOf(
+                    "transport choice" to choiceLabel.removePrefix("transport "),
+                    "bridges" to selection.bridges.size.toString(),
+                    "pool total" to merged.size.toString(),
+                ) + TorTransport.entries.mapNotNull { t ->
+                    transportCounts[t.id]?.let { "bridges ${t.id}" to it.toString() }
+                } + listOf(
+                    "source bundled" to bundled.size.toString(),
+                    "source refreshed ($refreshedSource)" to refreshed.size.toString(),
+                    "source pasted" to TorBridgeParser.parseAll(settings.bridgeLines).size.toString(),
+                    "source last-good" to if (engineStore.lastGoodBridge(networkKey).isNullOrBlank()) "0" else "1",
+                    "scored" to merged.count { TorBridgeRanking.scoreFor(it, scores) != null }.toString(),
+                    "cooled-down" to merged.count { TorBridgeRanking.scoreFor(it, scores)?.coolingDown(now) == true }.toString(),
+                    "skipped no plugin" to selection.skippedNoPlugin.size.toString(),
+                    "exit country" to exitLabel(settings),
+                    "bootstrap timeout" to "${settings.validated().bootstrapTimeoutSecs}s",
+                ),
+            )
+            AppLogRepository.info(
+                LogSource.TOR,
+                "Bridge step: $choiceLabel bridges=${selection.bridges.size} " +
+                    transportCounts.entries.joinToString { "${it.key}=${it.value}" } +
+                    " sources bundled=${bundled.size} refreshed-$refreshedSource=${refreshed.size} " +
+                    "pasted=${TorBridgeParser.parseAll(settings.bridgeLines).size} " +
+                    "last-good=${if (engineStore.lastGoodBridge(networkKey).isNullOrBlank()) 0 else 1} " +
+                    "exit=${exitLabel(settings)} bootstrapTimeout=${settings.validated().bootstrapTimeoutSecs}s",
             )
         }
         return selection.bridges

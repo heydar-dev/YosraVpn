@@ -91,7 +91,7 @@ private fun TorFlowStageId.title(): String = when (this) {
     TorFlowStageId.SCAN -> homeText("Pre-scan", "پیش‌اسکن پل‌ها")
     TorFlowStageId.BATCH -> homeText("Bridge batch", "دسته پل")
     TorFlowStageId.FRAGMENT -> homeText("Fragment proxy", "پروکسی فرگمنت")
-    TorFlowStageId.PT -> homeText("PT launch", "اجرای WebTunnel")
+    TorFlowStageId.PT -> homeText("Pluggable transport", "اجرای پل انتقال")
     TorFlowStageId.HANDSHAKE -> homeText("TLS / handshake", "دست‌دهی TLS")
     TorFlowStageId.DIRECTORY -> homeText("Directory / consensus", "دایرکتوری و کانسنسوس")
     TorFlowStageId.BOOTSTRAP -> homeText("Bootstrap", "بوت‌استرپ")
@@ -104,14 +104,14 @@ private fun TorFlowStageId.title(): String = when (this) {
 @Composable
 private fun TorFlowStageId.hint(): String = when (this) {
     TorFlowStageId.ARCH -> homeText("Native PT matches CPU", "سازگاری libwebtunnel با پردازنده")
-    TorFlowStageId.POOL -> homeText("last-good, scored, pasted, bundled", "آخرین پل موفق، امتیازدار، دستی، داخلی")
+    TorFlowStageId.POOL -> homeText("transport, sources, counts", "نوع پل، منبع‌ها و تعداد")
     TorFlowStageId.SCAN -> homeText("Which bridges answer TLS", "کدام پل‌ها جواب TLS می‌دهند")
     TorFlowStageId.BATCH -> homeText("Up to 3 batches", "تا ۳ دسته")
     TorFlowStageId.FRAGMENT -> homeText("Splits ClientHello for DPI", "تکه‌کردن ClientHello برای DPI")
-    TorFlowStageId.PT -> homeText("Pluggable transport process", "پروسه انتقال WebTunnel")
+    TorFlowStageId.PT -> homeText("WebTunnel / obfs4 / Snowflake / meek / Conjure", "WebTunnel / obfs4 / Snowflake / meek / Conjure")
     TorFlowStageId.HANDSHAKE -> homeText("10–15%", "۱۰ تا ۱۵٪")
     TorFlowStageId.DIRECTORY -> homeText("15–75%", "۱۵ تا ۷۵٪")
-    TorFlowStageId.BOOTSTRAP -> homeText("Tor bootstrap progress", "پیشرفت راه‌اندازی Tor")
+    TorFlowStageId.BOOTSTRAP -> homeText("Percent, phase, timeout, stall budget", "درصد، مرحله، مهلت اتصال و سکون")
     TorFlowStageId.CIRCUITS -> homeText("Guards, conflux, real bridge", "گاردها، کانفلاکس، پل واقعی")
     TorFlowStageId.TUN -> homeText("MTU, buffers, UDP", "MTU، بافر، UDP")
     TorFlowStageId.THROUGHPUT -> homeText("Small download, screen on", "دانلود کوچک وقتی صفحه روشن است")
@@ -280,7 +280,11 @@ private fun FlowHeader(startedAt: Long, endedAt: Long, now: Long, percent: Int, 
         }
         if (phase.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
-            Text(phase, color = YosraColors.TextSecondary, fontSize = 11.sp, fontFamily = font, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val phaseCopy = TorStageCopy.phase(phase)
+            Text(
+                homeText(phaseCopy.first, phaseCopy.second),
+                color = YosraColors.TextSecondary, fontSize = 11.sp, fontFamily = font, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -337,8 +341,10 @@ private fun FlowNode(
             Column(Modifier.weight(1f)) {
                 val suffix = if (stage.id == TorFlowStageId.BATCH && stage.detail.isNotBlank()) " ${stage.detail}" else ""
                 Text(stage.id.title() + suffix, color = YosraColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = font)
+                val detailCopy = TorStageCopy.detail(stage.detail)
                 Text(
-                    stage.detail.takeIf { it.isNotBlank() && stage.id != TorFlowStageId.BATCH } ?: stage.id.hint(),
+                    stage.detail.takeIf { it.isNotBlank() && stage.id != TorFlowStageId.BATCH }
+                        ?.let { homeText(detailCopy.first, detailCopy.second) } ?: stage.id.hint(),
                     color = YosraColors.TextSecondary, fontSize = 11.sp, fontFamily = font, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -354,15 +360,26 @@ private fun FlowNode(
             Box(Modifier.fillMaxWidth().height(5.dp).background(Color(0x33FFFFFF), CircleShape)) {
                 Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(5.dp).background(color, CircleShape))
             }
-            Text("$percent% · $phase", color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val phaseCopy = TorStageCopy.phase(phase)
+            Text(
+                homeText("$percent% · ${phaseCopy.first}", "$percent٪ · ${phaseCopy.second}"),
+                color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
         AnimatedVisibility(visible = expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 DetailRow(homeText("Status", "وضعیت"), stage.state.label())
                 if (stage.startedAt > 0L) DetailRow(homeText("Started", "شروع"), clock(stage.startedAt))
                 if (stage.endedAt > 0L) DetailRow(homeText("Ended", "پایان"), clock(stage.endedAt))
-                if (stage.detail.isNotBlank()) DetailRow(homeText("Detail", "جزئیات"), stage.detail)
-                stage.facts.forEach { DetailRow(it.first, it.second) }
+                if (stage.detail.isNotBlank()) {
+                    val copy = TorStageCopy.detail(stage.detail)
+                    DetailRow(homeText("Detail", "جزئیات"), homeText(copy.first, copy.second))
+                }
+                stage.facts.forEach {
+                    val key = TorStageCopy.factKey(it.first)
+                    val value = TorStageCopy.factValue(it.first, it.second)
+                    DetailRow(homeText(key.first, key.second), homeText(value.first, value.second))
+                }
                 if (stage.facts.isEmpty() && stage.detail.isBlank()) {
                     Text(homeText("No data yet", "هنوز داده‌ای نیست"), color = YosraColors.TextSecondary, fontSize = 11.sp, fontFamily = font)
                 }

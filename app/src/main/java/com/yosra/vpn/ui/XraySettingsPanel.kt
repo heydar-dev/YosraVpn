@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.settings.AdvancedSettingsStore
 import com.yosra.vpn.ui.theme.YosraColors
@@ -85,6 +86,8 @@ private fun XraySettingsPanel() {
     val context = LocalContext.current
     val store = remember(context) { AdvancedSettingsStore(context) }
     val s by store.state.collectAsStateWithLifecycle()
+    val powStore = remember(context) { PowEngineStore.get(context) }
+    val powSettings by powStore.settings.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { store.snapshot() }
     val accent = YosraColors.DisconnectedBlue
     var resetDialog by remember { mutableStateOf(false) }
@@ -243,6 +246,25 @@ PowSwitchRow(
                         XrayIntField(homeText("Then every (s)", "بعد هر (ثانیه)"), s.keepAliveIntervalSeconds, 1..600, Modifier.weight(1f)) { v -> save { it.copy(keepAliveIntervalSeconds = v) } }
                     }
                 }
+            }
+
+            XraySection(
+                icon = Icons.AutoMirrored.Outlined.AltRoute,
+                title = homeText("Chained exit", "خروجی زنجیره‌ای"),
+                summary = if (powSettings.chainExitBehindWarp) homeText("On · behind WARP", "روشن · پشت WARP") else homeText("Off", "خاموش"),
+                accent = accent,
+            ) {
+                PowSwitchRow(
+                    icon = Icons.AutoMirrored.Outlined.AltRoute,
+                    title = homeText("Chained exit behind WARP", "خروجی زنجیره‌ای پشت WARP"),
+                    subtitle = homeText(
+                        "Xray Auto only: WARP comes up first and the exit config dials through it, so the carrier sees only WARP. Slower to connect. Applies next connection.",
+                        "فقط Xray خودکار: اول WARP بالا می‌آید و کانفیگ خروجی از داخل آن وصل می‌شود تا اپراتور فقط WARP را ببیند. اتصال کندتر می‌شود. از اتصال بعدی.",
+                    ),
+                    checked = powSettings.chainExitBehindWarp,
+                    accent = accent,
+                    onCheckedChange = { v -> powStore.save(powStore.snapshot().copy(chainExitBehindWarp = v)) },
+                )
             }
 
             XraySection(
