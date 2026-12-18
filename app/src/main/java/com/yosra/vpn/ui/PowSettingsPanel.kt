@@ -389,6 +389,8 @@ private fun PowSettingsPanel() {
                     onSelect = { store.save(settings.copy(linkRecipe = it)) },
                 )
                 PowRowDivider()
+                PowCarrierSettingsPanel()
+                PowRowDivider()
                 PowPickerRow(
                     icon = Icons.Outlined.Radar,
                     label = homeText("Search mode", "حالت جستجو"),
@@ -742,8 +744,6 @@ private fun PowAdvancedCard(
                     )
                 },
             )
-            PowRowDivider()
-            PowCarrierSettingsPanel()
             PowRowDivider()
             PowSwitchRow(
                 icon = Icons.AutoMirrored.Outlined.AltRoute,

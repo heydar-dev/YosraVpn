@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.engine.pow.PowEngineStore
+import com.yosra.vpn.ui.theme.YosraColors
 
 /**
  * MASQUE carrier settings (auto / pinned H2 / pinned H3, blackhole flip,
@@ -39,6 +40,7 @@ internal fun PowCarrierSettingsPanel() {
             text = homeText("MASQUE carrier", "حامل MASQUE"),
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
+            color = YosraColors.TextPrimary,
         )
         Text(
             text = homeText(
@@ -47,6 +49,7 @@ internal fun PowCarrierSettingsPanel() {
             ),
             fontSize = 12.sp,
             lineHeight = 18.sp,
+            color = YosraColors.TextSecondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
@@ -59,7 +62,7 @@ internal fun PowCarrierSettingsPanel() {
                     onClick = {
                         store.save(store.snapshot().copy(masqueCarrierMode = value))
                     },
-                    label = { Text(label) },
+                    label = { Text(label, color = YosraColors.TextPrimary) },
                 )
             }
         }
@@ -104,8 +107,8 @@ private fun CarrierSwitchRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, fontSize = 12.sp, lineHeight = 17.sp)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = YosraColors.TextPrimary)
+            Text(subtitle, fontSize = 12.sp, lineHeight = 17.sp, color = YosraColors.TextSecondary)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
