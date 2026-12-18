@@ -1,5 +1,6 @@
 package com.yosra.vpn.vpn
 
+import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -15,19 +16,30 @@ import com.yosra.vpn.R
 
 internal data class VpnNotificationCountry(val name: String, @DrawableRes val flag: Int?)
 
+/** Bordered buttons inside the custom view; system actions cannot take a border. */
+internal data class VpnNotificationActions(
+    val disconnectLabel: String,
+    val pauseLabel: String,
+    val closeLabel: String,
+    val disconnectIntent: PendingIntent,
+    val pauseIntent: PendingIntent,
+    val closeIntent: PendingIntent,
+)
+
 internal fun NotificationCompat.Builder.setVpnContent(
     context: Context,
     status: String,
     country: VpnNotificationCountry?,
     traffic: NotificationTraffic?,
     showRates: Boolean,
+    actions: VpnNotificationActions,
 ): NotificationCompat.Builder {
     setContentTitle(country?.let { "${it.name} · $status" } ?: status)
-    if (traffic == null) return this
 
-    val down = NotificationTrafficMeter.downText(traffic, showRates)
-    val up = NotificationTrafficMeter.upText(traffic, showRates)
-    val views = RemoteViews(context.packageName, R.layout.notification_vpn_status).apply {
+    val down = traffic?.let { NotificationTrafficMeter.downText(it, showRates) }.orEmpty()
+    val up = traffic?.let { NotificationTrafficMeter.upText(it, showRates) }.orEmpty()
+
+    fun views(showButtons: Boolean) = RemoteViews(context.packageName, R.layout.notification_vpn_status).apply {
         setViewVisibility(R.id.notification_country_group, if (country == null) View.GONE else View.VISIBLE)
         if (country != null) {
             setTextViewText(R.id.notification_country, country.name)
@@ -35,16 +47,27 @@ internal fun NotificationCompat.Builder.setVpnContent(
             country.flag?.let { setImageViewResource(R.id.notification_flag, it) }
         }
         setTextViewText(R.id.notification_status, status)
+        setViewVisibility(R.id.notification_rates_row, if (traffic == null) View.GONE else View.VISIBLE)
         setTextViewText(R.id.notification_down, down)
         setTextViewText(R.id.notification_up, up)
+        // Buttons only fit the expanded view; the collapsed card stays compact.
+        setViewVisibility(R.id.notification_buttons_row, if (showButtons) View.VISIBLE else View.GONE)
+        if (showButtons) {
+            setTextViewText(R.id.notification_btn_disconnect, actions.disconnectLabel)
+            setTextViewText(R.id.notification_btn_pause, actions.pauseLabel)
+            setTextViewText(R.id.notification_btn_close, actions.closeLabel)
+            setOnClickPendingIntent(R.id.notification_btn_disconnect, actions.disconnectIntent)
+            setOnClickPendingIntent(R.id.notification_btn_pause, actions.pauseIntent)
+            setOnClickPendingIntent(R.id.notification_btn_close, actions.closeIntent)
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             setLegacyVpnTextSizes(context, country, status, down, up)
         }
     }
-    return setContentText("\u2066$down   $up\u2069")
+    return setContentText(if (traffic == null) status else "\u2066$down   $up\u2069")
         .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-        .setCustomContentView(views)
-        .setCustomBigContentView(views)
+        .setCustomContentView(views(showButtons = false))
+        .setCustomBigContentView(views(showButtons = true))
 }
 
 /** Android 7 uses the same weighted layout but has no framework TextView autosizing. */
