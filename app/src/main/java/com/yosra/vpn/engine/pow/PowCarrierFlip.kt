@@ -8,16 +8,11 @@ package com.yosra.vpn.engine.pow
  * not be retried forever: after [BLACKHOLE_STRIKES_TO_FLIP] consecutive
  * blackhole deaths the other carrier gets its turn. The connection
  * method (linkRecipe) is the single H2/H3 choice; flipping only applies
- * while its switch is on.
+ * in Auto method while its switch is on. A manual H2/H3 pin is never
+ * overridden by flipping, even if the stored switch is still on.
  */
 internal object PowCarrierFlip {
     const val BLACKHOLE_STRIKES_TO_FLIP = 2
-
-    private val MASQUE_RECIPES = setOf(
-        PowCoreConfig.RECIPE_AUTO,
-        PowCoreConfig.RECIPE_MASQUE_H2,
-        PowCoreConfig.RECIPE_MASQUE_H3,
-    )
 
     fun recipeForCarrier(carrier: String): String = when (carrier) {
         PowEngineSettings.CARRIER_H3 -> PowCoreConfig.RECIPE_MASQUE_H3
@@ -45,24 +40,26 @@ internal object PowCarrierFlip {
 
     /**
      * Settings actually used for a connect: a previously flipped carrier
-     * rewrites a MASQUE/auto recipe while flipping is on. Non-MASQUE
-     * recipes and specialised MASQUE recipes (split/saved/experimental)
-     * are untouched. A legacy pinned carrier is migrated into the recipe
-     * by validated(), with flipping off, so it is never overridden here.
+     * rewrites only the Auto recipe while flipping is on. Manual H2/H3
+     * pins, non-MASQUE recipes and specialised MASQUE recipes
+     * (split/saved/experimental) are untouched. A legacy pinned carrier
+     * is migrated into the recipe by validated(), with flipping off, so
+     * it is never overridden here.
      */
     fun effectiveSettings(
         settings: PowEngineSettings,
         flippedCarrier: String?,
     ): PowEngineSettings {
         val s = settings.validated()
-        if (s.linkRecipe !in MASQUE_RECIPES || !s.carrierFlipEnabled) return s
+        if (!flipAllowed(s)) return s
         val carrier = flippedCarrier ?: return s
         return s.copy(linkRecipe = recipeForCarrier(carrier))
     }
 
+    /** Flipping is an Auto-method behaviour only; manual pins win. */
     fun flipAllowed(settings: PowEngineSettings): Boolean {
         val s = settings.validated()
-        return s.carrierFlipEnabled && s.linkRecipe in MASQUE_RECIPES
+        return s.carrierFlipEnabled && s.linkRecipe == PowCoreConfig.RECIPE_AUTO
     }
 
     /**

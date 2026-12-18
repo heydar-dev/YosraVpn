@@ -23,42 +23,41 @@ import com.yosra.vpn.ui.theme.YosraColors
 /**
  * Carrier flip + idle bridge check, shown under the connection method.
  * The method above (Auto / MASQUE HTTP/2 / HTTP/3) is the single H2/H3
- * choice; this panel only decides whether a blackholing carrier flips to
- * the other one. Applies from the next connection.
+ * choice. The flip switch only exists in Auto method: a manual H2/H3
+ * pin must never be overridden by flipping. Applies from the next
+ * connection.
  */
 @Composable
 internal fun PowCarrierSettingsPanel() {
     val context = LocalContext.current
     val store = PowEngineStore.get(context)
     val settings by store.settings.collectAsStateWithLifecycle()
-    val flipApplies = settings.linkRecipe in setOf(
-        PowCoreConfig.RECIPE_AUTO,
-        PowCoreConfig.RECIPE_MASQUE_H2,
-        PowCoreConfig.RECIPE_MASQUE_H3,
-    )
+    val flipApplies = settings.linkRecipe == PowCoreConfig.RECIPE_AUTO
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = homeText("Carrier flip", "چرخش حامل"),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = YosraColors.TextPrimary,
-        )
-        CarrierSwitchRow(
-            title = homeText("Flip carrier on blackhole", "چرخش حامل هنگام سیاه‌چاله"),
-            subtitle = homeText(
-                "The connection method above picks the starting carrier. If it connects but carries no data repeatedly, switch between HTTP/2 and HTTP/3 by itself. Applies next connection.",
-                "روش اتصال بالا حامل شروع را انتخاب می‌کند. اگر وصل شد ولی مکرراً داده رد نکرد، خودش بین HTTP/2 و HTTP/3 بچرخد. از اتصال بعدی.",
-            ),
-            checked = settings.carrierFlipEnabled,
-            enabled = flipApplies,
-            onCheckedChange = {
-                store.save(store.snapshot().copy(carrierFlipEnabled = it))
-            },
-        )
+        if (flipApplies) {
+            Text(
+                text = homeText("Carrier flip", "چرخش حامل"),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YosraColors.TextPrimary,
+            )
+            CarrierSwitchRow(
+                title = homeText("Flip carrier on blackhole", "چرخش حامل هنگام سیاه‌چاله"),
+                subtitle = homeText(
+                    "Auto method only. If the carrier connects but carries no data repeatedly, switch between HTTP/2 and HTTP/3 by itself. Applies next connection.",
+                    "فقط در روش خودکار. اگر حامل وصل شد ولی مکرراً داده رد نکرد، خودش بین HTTP/2 و HTTP/3 بچرخد. از اتصال بعدی.",
+                ),
+                checked = settings.carrierFlipEnabled,
+                enabled = true,
+                onCheckedChange = {
+                    store.save(store.snapshot().copy(carrierFlipEnabled = it))
+                },
+            )
+        }
         CarrierSwitchRow(
             title = homeText("Idle tunnel round-trip check", "اثبات تونل در سکون"),
             subtitle = homeText(

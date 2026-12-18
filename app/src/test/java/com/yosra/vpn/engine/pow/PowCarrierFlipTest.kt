@@ -29,15 +29,42 @@ class PowCarrierFlipTest {
     @Test
     fun autoAppliesFlippedCarrierOnlyWhenFlipEnabled() {
         val flipped = PowCarrierFlip.effectiveSettings(
-            PowEngineSettings(),
+            PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO),
             flippedCarrier = "h3",
         )
         assertEquals(PowCoreConfig.RECIPE_MASQUE_H3, flipped.linkRecipe)
         val disabled = PowCarrierFlip.effectiveSettings(
-            PowEngineSettings(carrierFlipEnabled = false),
+            PowEngineSettings(
+                linkRecipe = PowCoreConfig.RECIPE_AUTO,
+                carrierFlipEnabled = false,
+            ),
             flippedCarrier = "h3",
         )
-        assertEquals(PowCoreConfig.RECIPE_MASQUE_H2, disabled.linkRecipe)
+        assertEquals(PowCoreConfig.RECIPE_AUTO, disabled.linkRecipe)
+    }
+
+    @Test
+    fun manualPinNeverFlipsEvenWhenSwitchStoredOn() {
+        for (recipe in listOf(
+            PowCoreConfig.RECIPE_MASQUE_H2,
+            PowCoreConfig.RECIPE_MASQUE_H3,
+        )) {
+            val pinned = PowEngineSettings(
+                linkRecipe = recipe,
+                carrierFlipEnabled = true,
+            )
+            assertFalse(PowCarrierFlip.flipAllowed(pinned))
+            assertEquals(
+                recipe,
+                PowCarrierFlip.effectiveSettings(pinned, flippedCarrier = "h3").linkRecipe,
+            )
+            assertNull(PowCarrierFlip.carrierAfterBlackhole(pinned, "h2", 5))
+        }
+        assertTrue(
+            PowCarrierFlip.flipAllowed(
+                PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO),
+            ),
+        )
     }
 
     @Test
@@ -62,9 +89,10 @@ class PowCarrierFlipTest {
 
     @Test
     fun flipNeedsRepeatedBlackholesAndAutoMode() {
-        assertNull(PowCarrierFlip.carrierAfterBlackhole(PowEngineSettings(), "h2", 1))
-        assertEquals("h3", PowCarrierFlip.carrierAfterBlackhole(PowEngineSettings(), "h2", 2))
-        assertEquals("h2", PowCarrierFlip.carrierAfterBlackhole(PowEngineSettings(), "h3", 3))
+        val auto = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO)
+        assertNull(PowCarrierFlip.carrierAfterBlackhole(auto, "h2", 1))
+        assertEquals("h3", PowCarrierFlip.carrierAfterBlackhole(auto, "h2", 2))
+        assertEquals("h2", PowCarrierFlip.carrierAfterBlackhole(auto, "h3", 3))
         assertNull(
             PowCarrierFlip.carrierAfterBlackhole(
                 PowEngineSettings(masqueCarrierMode = "h2"),
@@ -74,7 +102,10 @@ class PowCarrierFlipTest {
         )
         assertNull(
             PowCarrierFlip.carrierAfterBlackhole(
-                PowEngineSettings(carrierFlipEnabled = false),
+                PowEngineSettings(
+                    linkRecipe = PowCoreConfig.RECIPE_AUTO,
+                    carrierFlipEnabled = false,
+                ),
                 "h2",
                 5,
             ),

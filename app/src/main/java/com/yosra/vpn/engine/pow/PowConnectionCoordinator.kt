@@ -322,12 +322,12 @@ class PowConnectionCoordinator(
                 PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)?.let { carrier ->
                     PowStatusStore.note(
                         "MASQUE carrier start ${carrier.uppercase()}" +
-                            if (PowCarrierFlip.flipAllowed(currentSettings)) " · flip on blackhole" else " · flip off",
+                            if (PowCarrierFlip.flipAllowed(effectiveStoreSettings())) " · flip on blackhole" else " · flip off",
                     )
                     AppLogRepository.info(
                         LogSource.POW,
                         "MASQUE carrier start=${carrier.uppercase()} flipOnBlackhole=" +
-                            PowCarrierFlip.flipAllowed(currentSettings),
+                            PowCarrierFlip.flipAllowed(effectiveStoreSettings()),
                     )
                 }
                 if (PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe) != null) {
@@ -360,7 +360,7 @@ class PowConnectionCoordinator(
                         scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
                     )
                 }
-                if (outer == null && !psiphonOnly && PowCarrierFlip.flipAllowed(currentSettings)) {
+                if (outer == null && !psiphonOnly && PowCarrierFlip.flipAllowed(effectiveStoreSettings())) {
                     // Equal carrier test: the first MASQUE carrier greeted
                     // but carried nothing (or never came up) — give the
                     // other carrier the same chance before giving up.
