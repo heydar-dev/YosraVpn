@@ -65,6 +65,15 @@ data class PowEngineSettings(
      */
     val chainExitBehindWarp: Boolean = false,
 ) {
+    /**
+     * True only when the user explicitly chose IPv6 in the MASQUE IP-type
+     * setting ("IPv6" or "Both"). "Auto" lets the recipe decide and "IPv4"
+     * opts out, so neither counts as asking for IPv6; the IPv6/APN
+     * suggestion is gated on this.
+     */
+    fun masqueUsesIpv6(): Boolean =
+        masqueIpVersion.trim().lowercase() in setOf("v6", "both")
+
     fun validated(): PowEngineSettings = validatedRaw().let { it.copy(chainPsiphon = it.exitMode != EXIT_WARP) }
 
     private fun validatedRaw(): PowEngineSettings {

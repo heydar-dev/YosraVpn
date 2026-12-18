@@ -702,10 +702,13 @@ class PowConnectionCoordinator(
     /**
      * MASQUE greeted but carried no data and the network has no IPv6:
      * point at the APN protocol setting, which fixed this on Hamrah Aval.
+     * Only when the user explicitly chose IPv6 (or Both) in the MASQUE
+     * IP-type setting — on Auto/IPv4 the suggestion stays hidden.
      * Shown once per connection; engine behaviour is unchanged.
      */
     private fun noteIpv6HintIfNeeded(where: String) {
         if (ipv6HintShown) return
+        if (!currentSettings.masqueUsesIpv6()) return
         if (NetworkIpv6.state(appContext) != NetworkIpv6.State.OFF) return
         ipv6HintShown = true
         PowStatusStore.note(
