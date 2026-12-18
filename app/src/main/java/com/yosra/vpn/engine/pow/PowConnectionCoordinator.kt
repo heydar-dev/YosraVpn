@@ -147,6 +147,8 @@ class PowConnectionCoordinator(
     /** Carrier flipped to after repeated blackhole deaths (auto mode only). */
     @Volatile private var flippedCarrier: String? = null
     @Volatile private var blackholeStrikes = 0
+    /** IPv6-off APN hint is shown at most once per connection. */
+    @Volatile private var ipv6HintShown = false
     @Volatile private var idleProbeMisses = 0
     @Volatile private var idleIntervals = 0
     @Volatile private var startupSelecting = false
@@ -279,6 +281,7 @@ class PowConnectionCoordinator(
         lastRetuneAt = 0L
         qualityRetunes.set(0)
         crashRecovers.set(0)
+        ipv6HintShown = false
         currentSettings = PowCarrierFlip.effectiveSettings(effectiveStoreSettings(), flippedCarrier)
         startupSelecting = true
         // Chain entry is proxy-only on the native core's own SOCKS port, so
@@ -307,6 +310,15 @@ class PowConnectionCoordinator(
                     )
                 }
                 PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra PoW")
+                val ipv6State = NetworkIpv6.state(appContext)
+                PowStatusStore.note(
+                    "Network IPv6 " + when (ipv6State) {
+                        NetworkIpv6.State.ON -> "on"
+                        NetworkIpv6.State.OFF -> "off"
+                        NetworkIpv6.State.UNKNOWN -> "unknown"
+                    },
+                )
+                AppLogRepository.info(LogSource.POW, "Network IPv6 state=$ipv6State")
                 PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)?.let { carrier ->
                     PowStatusStore.note(
                         "MASQUE carrier start ${carrier.uppercase()}" +
@@ -362,6 +374,7 @@ class PowConnectionCoordinator(
                         PowStatusStore.note(
                             "Carrier flip ${current.uppercase()} to ${other.uppercase()}: carried nothing",
                         )
+                        noteIpv6HintIfNeeded("carrier carried nothing")
                         flippedCarrier = other
                         currentSettings = PowCarrierFlip.effectiveSettings(
                             effectiveStoreSettings(),
@@ -379,6 +392,7 @@ class PowConnectionCoordinator(
                     currentSettings.linkRecipe == PowCoreConfig.RECIPE_MASQUE_H3_EXPERIMENTAL
                 val h3Path = if (carriedH3) "encapsulated H3 over H2" else "native H3"
                 if (outer == null && (!chain || (experimentalH3 && !psiphonOnly))) {
+                    noteIpv6HintIfNeeded("WARP carried no data")
                     error("WARP did not come up")
                 }
                 val outerName: String
@@ -685,7 +699,31 @@ class PowConnectionCoordinator(
      * Record a blackhole death (handshake ok, data dead). After repeated
      * deaths in auto mode the carrier flips for the next reconnect.
      */
+    /**
+     * MASQUE greeted but carried no data and the network has no IPv6:
+     * point at the APN protocol setting, which fixed this on Hamrah Aval.
+     * Shown once per connection; engine behaviour is unchanged.
+     */
+    private fun noteIpv6HintIfNeeded(where: String) {
+        if (ipv6HintShown) return
+        if (NetworkIpv6.state(appContext) != NetworkIpv6.State.OFF) return
+        ipv6HintShown = true
+        PowStatusStore.note(
+            "IPv6 hint: IPv6 is off on this network; suggestion: turning " +
+                "IPv6 on in the APN (protocol IPv4/IPv6) may help",
+        )
+        AppLogRepository.warning(
+            LogSource.POW,
+            "IPv6 is off on this network and MASQUE carried no data ($where). " +
+                "Suggestion: turning IPv6 on in the APN (protocol IPv4/IPv6) may help; " +
+                "it is not guaranteed to fix the connection. " +
+                "پیشنهاد: روشن‌کردن IPv6 در APN (پروتکل IPv4/IPv6) ممکن است کمک کند؛ " +
+                "تضمینی برای وصل‌شدن نیست.",
+        )
+    }
+
     private fun noteBlackholeDeath(where: String) {
+        noteIpv6HintIfNeeded(where)
         if (!PowCarrierFlip.flipAllowed(store.snapshot())) return
         blackholeStrikes += 1
         val current = flippedCarrier

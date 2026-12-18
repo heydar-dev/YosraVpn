@@ -7,7 +7,9 @@
 
 package com.yosra.vpn.ui
 
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.animation.AnimatedContent
@@ -1509,6 +1511,7 @@ private data class PowStepRow(
     val detail: String,
     val state: PowStepState,
     val repeats: Int = 1,
+    val ipv6Hint: Boolean = false,
 )
 
 /** Maps raw engine steps to display rows and folds back-to-back repeats into one row. */
@@ -1520,7 +1523,12 @@ private fun powStepRows(steps: List<com.yosra.vpn.engine.pow.PowStep>, persian: 
         if (last != null && last.title == copy.title && last.detail == copy.detail) {
             rows[rows.lastIndex] = last.copy(state = step.state, repeats = last.repeats + 1)
         } else {
-            rows += PowStepRow(copy.title, copy.detail, step.state)
+            rows += PowStepRow(
+                copy.title,
+                copy.detail,
+                step.state,
+                ipv6Hint = step.text.startsWith("IPv6 hint"),
+            )
         }
     }
     return rows
@@ -1606,10 +1614,39 @@ private fun PowStepLine(row: PowStepRow, persian: Boolean, font: androidx.compos
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-                    maxLines = 1,
+                    maxLines = if (row.ipv6Hint) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Start,
                     style = direction,
+                )
+            }
+            if (row.ipv6Hint) {
+                val context = LocalContext.current
+                Text(
+                    text = homeText("Open APN settings", "باز کردن تنظیمات APN"),
+                    color = YosraColors.ConnectingCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = font,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .border(0.75.dp, YosraColors.CardBorder, RoundedCornerShape(8.dp))
+                        .clickable {
+                            val actions = listOf(
+                                Settings.ACTION_APN_SETTINGS,
+                                Settings.ACTION_WIRELESS_SETTINGS,
+                                Settings.ACTION_SETTINGS,
+                            )
+                            for (action in actions) {
+                                val opened = runCatching {
+                                    context.startActivity(
+                                        Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }.isSuccess
+                                if (opened) break
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
                 )
             }
         }
@@ -1667,6 +1704,13 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             )
             text.startsWith("Carrier flip") -> PowStepCopy("Carrier flip", text.removePrefix("Carrier flip ").trim())
             text.startsWith("MASQUE data check") -> PowStepCopy("Data check", text.removePrefix("MASQUE data check ").trim())
+            text.startsWith("Network IPv6") -> PowStepCopy(
+                "Network IPv6: " + text.removePrefix("Network IPv6 ").trim(),
+            )
+            text.startsWith("IPv6 hint") -> PowStepCopy(
+                "Suggestion: IPv6 is off on this network",
+                "Turning IPv6 on in the APN (protocol IPv4/IPv6) may help",
+            )
             text.startsWith("Idle bridge proof") -> PowStepCopy("Idle bridge proof failed", lastWord(text))
             text.startsWith("Network handover") -> PowStepCopy("Network handover", "path carries nothing")
             text.startsWith("Chained exit: raising") -> PowStepCopy("Chained exit", "raising WARP entry")
@@ -1744,6 +1788,17 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("MASQUE data check") -> PowStepCopy(
             "بررسی عبور واقعی داده",
             if (" on" in text) "روشن · " + text.substringAfter("(").substringBefore(")") else "خاموش",
+        )
+        text.startsWith("Network IPv6") -> PowStepCopy(
+            "IPv6 شبکه: " + when (text.removePrefix("Network IPv6 ").trim()) {
+                "on" -> "روشن"
+                "off" -> "خاموش"
+                else -> "نامشخص"
+            },
+        )
+        text.startsWith("IPv6 hint") -> PowStepCopy(
+            "پیشنهاد: IPv6 روی این شبکه خاموش است",
+            "روشن‌کردن IPv6 در APN (پروتکل IPv4/IPv6) ممکن است کمک کند",
         )
         text.startsWith("Idle bridge proof") -> PowStepCopy("اثبات پل در سکون ناموفق", lastWord(text))
         text.startsWith("Network handover") -> PowStepCopy("جابه‌جایی شبکه", "مسیر داده رد نمی‌کند؛ بررسی چرخش حامل")
