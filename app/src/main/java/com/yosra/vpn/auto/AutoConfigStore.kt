@@ -6,7 +6,8 @@ import java.io.File
 /** Disk state for Auto: per-network ranking and DPI type, ECH keys, and the last good list. */
 class AutoConfigStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val listFile = File(context.applicationContext.filesDir, "auto/${AutoConfigFeed.ID}-configs.txt")
+    private val filesDir = context.applicationContext.filesDir
+    private fun listFile(feedId: String) = File(filesDir, "auto/$feedId-configs.txt")
 
     @Synchronized
     fun ranking(networkKey: String): List<AutoRankedEntry> = AutoRanking.decode(prefs.getString("rank:${AutoConfigFeed.ID}:$networkKey", null))
@@ -49,27 +50,36 @@ class AutoConfigStore(context: Context) {
         prefs.edit().putString("ech:${domain.lowercase()}", "$key|$now").apply()
     }
 
-    fun cachedList(): String? = listFile.takeIf(File::isFile)?.readText(Charsets.UTF_8)?.takeIf(String::isNotBlank)
+    fun cachedList(feedId: String = AutoConfigFeed.ID): String? =
+        listFile(feedId).takeIf(File::isFile)?.readText(Charsets.UTF_8)?.takeIf(String::isNotBlank)
 
-    fun listFetchedAt(): Long = prefs.getLong("list_fetched_at:${AutoConfigFeed.ID}", 0L)
+    fun listFetchedAt(feedId: String = AutoConfigFeed.ID): Long = prefs.getLong("list_fetched_at:$feedId", 0L)
 
-    fun listEtag(url: String): String? = prefs.getString("etag:${AutoConfigFeed.ID}:$url", null)
+    fun listEtag(url: String, feedId: String = AutoConfigFeed.ID): String? = prefs.getString("etag:$feedId:$url", null)
 
-    fun saveList(text: String, url: String, etag: String?, now: Long) {
-        listFile.parentFile?.mkdirs()
-        val tmp = File(listFile.parentFile, "${listFile.name}.tmp")
+    fun saveList(text: String, url: String, etag: String?, now: Long, feedId: String = AutoConfigFeed.ID) {
+        val file = listFile(feedId)
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp")
         tmp.writeText(text, Charsets.UTF_8)
-        if (!tmp.renameTo(listFile)) {
-            listFile.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(text, Charsets.UTF_8)
             tmp.delete()
         }
-        prefs.edit().putLong("list_fetched_at:${AutoConfigFeed.ID}", now).putString("list_source:${AutoConfigFeed.ID}", url)
-            .apply { if (etag != null) putString("etag:${AutoConfigFeed.ID}:$url", etag) else remove("etag:${AutoConfigFeed.ID}:$url") }
+        prefs.edit().putLong("list_fetched_at:$feedId", now).putString("list_source:$feedId", url)
+            .apply { if (etag != null) putString("etag:$feedId:$url", etag) else remove("etag:$feedId:$url") }
             .apply()
     }
 
-    fun touchList(now: Long) {
-        prefs.edit().putLong("list_fetched_at:${AutoConfigFeed.ID}", now).apply()
+    fun touchList(now: Long, feedId: String = AutoConfigFeed.ID) {
+        prefs.edit().putLong("list_fetched_at:$feedId", now).apply()
+    }
+
+    /** Extra public config feeds on/off (default on); primary Freeport list is unaffected. */
+    fun extraSourcesEnabled(): Boolean = prefs.getBoolean("extra_sources_enabled", true)
+
+    fun setExtraSourcesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("extra_sources_enabled", enabled).apply()
     }
 
     companion object {

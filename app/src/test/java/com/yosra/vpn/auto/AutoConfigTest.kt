@@ -161,4 +161,42 @@ class AutoConfigTest {
         assertEquals("", EchDns.echFromDnsJson("""{"Status":0}"""))
     }
 
+
+    @Test
+    fun extraFeedsAreHttpsUniqueAndCapped() {
+        val feeds = AutoConfigFeed.EXTRA_FEEDS
+        assertTrue(feeds.size >= 8)
+        assertEquals(feeds.size, feeds.map { it.id }.distinct().size)
+        feeds.forEach { feed ->
+            assertTrue(feed.cap in 1..500)
+            assertTrue(feed.urls.isNotEmpty())
+            feed.urls.forEach { assertTrue(it.startsWith("https://raw.githubusercontent.com/")) }
+        }
+        assertTrue(AutoConfigFeed.EXTRA_QUOTA in 1 until 48)
+    }
+
+    @Test
+    fun mergeFeedsKeepsPrimaryFirstAndDedupes() {
+        val primary = PatternihaList.parse(fmA)
+        val extra = PatternihaList.parse(listOf(fmA, echB).joinToString("\n"))
+        val merged = PatternihaList.mergeFeeds(primary, extra)
+        assertEquals(listOf(fmA, echB), merged.map { it.uri })
+    }
+
+    @Test
+    fun extraQuotaReservesTailSlotsAndFillsBack() {
+        fun cand(i: Int) = AutoCandidate("vless://u$i@h$i.example:443?security=tls#x$i", AutoVariant.OTHER, "h$i.example", "k$i")
+        val ordered = (1..10).map(::cand)
+        val extra = (101..105).map(::cand)
+        val result = PatternihaList.withExtraQuota(ordered, extra, quota = 3)
+        assertEquals(10, result.size)
+        assertEquals((1..7).map { "vless://u$it@h$it.example:443?security=tls#x$it" }, result.take(7).map { it.uri })
+        assertEquals(3, result.count { it.uri in extra.map { e -> e.uri } })
+        // Fewer extras than quota: primary tail fills the rest, size preserved.
+        val filled = PatternihaList.withExtraQuota(ordered, extra.take(1), quota = 3)
+        assertEquals(10, filled.size)
+        assertEquals(1, filled.count { it.uri == extra.first().uri })
+        // No extras: unchanged.
+        assertEquals(ordered, PatternihaList.withExtraQuota(ordered, emptyList(), quota = 3))
+    }
 }

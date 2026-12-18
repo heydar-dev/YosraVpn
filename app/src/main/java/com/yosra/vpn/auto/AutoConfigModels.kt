@@ -19,6 +19,9 @@ data class AutoCandidate(
     val cleanIp: Boolean = false,
 )
 
+/** One extra public config feed; [cap] bounds how many parsed candidates it may contribute. */
+data class AutoExtraFeed(val id: String, val name: String, val urls: List<String>, val cap: Int)
+
 /** Source for Engine 1 Auto; kept separate from manually imported Patterniha URLs. */
 object AutoConfigFeed {
     const val ID = "freeport-alive-v1"
@@ -30,6 +33,27 @@ object AutoConfigFeed {
         "https://fastly.jsdelivr.net/gh/mhammaddawudi/freeport@configs/alive.txt",
         API_URL,
     )
+
+    /**
+     * Extra public feeds (live-checked 2026-12-18, plain vless/trojan lines). They only
+     * supplement the primary Freeport list: primary candidates keep priority and extra
+     * candidates get a small reserved quota of the capped test (see PatternihaList.withExtraQuota).
+     */
+    val EXTRA_FEEDS = listOf(
+        AutoExtraFeed("mehrtat-vless", "mehrtat tested VLESS", listOf("https://raw.githubusercontent.com/mehrtat/vless-collector/main/vless.txt"), 100),
+        AutoExtraFeed("morpheus-iran", "morpheusadam Iran bundle", listOf("https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/iran.txt"), 400),
+        AutoExtraFeed("alirewa-config", "Alirewa configs", listOf("https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/config.txt"), 400),
+        AutoExtraFeed("argh73-vless", "Argh73 VLESS", listOf("https://raw.githubusercontent.com/Argh73/VpnConfigCollector/refs/heads/main/Splitted-By-Protocol/Vless.txt"), 400),
+        AutoExtraFeed("argh73-trojan", "Argh73 Trojan", listOf("https://raw.githubusercontent.com/Argh73/VpnConfigCollector/refs/heads/main/Splitted-By-Protocol/Trojan.txt"), 200),
+        AutoExtraFeed("vestra-vless", "VestraNet VLESS", listOf("https://raw.githubusercontent.com/MustafaBaqer/VestraNet-Nodes/main/protocols/vless.txt"), 300),
+        AutoExtraFeed("vestra-trojan", "VestraNet Trojan", listOf("https://raw.githubusercontent.com/MustafaBaqer/VestraNet-Nodes/main/protocols/trojan.txt"), 150),
+        AutoExtraFeed("mohammadaz2", "v2rayConfigsForYou", listOf("https://raw.githubusercontent.com/mohammadaz2/v2rayConfigsForYou/main/configs.txt"), 300),
+        AutoExtraFeed("f0rc3run-vless", "F0rc3Run VLESS", listOf("https://raw.githubusercontent.com/F0rc3Run/F0rc3Run/refs/heads/main/splitted-by-protocol/vless.txt"), 100),
+        AutoExtraFeed("f0rc3run-trojan", "F0rc3Run Trojan", listOf("https://raw.githubusercontent.com/F0rc3Run/F0rc3Run/refs/heads/main/splitted-by-protocol/trojan.txt"), 100),
+    )
+
+    /** Reserved slots of the capped Auto test for extra-feed candidates. */
+    const val EXTRA_QUOTA = 8
 }
 
 /** Pure parsing/ordering of Auto config lists (also used for Patterniha imports). */
@@ -111,6 +135,24 @@ object PatternihaList {
             a.getOrNull(i)?.let(::add)
             b.getOrNull(i)?.let(::add)
         }
+    }
+
+    /** Primary candidates first; extra-feed candidates appended, deduped by uri. */
+    fun mergeFeeds(primary: List<AutoCandidate>, extras: List<AutoCandidate>): List<AutoCandidate> =
+        (primary + extras).distinctBy(AutoCandidate::uri)
+
+    /**
+     * Reserves the last [quota] slots of the capped test for extra-feed candidates so a
+     * primary list full of ECH/FM variants cannot starve them out entirely. Primary order
+     * is otherwise preserved; unused quota slots are filled back from the primary tail.
+     */
+    fun withExtraQuota(ordered: List<AutoCandidate>, extra: List<AutoCandidate>, quota: Int): List<AutoCandidate> {
+        if (quota <= 0 || extra.isEmpty() || ordered.isEmpty()) return ordered
+        val kept = ordered.dropLast(quota.coerceAtMost(ordered.size))
+        val keptUris = kept.mapTo(HashSet(), AutoCandidate::uri)
+        val reserved = diversify(extra.distinctBy(AutoCandidate::uri).filter { it.uri !in keptUris }).take(quota)
+        val fill = ordered.drop(kept.size).filter { c -> reserved.none { it.uri == c.uri } }
+        return (kept + reserved + fill).distinctBy(AutoCandidate::uri).take(ordered.size)
     }
 
     fun addressOf(uri: String): String? {

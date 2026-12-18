@@ -105,8 +105,16 @@ class AutoConfigBootstrapper(context: Context) {
 
         // 2. List
         AutoBootstrapStore.stage(AutoStage.LIST, AutoStageState.RUNNING)
-        val list = PatternihaFetcher(store, snapshot.network).load()
-        val parsed = list?.let { PatternihaList.parse(it.text) }.orEmpty()
+        val fetcher = PatternihaFetcher(store, snapshot.network)
+        val list = fetcher.load()
+        val primaryParsed = list?.let { PatternihaList.parse(it.text) }.orEmpty()
+        val extraParsed = fetcher.loadExtra().flatMap { result ->
+            PatternihaList.parse(result.text).take(result.feed?.cap ?: 0)
+        }
+        val parsed = PatternihaList.mergeFeeds(primaryParsed, extraParsed)
+        if (extraParsed.isNotEmpty()) {
+            log("AUTO extra feeds: ${extraParsed.size} candidates from ${AutoConfigFeed.EXTRA_FEEDS.size} public sources")
+        }
         if (parsed.isEmpty()) {
             AutoBootstrapStore.fail("لیست کانفیگ دریافت نشد (GitHub/jsDelivr)", AutoStage.LIST)
             XrayLiveFlow.fail(XrayFlowStageId.LIST, "GitHub / jsDelivr / API در دسترس نبود")
@@ -149,7 +157,11 @@ class AutoConfigBootstrapper(context: Context) {
             }
         }
         val stripped = parsed.filterNot { it.variant == AutoVariant.ECH && isLoopbackHost(it.address) }
-        val ordered = PatternihaList.order(stripped + copies + echCopies, dpi, fingerprint.hasIpv6, MAX_CANDIDATES)
+        val ordered = PatternihaList.withExtraQuota(
+            PatternihaList.order(stripped + copies + echCopies, dpi, fingerprint.hasIpv6, MAX_CANDIDATES),
+            extraParsed,
+            AutoConfigFeed.EXTRA_QUOTA,
+        )
         log(
             "AUTO clean-IP: ${cleanIps.size} IPs, FM copies=${copies.size}, " +
                 "ECH placeholders=${echPlaceholders.size} -> remapped=${echCopies.size}",
