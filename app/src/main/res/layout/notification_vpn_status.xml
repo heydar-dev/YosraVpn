@@ -124,7 +124,7 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:textColor="#FCD34D"
+            android:textColor="#E5E7EB"
             android:textSize="13sp"
             android:textStyle="bold" />
 
