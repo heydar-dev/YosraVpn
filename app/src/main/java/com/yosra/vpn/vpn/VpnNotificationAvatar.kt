@@ -12,7 +12,7 @@ import android.graphics.RectF
 import com.yosra.vpn.R
 
 /**
- * The app logo (Yosra's photo) as the notification large icon: center-cropped
+ * The app logo (Yosra's photo) as the notification logo inside the custom view: center-cropped
  * to a circle with a gold ring matching the app theme. Decoded once and
  * cached, since the notification is rebuilt on every traffic refresh.
  */

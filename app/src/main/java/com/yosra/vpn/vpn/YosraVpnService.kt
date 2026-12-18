@@ -2720,7 +2720,8 @@ class YosraVpnService : VpnService() {
         }
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_yosra)
-            .apply { VpnNotificationAvatar.bitmap(this@YosraVpnService)?.let { setLargeIcon(it) } }
+            // No large icon: it is swapped/hidden on expand. The avatar is
+            // inside the custom view so it stays identical in both states.
             .setVpnContent(
                 this,
                 message,
