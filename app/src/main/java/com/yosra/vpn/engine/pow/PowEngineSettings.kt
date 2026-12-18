@@ -10,12 +10,11 @@ data class PowEngineSettings(
     val h2Fragmentation: Boolean = true,
     val scanMode: String = PowCoreConfig.SCAN_BALANCED,
     val optimizedMode: Boolean = true,
-    val firewallProfile: String = PowCoreConfig.FIREWALL_AUTO,
     /** Legacy bundled profile; kept in sync from [carrierChoice] for old code paths. */
     val linkRecipe: String = PowCoreConfig.RECIPE_MASQUE_H2,
     /**
-     * Separate protocol/carrier choice under the operator profile:
-     * auto (H2/H3 equal test, independent of the operator profile), masque-h2, masque-h3, masque-h3-over-h2,
+     * Separate protocol/carrier choice:
+     * auto (H2/H3 equal test), masque-h2, masque-h3, masque-h3-over-h2,
      * masque-h3-experimental, wireguard, wow. Blank = not migrated yet;
      * validated() derives it from the legacy [linkRecipe].
      */
@@ -89,7 +88,6 @@ data class PowEngineSettings(
     private fun validatedRaw(): PowEngineSettings {
         val country = PowRegions.normalize(exitCountryCode)
         val obfuscation = obfuscationProfile.trim().lowercase().ifBlank { "balanced" }
-        val firewall = firewallProfile.trim().lowercase()
         val recipe = linkRecipe.trim().lowercase()
         val fetch = keyFetch.trim().lowercase()
         val carrier = masqueCarrierMode.trim().lowercase().let { if (it in CARRIER_CHOICES) it else CARRIER_AUTO }
@@ -176,7 +174,6 @@ data class PowEngineSettings(
             outerTransport = syncedOuter,
             obfuscationProfile = if (obfuscation in OBFUSCATION_PROFILES) obfuscation else "balanced",
             scanMode = PowCoreConfig.normalizeScanMode(scanMode),
-            firewallProfile = if (firewall in PowCoreConfig.FIREWALLS) firewall else PowCoreConfig.FIREWALL_AUTO,
             linkRecipe = syncedRecipe,
             carrierChoice = choice,
             savedIpsOnly = migratedSaved,

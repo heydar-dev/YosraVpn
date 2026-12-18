@@ -86,7 +86,6 @@ internal object PowGhostHandover {
         protocol: String,
         settings: PowEngineSettings,
         chainPort: Int,
-        mci: Boolean = false,
     ): String {
         val base = PowCoreConfig.chainOuterJson(
             appContext,
@@ -94,7 +93,6 @@ internal object PowGhostHandover {
             settings,
             discovery = PowCoreConfig.DISCOVERY_FRESH,
             scanMode = PowCoreConfig.SCAN_TURBO,
-            mci = mci,
         )
         return runCatching {
             val obj = org.json.JSONObject(base)

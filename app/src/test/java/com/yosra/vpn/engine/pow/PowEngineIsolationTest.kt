@@ -21,11 +21,11 @@ class PowEngineIsolationTest {
     fun encapsulatedH3KeepsItsOwnTransportLabelAndSelection() {
         val recipe = PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2
         val settings = PowEngineSettings(linkRecipe = recipe).validated()
-        val plan = PowCoreConfig.outerPlan(settings, mci = true)
+        val plan = PowCoreConfig.outerPlan(settings)
         assertEquals(recipe, settings.linkRecipe)
         assertEquals(listOf("masque"), plan.protocols)
         assertEquals("h3-over-h2", plan.masqueTransport)
-        assertEquals("h2", PowCoreConfig.outerPlan(PowEngineSettings.DEFAULT, mci = true).masqueTransport)
+        assertEquals("h2", PowCoreConfig.outerPlan(PowEngineSettings.DEFAULT).masqueTransport)
     }
 
     @Test
@@ -53,12 +53,12 @@ class PowEngineIsolationTest {
     fun experimentalH3IsAnExplicitMasqueOnlyRecipe() {
         val recipe = PowCoreConfig.RECIPE_MASQUE_H3_EXPERIMENTAL
         val settings = PowEngineSettings(linkRecipe = recipe).validated()
-        val plan = PowCoreConfig.outerPlan(settings, mci = true)
+        val plan = PowCoreConfig.outerPlan(settings)
         assertEquals(recipe, settings.linkRecipe)
         assertEquals(listOf("masque"), PowCoreConfig.keyProtocols(recipe))
         assertEquals(listOf("masque"), plan.protocols)
         assertEquals("h3", plan.masqueTransport)
-        assertEquals("h2", PowCoreConfig.outerPlan(PowEngineSettings.DEFAULT, mci = true).masqueTransport)
+        assertEquals("h2", PowCoreConfig.outerPlan(PowEngineSettings.DEFAULT).masqueTransport)
     }
 
     @Test
@@ -125,10 +125,9 @@ class PowEngineIsolationTest {
         assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "thorough") > PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
         assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "turbo") < PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
         assertTrue(PowCoreConfig.outerBudgetMs("wireguard", retune = true) < PowCoreConfig.outerBudgetMs("wireguard", scanMode = "turbo"))
-        // Auto carrier is independent of the operator profile: same
-        // H2/H3 equal-test plan either way.
-        val irancell = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO), mci = false)
-        val hamrah = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO), mci = true)
+        // Auto carrier: H2/H3 equal-test plan.
+        val irancell = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO))
+        val hamrah = irancell
         assertEquals(hamrah.protocols, irancell.protocols)
         assertEquals(hamrah.masqueTransport, irancell.masqueTransport)
         assertEquals(listOf("masque"), hamrah.protocols)
@@ -137,7 +136,7 @@ class PowEngineIsolationTest {
         assertEquals("h2", hamrah.masqueTransport)
         assertTrue(hamrah.autoCarrier)
         assertTrue(irancell.autoCarrier)
-        val h2 = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2), mci = false)
+        val h2 = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2))
         assertEquals(listOf("masque"), h2.protocols)
         assertEquals("both", h2.ipFor("masque"))
         assertFalse(h2.fragment)
@@ -147,7 +146,6 @@ class PowEngineIsolationTest {
         assertEquals(PowEngineSettings.H2_FRAG_ON, split.h2FragmentMode)
         assertEquals("v4", split.masqueIpVersion)
         assertEquals(PowCoreConfig.RECIPE_AUTO, PowEngineSettings(linkRecipe = "nope").validated().linkRecipe)
-        assertEquals(PowCoreConfig.FIREWALL_AUTO, PowEngineSettings(firewallProfile = "mtn").validated().firewallProfile)
         assertTrue(PowEngineSettings.DEFAULT.chainPsiphon)
         assertEquals(PowCoreConfig.KEY_AUTO, PowEngineSettings.DEFAULT.keyFetch)
         assertEquals(PowCoreConfig.KEY_OOB, PowEngineSettings(keyFetch = " OOB ").validated().keyFetch)
@@ -384,7 +382,7 @@ class PowTunRelayConfigTest {
         assertEquals(PowEngineSettings.TUN_MTU_DEFAULT, adv.tunMtu)
         assertTrue(PowEngineSettings.DEFAULT.ghostHandover && PowEngineSettings.DEFAULT.h2SpeedPick)
         assertFalse(PowEngineSettings.DEFAULT.psiphonTunnelPool)
-        val h2Plan = PowCoreConfig.outerPlan(PowEngineSettings(), mci = false)
+        val h2Plan = PowCoreConfig.outerPlan(PowEngineSettings())
         assertEquals("off", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "masque", h2Plan))
         assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "wireguard", h2Plan))
         assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(), "masque", h2Plan))

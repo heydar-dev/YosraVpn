@@ -319,21 +319,31 @@ class PowConnectionCoordinator(
                     },
                 )
                 AppLogRepository.info(LogSource.POW, "Network IPv6 state=$ipv6State")
-                PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)?.let { carrier ->
-                    PowStatusStore.note(
-                        "MASQUE carrier start ${carrier.uppercase()}" +
-                            if (PowCarrierFlip.flipAllowed(effectiveStoreSettings())) " · flip on blackhole" else " · flip off",
-                    )
-                    AppLogRepository.info(
-                        LogSource.POW,
-                        "MASQUE carrier start=${carrier.uppercase()} flipOnBlackhole=" +
-                            PowCarrierFlip.flipAllowed(effectiveStoreSettings()),
-                    )
+                val carrierLabel = when (effectiveStoreSettings().validated().carrierChoice) {
+                    PowCoreConfig.CHOICE_AUTO -> "auto (H2/H3 equal test)"
+                    PowCoreConfig.CHOICE_MASQUE_H2 -> "MASQUE HTTP/2"
+                    PowCoreConfig.CHOICE_MASQUE_H3 -> "MASQUE HTTP/3"
+                    PowCoreConfig.CHOICE_MASQUE_H3_EXPERIMENTAL -> "MASQUE HTTP/3 experimental"
+                    PowCoreConfig.CHOICE_MASQUE_H3_OVER_H2 -> "H3-over-H2"
+                    PowCoreConfig.CHOICE_WIREGUARD -> "WireGuard"
+                    else -> "WARP-in-WARP"
                 }
+                PowStatusStore.note(
+                    "Carrier type $carrierLabel" +
+                        if (PowCarrierFlip.autoCarrier(effectiveStoreSettings())) {
+                            if (PowCarrierFlip.flipAllowed(effectiveStoreSettings())) " · flip on blackhole" else " · flip off"
+                        } else "",
+                )
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Carrier type=$carrierLabel flipOnBlackhole=" +
+                        PowCarrierFlip.flipAllowed(effectiveStoreSettings()),
+                )
                 if (PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe) != null) {
                     PowStatusStore.note(
                         "MASQUE data check " +
-                            if (currentSettings.masqueDataCheck) "on (${currentSettings.masqueValidateSecs}s)" else "off",
+                            (if (currentSettings.masqueDataCheck) "on (${currentSettings.masqueValidateSecs}s)" else "off") +
+                            " · keepalive ${currentSettings.h2KeepaliveSecs}s/${currentSettings.h2KeepaliveTimeoutSecs}s",
                     )
                     AppLogRepository.info(
                         LogSource.POW,
@@ -360,9 +370,15 @@ class PowConnectionCoordinator(
                         scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
                     )
                 }
+                if (outer != null && PowCarrierFlip.autoCarrier(effectiveStoreSettings())) {
+                    PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)?.let { carrier ->
+                        PowStatusStore.note(
+                            "Carrier equal test result: ${carrier.uppercase()} carried data",
+                        )
+                    }
+                }
                 if (outer == null && !psiphonOnly && PowCarrierFlip.autoCarrier(effectiveStoreSettings())) {
-                    // Equal carrier test, independent of the operator
-                    // profile: the first MASQUE carrier greeted but carried
+                    // Equal carrier test: the first MASQUE carrier greeted but carried
                     // nothing (or never came up) — give the other carrier
                     // the same scan and data-pass check before giving up.
                     // The blackhole flip switch only governs flipping
@@ -375,7 +391,7 @@ class PowConnectionCoordinator(
                             "MASQUE ${current.uppercase()} carried nothing; trying ${other.uppercase()}",
                         )
                         PowStatusStore.note(
-                            "Carrier flip ${current.uppercase()} to ${other.uppercase()}: carried nothing",
+                            "Carrier equal test: ${current.uppercase()} carried nothing, trying ${other.uppercase()}",
                         )
                         noteIpv6HintIfNeeded("carrier carried nothing")
                         flippedCarrier = other
@@ -385,6 +401,13 @@ class PowConnectionCoordinator(
                         )
                         outer = raiseOuterLeg(
                             scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
+                        )
+                        PowStatusStore.note(
+                            if (outer != null) {
+                                "Carrier equal test result: ${other.uppercase()} carried data"
+                            } else {
+                                "Carrier equal test result: neither H2 nor H3 carried data"
+                            },
                         )
                         if (outer != null) blackholeStrikes = 0
                     }
@@ -990,8 +1013,7 @@ class PowConnectionCoordinator(
         chainPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT,
         forcedPeer: String? = null,
     ): String? {
-        val mci = PowCoreConfig.usesMciFirewall(appContext, currentSettings)
-        val plan = PowCoreConfig.outerPlan(currentSettings, mci)
+        val plan = PowCoreConfig.outerPlan(currentSettings)
         val ladder = plan.protocols
         val auto = ladder.size > 1 && !plan.fixedOrder
         val remembered = store.rememberedOuterProtocol()
@@ -1009,18 +1031,9 @@ class PowConnectionCoordinator(
             else -> ladder
         }
         if (!silent) {
-            val firewall = when (currentSettings.firewallProfile) {
-                PowCoreConfig.FIREWALL_MCI -> "Hamrah Aval"
-                PowCoreConfig.FIREWALL_IRANCELL -> "Irancell"
-                else -> when (PowCarrier.carrierClass(appContext)) {
-                    "mci" -> "Hamrah Aval from SIM"
-                    "irancell" -> "Irancell from SIM"
-                    else -> "unspecified network"
-                }
-            }
             AppLogRepository.info(
                 LogSource.POW,
-                "Firewall $firewall · ${plan.summary} · key ${currentSettings.keyFetch} · " +
+                "Carrier ${plan.summary} · key ${currentSettings.keyFetch} · " +
                     when (currentSettings.exitMode) { PowEngineSettings.EXIT_WARP -> "WARP only"; PowEngineSettings.EXIT_PSIPHON -> "Psiphon only"; else -> "Psiphon chain" },
             )
         }
@@ -1066,10 +1079,9 @@ class PowConnectionCoordinator(
                     currentSettings,
                     discovery = discovery,
                     scanMode = attemptScan,
-                    mci = mci,
-                )
+                        )
             } else {
-                PowGhostHandover.shadowChainJson(appContext, protocol, currentSettings, chainPort, mci)
+                PowGhostHandover.shadowChainJson(appContext, protocol, currentSettings, chainPort)
             }
             val h2Network = if (protocol == "masque" && plan.masqueTransport == "h2") {
                 runCatching { h2NetworkResolver.capture() }.getOrNull()?.takeIf { it.networkHandle >= 0 }

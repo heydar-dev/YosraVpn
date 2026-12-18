@@ -1702,6 +1702,8 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 "MASQUE carrier: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
                 if ("flip on" in text) "flip on blackhole" else "flip off",
             )
+            text.startsWith("Carrier type") -> PowStepCopy("Carrier type", text.removePrefix("Carrier type ").trim())
+            text.startsWith("Carrier equal test") -> PowStepCopy("Carrier equal test", text.removePrefix("Carrier equal test").trim().trimStart(':').trim())
             text.startsWith("Carrier flip") -> PowStepCopy("Carrier flip", text.removePrefix("Carrier flip ").trim())
             text.startsWith("MASQUE data check") -> PowStepCopy("Data check", text.removePrefix("MASQUE data check ").trim())
             text.startsWith("Network IPv6") -> PowStepCopy(
@@ -1784,10 +1786,13 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             "حامل MASQUE: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
             if ("flip on" in text) "چرخش هنگام سیاه‌چاله روشن" else "چرخش خاموش",
         )
+        text.startsWith("Carrier type") -> PowStepCopy("نوع حامل", text.removePrefix("Carrier type ").trim())
+        text.startsWith("Carrier equal test") -> PowStepCopy("تست برابر حامل‌ها", text.removePrefix("Carrier equal test").trim().trimStart(':').trim())
         text.startsWith("Carrier flip") -> PowStepCopy("چرخش حامل", text.removePrefix("Carrier flip ").trim())
         text.startsWith("MASQUE data check") -> PowStepCopy(
             "بررسی عبور واقعی داده",
-            if (" on" in text) "روشن · " + text.substringAfter("(").substringBefore(")") else "خاموش",
+            (if (" on" in text) "روشن · " + text.substringAfter("(").substringBefore(")") else "خاموش") +
+                if ("keepalive" in text) " · نگه‌داری " + text.substringAfter("keepalive ").trim() else "",
         )
         text.startsWith("Network IPv6") -> PowStepCopy(
             "IPv6 شبکه: " + when (text.removePrefix("Network IPv6 ").trim()) {

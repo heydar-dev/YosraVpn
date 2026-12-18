@@ -7,8 +7,7 @@ package com.yosra.vpn.engine.pow
  * PONGs missed, watchdog "accepted traffic but answered nothing") should
  * not be retried forever: after [BLACKHOLE_STRIKES_TO_FLIP] consecutive
  * blackhole deaths the other carrier gets its turn. The carrier choice
- * under the operator profile is the single H2/H3 choice. Auto carrier is
- * independent of the operator profile: H2 and H3 get an equal test at
+ * is the single H2/H3 choice. In Auto, H2 and H3 get an equal test at
  * connect time and the first that really carries data wins. Flipping on
  * blackhole during a session additionally needs its switch on. A manual
  * pin is never overridden, even if the stored switch is still on.
@@ -57,7 +56,7 @@ internal object PowCarrierFlip {
         return s.copy(carrierChoice = choiceForCarrier(carrier)).validated()
     }
 
-    /** Auto carrier (equal H2/H3 test), independent of the operator profile. */
+    /** Auto carrier (equal H2/H3 test). */
     fun autoCarrier(settings: PowEngineSettings): Boolean =
         settings.validated().carrierChoice == PowCoreConfig.CHOICE_AUTO
 

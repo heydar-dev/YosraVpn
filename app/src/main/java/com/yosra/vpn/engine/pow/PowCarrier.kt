@@ -66,12 +66,6 @@ internal data class PowRadioIdentity(
 }
 
 internal object PowCarrier {
-    fun carrierClass(context: Context): String = runCatching {
-        NetworkFingerprintResolver(context).capture().carrierClass
-    }.getOrDefault("unknown")
-
-    fun isMci(context: Context): Boolean = carrierClass(context) == "mci"
-
     fun radioIdentity(context: Context): PowRadioIdentity = runCatching {
         val fp = NetworkFingerprintResolver(context).capture()
         val op = runCatching {

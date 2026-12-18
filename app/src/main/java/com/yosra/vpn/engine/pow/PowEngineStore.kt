@@ -128,7 +128,7 @@ class PowEngineStore private constructor(context: Context) {
             .putBoolean(KEY_H2_FRAGMENT, validated.h2Fragmentation)
             .putString(KEY_SCAN_MODE, validated.scanMode)
             .putBoolean(KEY_OPTIMIZED_MODE, validated.optimizedMode)
-            .putString(KEY_FIREWALL, validated.firewallProfile)
+            .remove(KEY_FIREWALL) // legacy operator profile, removed
             .putString(KEY_LINK_RECIPE, validated.linkRecipe)
             .putString(KEY_CARRIER_CHOICE, validated.carrierChoice)
             .putBoolean(KEY_SAVED_IPS_ONLY, validated.savedIpsOnly)
@@ -259,7 +259,6 @@ class PowEngineStore private constructor(context: Context) {
         h2Fragmentation = prefs.getBoolean(KEY_H2_FRAGMENT, false),
         scanMode = prefs.getString(KEY_SCAN_MODE, PowCoreConfig.SCAN_BALANCED).orEmpty(),
         optimizedMode = prefs.getBoolean(KEY_OPTIMIZED_MODE, true),
-        firewallProfile = prefs.getString(KEY_FIREWALL, PowCoreConfig.FIREWALL_AUTO).orEmpty(),
         linkRecipe = prefs.getString(KEY_LINK_RECIPE, PowCoreConfig.RECIPE_MASQUE_H2).orEmpty(),
         carrierChoice = prefs.getString(KEY_CARRIER_CHOICE, "").orEmpty(),
         savedIpsOnly = prefs.getBoolean(KEY_SAVED_IPS_ONLY, false),

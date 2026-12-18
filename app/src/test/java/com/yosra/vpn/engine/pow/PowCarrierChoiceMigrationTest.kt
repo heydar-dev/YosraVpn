@@ -36,10 +36,10 @@ class PowCarrierChoiceMigrationTest {
         assertEquals("v4", split.masqueIpVersion)
         val saved = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2_SAVED).validated()
         assertTrue(saved.savedIpsOnly)
-        assertTrue(PowCoreConfig.outerPlan(saved, mci = false).savedIpsOnly)
+        assertTrue(PowCoreConfig.outerPlan(saved).savedIpsOnly)
         val warpV6 = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_WARP_V6).validated()
         assertEquals("v6", warpV6.masqueIpVersion)
-        assertEquals("v6", PowCoreConfig.outerPlan(warpV6, mci = false).ipFor("wireguard"))
+        assertEquals("v6", PowCoreConfig.outerPlan(warpV6).ipFor("wireguard"))
         // A hand-picked IP type is not overwritten by migration.
         val kept = PowEngineSettings(
             linkRecipe = PowCoreConfig.RECIPE_WARP_V6,
@@ -49,14 +49,13 @@ class PowCarrierChoiceMigrationTest {
     }
 
     @Test
-    fun autoCarrierIsIndependentOfOperatorAndManualChoiceFixesOnlyCarrier() {
-        // Auto carrier must not depend on the operator profile: identical
-        // equal-test plan on Hamrah Aval and Irancell.
+    fun autoCarrierEqualTestAndManualChoiceFixesOnlyCarrier() {
+        // Auto carrier: H2/H3 equal-test plan.
         val mciAuto = PowCoreConfig.outerPlan(
-            PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO), mci = true,
+            PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO),
         )
         val irancellAuto = PowCoreConfig.outerPlan(
-            PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO), mci = false,
+            PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO),
         )
         assertEquals(mciAuto.protocols, irancellAuto.protocols)
         assertEquals(mciAuto.masqueTransport, irancellAuto.masqueTransport)
@@ -66,9 +65,9 @@ class PowCarrierChoiceMigrationTest {
         assertEquals("both", mciAuto.ipFor("masque"))
         assertTrue(mciAuto.autoCarrier)
         assertTrue(irancellAuto.autoCarrier)
-        // Manual carrier wins on either operator profile.
+        // Manual carrier choice is fixed.
         val h3OnMci = PowCoreConfig.outerPlan(
-            PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_MASQUE_H3), mci = true,
+            PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_MASQUE_H3),
         )
         assertEquals("h3", h3OnMci.masqueTransport)
         val wg = PowCoreConfig.outerPlan(
@@ -76,7 +75,6 @@ class PowCarrierChoiceMigrationTest {
                 carrierChoice = PowCoreConfig.CHOICE_WIREGUARD,
                 masqueIpVersion = "v6",
             ),
-            mci = true,
         )
         assertEquals(listOf("wireguard"), wg.protocols)
         assertEquals("v6", wg.ipFor("wireguard"))

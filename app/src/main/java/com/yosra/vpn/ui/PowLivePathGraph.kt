@@ -193,7 +193,7 @@ private fun PowLivePathContent(modifier: Modifier) {
     val gateway = last.peer.ifBlank { last.ip }.ifBlank { "—" }
     val obfs = PowCoreConfig.obfuscationFor(
         settings, "masque",
-        PowCoreConfig.outerPlan(settings, false),
+        PowCoreConfig.outerPlan(settings),
     )
     val exitCountry = status.exitRegion.takeIf { it.isNotBlank() }?.let { "${PowRegions.name(it)} ($it)" }
         ?: homeText("Automatic", "خودکار")

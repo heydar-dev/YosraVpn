@@ -835,7 +835,6 @@ object SettingsBackup {
                 if (known) PowCoreConfig.normalizeScanMode(key) else null
             } ?: d.scanMode,
             optimizedMode = bag.bool("${p}optimized_mode", current.optimizedMode),
-            firewallProfile = bag.choice("${p}firewall_profile", current.firewallProfile, d.firewallProfile, PowCoreConfig.FIREWALLS),
             linkRecipe = bag.choice("${p}link_recipe", current.linkRecipe, d.linkRecipe, PowCoreConfig.RECIPES),
             // Old backups have no carrier_choice: blank re-derives it from link_recipe.
             carrierChoice = bag.choice("${p}carrier_choice", "", "", PowCoreConfig.CARRIER_CHOICES),
@@ -1054,7 +1053,6 @@ object SettingsBackup {
         settings.putTyped("${p}h2_fragment_adaptive", "bool", adaptive)
         settings.putTyped("${p}scan_mode", "string", value.scanMode)
         settings.putTyped("${p}optimized_mode", "bool", value.optimizedMode)
-        settings.putTyped("${p}firewall_profile", "string", value.firewallProfile)
         settings.putTyped("${p}link_recipe", "string", value.linkRecipe)
         settings.putTyped("${p}carrier_choice", "string", value.carrierChoice)
         settings.putTyped("${p}saved_ips_only", "bool", value.savedIpsOnly)
@@ -1228,7 +1226,6 @@ object SettingsBackup {
         "${ADV}dnsServeStale", "${ADV}tcpFastOpen", "${ADV}bigBuffers", "${ADV}prewarm",
         "${POW}exit_country", "${POW}outer_transport", "${POW}obfuscation_profile",
         "${POW}h2_fragmentation", "${POW}scan_mode", "${POW}optimized_mode",
-        "${POW}firewall_profile", "${POW}link_recipe", "${POW}chain_psiphon", "${POW}exit_mode",
         "${POW}key_fetch", "${POW}psiphon_tunnel_pool", "${POW}quic_tuned",
         "${POW}adv_logcat_mirror", "${POW}adv_h2_obfuscation", "${POW}adv_tun_mtu",
         "${POW}adv_h2_fragment_mode", "${POW}socket_protect_enabled",
