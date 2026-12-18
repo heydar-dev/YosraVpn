@@ -24,7 +24,7 @@ class MciNativeXrayConfigTest {
     }
 
     @Test
-    fun adaptiveDnsUsesASequentialTwoResolverChainOnTheMainTunnel() {
+    fun adaptiveDnsUsesParallelResolversWithBareIpDohFallbackOnTheMainTunnel() {
         val config = MciNativeXrayConfig.build(
             settings = AdvancedSettingsData.DEFAULT.copy(
                 dnsResolverUrl = AdaptiveDnsResolvers.QUAD9.url,
@@ -36,7 +36,9 @@ class MciNativeXrayConfigTest {
         assertFalse(config.contains(AdaptiveDnsResolvers.CLOUDFLARE.url))
         assertFalse(config.contains(AdaptiveDnsResolvers.ADGUARD.url))
         assertFalse(config.contains(AdaptiveDnsResolvers.OPENDNS.url))
-        assertTrue(config.contains("\"enableParallelQuery\":false"))
+        assertTrue(config.contains("https://1.1.1.1/dns-query"))
+        assertTrue(config.contains("https://8.8.8.8/dns-query"))
+        assertTrue(config.contains("\"enableParallelQuery\":true"))
         assertTrue(config.contains("\"inboundTag\":[\"dns-query\"],\"outboundTag\":\"proxy\""))
         assertFalse(config.contains("\"inboundTag\":[\"dns-query\"],\"outboundTag\":\"probe-proxy\""))
     }

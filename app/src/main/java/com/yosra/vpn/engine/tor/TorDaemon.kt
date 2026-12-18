@@ -660,7 +660,7 @@ class TorDaemon(context: Context) {
                     }
                     val stalled = lastPercent in 1..99 &&
                         System.currentTimeMillis() - lastChangeAt >=
-                        TorBootstrapWatch.stallBudgetMs(lastPercent, reachedHandshake, coldStart || !settings.stageTimeouts)
+                        TorBootstrapWatch.stallBudgetMs(lastPercent, reachedHandshake, coldStart || !settings.stageTimeouts, settings.validated().bootstrapTimeoutSecs)
                     if (stalled) {
                         error(
                             lastProblem.ifBlank {

@@ -146,9 +146,16 @@ internal object MciXrayConfigBuilder {
                 val encoded = addresses.joinToString(",") { "\"${q(it)}\"" }
                 "\"${q(host)}\":[$encoded]"
             }
-        val resolverServers = resolverOrder.joinToString(",") { resolver ->
-            """{"address":"${q(resolver.url)}","queryStrategy":"UseIPv4","timeoutMs":3000,"skipFallback":false}"""
-        }
+        // Bare-IP DoH last: hostname DoH can fail through some exits/carriers
+        // (MCI log 18 Dec: both hostname resolvers timed out sequentially,
+        // 6s, while HTTP through the same proxy worked). Parallel query below
+        // races all of them, so a dead resolver no longer blocks the rest.
+        val resolverServers = (resolverOrder.map { it.url } +
+            listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"))
+            .distinctBy { it.lowercase() }
+            .joinToString(",") { url ->
+                """{"address":"${q(url)}","queryStrategy":"UseIPv4","timeoutMs":3000,"skipFallback":false}"""
+            }
         // The dial host has to resolve before the proxy exists. Sending that lookup through
         // dns-query -> proxy deadlocks a hostname config (REALITY/ECH and any manual link).
         // localhost is the phone resolver; this process is excluded from the tunnel.
@@ -170,7 +177,7 @@ internal object MciXrayConfigBuilder {
                 """{"address":"localhost","domains":[$wlDns],"skipFallback":true},"""
             else -> ""
         }
-        val dns = """"dns":{"hosts":{$resolverHosts},"servers":[$dialDns$iranDns$resolverServers],"queryStrategy":"UseIPv4","disableCache":false,"serveStale":${s.dnsServeStale},"serveExpiredTTL":${if (s.dnsServeStale) DNS_STALE_CAP_SECONDS else 0},"enableParallelQuery":false,"tag":"dns-query"},"""
+        val dns = """"dns":{"hosts":{$resolverHosts},"servers":[$dialDns$iranDns$resolverServers],"queryStrategy":"UseIPv4","disableCache":false,"serveStale":${s.dnsServeStale},"serveExpiredTTL":${if (s.dnsServeStale) DNS_STALE_CAP_SECONDS else 0},"enableParallelQuery":true,"tag":"dns-query"},"""
 
         val verbose = !runtimeOptions.quietLogging && (runtimeOptions.verboseLogging || debugLogging)
         val logLevel = if (verbose) "debug" else "warning"

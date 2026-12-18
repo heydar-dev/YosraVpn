@@ -183,6 +183,26 @@ class TorBootstrapTimeoutTest {
             TorBootstrapWatch.stallBudgetMs(25, reachedHandshake = true, coldStart = true),
         )
     }
+    @org.junit.Test fun lateDirectoryStallToleratesWarmCachePause() {
+        // MCI obfs4 log: 69% -> killed at 71% after ~20s warm budget.
+        org.junit.Assert.assertEquals(
+            120_000L,
+            TorBootstrapWatch.stallBudgetMs(71, reachedHandshake = true, coldStart = false, settingSecs = 240),
+        )
+        org.junit.Assert.assertEquals(
+            TorBootstrapWatch.DIRECTORY_STALL_LATE_MS,
+            TorBootstrapWatch.stallBudgetMs(59, reachedHandshake = true, coldStart = false, settingSecs = 90),
+        )
+        org.junit.Assert.assertEquals(
+            180_000L,
+            TorBootstrapWatch.stallBudgetMs(74, reachedHandshake = true, coldStart = true, settingSecs = 360),
+        )
+        // Earlier warm stage keeps the short budget.
+        org.junit.Assert.assertEquals(
+            TorBootstrapWatch.DIRECTORY_STALL_WARM_MS,
+            TorBootstrapWatch.stallBudgetMs(50, reachedHandshake = true, coldStart = false, settingSecs = 240),
+        )
+    }
     @org.junit.Test fun settingValidated() {
         org.junit.Assert.assertEquals(240, TorEngineSettings(bootstrapTimeoutSecs = 999).validated().bootstrapTimeoutSecs)
         org.junit.Assert.assertEquals(360, TorEngineSettings(bootstrapTimeoutSecs = 360).validated().bootstrapTimeoutSecs)

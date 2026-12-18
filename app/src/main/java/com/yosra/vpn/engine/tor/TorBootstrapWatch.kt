@@ -4,16 +4,26 @@ internal object TorBootstrapWatch {
     const val STALL_MS = 18_000L
     const val DIRECTORY_STALL_MS = 75_000L
     const val DIRECTORY_STALL_WARM_MS = 20_000L
+    const val DIRECTORY_STALL_LATE_MS = 90_000L
     const val HANDSHAKE_DEADLINE_WARM_MS = 15_000L
     const val HANDSHAKE_DEADLINE_COLD_MS = 25_000L
 
     /** The long directory budget is only for a cold start (no cached consensus). */
-    fun stallBudgetMs(percent: Int, reachedHandshake: Boolean, coldStart: Boolean = true): Long =
-        if (reachedHandshake && percent in 20..74) {
+    fun stallBudgetMs(
+        percent: Int,
+        reachedHandshake: Boolean,
+        coldStart: Boolean = true,
+        settingSecs: Int = 240,
+    ): Long = when {
+        // Loading descriptors (59-74%) can pause for a long time on throttled
+        // carriers even with a warm cache; the 20s warm budget killed a live
+        // obfs4 bootstrap at 71% on MCI. Honour the manual timeout setting.
+        reachedHandshake && percent in 59..74 ->
+            maxOf(DIRECTORY_STALL_LATE_MS, minOf(settingSecs.coerceIn(30, 600) * 500L, 180_000L))
+        reachedHandshake && percent in 20..74 ->
             if (coldStart) DIRECTORY_STALL_MS else DIRECTORY_STALL_WARM_MS
-        } else {
-            STALL_MS
-        }
+        else -> STALL_MS
+    }
 
     fun handshakeDeadlineMs(coldStart: Boolean): Long =
         if (coldStart) HANDSHAKE_DEADLINE_COLD_MS else HANDSHAKE_DEADLINE_WARM_MS
