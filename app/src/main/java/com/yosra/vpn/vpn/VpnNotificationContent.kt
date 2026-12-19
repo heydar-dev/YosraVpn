@@ -69,8 +69,10 @@ internal fun NotificationCompat.Builder.setVpnContent(
             setLegacyVpnTextSizes(context, country, status, down, up)
         }
     }
+    // No DecoratedCustomViewStyle: its system header swaps the small/large
+    // icon slot between collapsed and expanded (seen on Xiaomi). A plain
+    // custom view keeps the system small icon identical in both states.
     return setContentText(if (traffic == null) status else "\u2066$down   $up\u2069")
-        .setStyle(NotificationCompat.DecoratedCustomViewStyle())
         .setCustomContentView(views(showButtons = false))
         .setCustomBigContentView(views(showButtons = true))
 }
