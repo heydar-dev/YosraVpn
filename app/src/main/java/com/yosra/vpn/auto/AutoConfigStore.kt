@@ -5,8 +5,9 @@ import java.io.File
 
 /** Disk state for Auto: per-network ranking and DPI type, ECH keys, and the last good list. */
 class AutoConfigStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val filesDir = context.applicationContext.filesDir
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val filesDir = appContext.filesDir
     private fun listFile(feedId: String) = File(filesDir, "auto/$feedId-configs.txt")
 
     @Synchronized
@@ -150,9 +151,20 @@ class AutoConfigStore(context: Context) {
         }.map(AutoCandidate::uri).distinct()
     }
 
-    /** Picker rows: provisional label countries from the start, verified exits replacing them. */
-    fun countryCounts(now: Long = System.currentTimeMillis()): List<AutoCountryCatalog.CountryCount> =
-        AutoCountryCatalog.combinedCounts(countryCatalog(), cachedFeedUris(), now)
+    /** Country list shipped inside the APK, shown before any feed download or scan. */
+    fun bundledCountryCounts(): List<AutoCountryCatalog.CountryCount> = runCatching {
+        appContext.assets.open("xray-countries.txt").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }.map(AutoCountryCatalog::parseBundledCounts).getOrDefault(emptyList())
+
+    /**
+     * Picker rows: bundled APK list on first run, then provisional label countries from the
+     * cached feeds, with verified exit countries replacing the guess per config.
+     */
+    fun countryCounts(now: Long = System.currentTimeMillis()): List<AutoCountryCatalog.CountryCount> {
+        val feed = cachedFeedUris()
+        if (feed.isEmpty() && countryCatalog().isEmpty()) return bundledCountryCounts()
+        return AutoCountryCatalog.combinedCounts(countryCatalog(), feed, now)
+    }
 
     /** Selected exit country for Xray Auto; blank = automatic (best config anywhere). */
     fun selectedCountry(): String = prefs.getString("selected_country", "").orEmpty().uppercase()

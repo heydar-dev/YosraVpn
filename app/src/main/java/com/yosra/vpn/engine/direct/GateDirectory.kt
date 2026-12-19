@@ -33,11 +33,11 @@ internal object GateDirectory {
         val cached = p.getStringSet("countries", emptySet()).orEmpty()
         // Seed countries stay visible until a live directory replaces them;
         // expiring the seed left the picker empty before the first connect.
-        countries.value = (cached + SEED_COUNTRIES).distinct().sorted()
+        countries.value = (cached + EowCountrySeed.codes(ctx, "vpngate", SEED_COUNTRIES)).distinct().sorted()
     }
 
     /** Refresh the country list straight from the live VPN Gate directory. */
-    suspend fun refreshCountries(ctx: Context) = withContext(Dispatchers.IO) {
+    suspend fun refreshCountries(ctx: Context): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val bytes = withDirectHttps(URL("https://www.vpngate.net/api/iphone/"), Proxy.NO_PROXY) { conn ->
                 conn.connectTimeout = 6_000
@@ -64,8 +64,7 @@ internal object GateDirectory {
             val codes = rows.map { it.country }.toSet()
             prefs(ctx).edit().putLong("updated", System.currentTimeMillis()).putStringSet("countries", codes).apply()
             countries.value = codes.sorted()
-        }
-        Unit
+        }.isSuccess
     }
 
     suspend fun candidates(ctx: Context, basePort: Int, country: String, hours: Int): List<GateRelay> = withContext(Dispatchers.IO) {
@@ -177,4 +176,16 @@ internal object GateDirectory {
     }
 
     private val SEED_COUNTRIES = listOf("in", "jp", "kr", "ro", "ru", "th", "us", "vn")
+}
+
+/** EoW exit country lists shipped inside the APK (assets/eow-countries.txt). */
+internal object EowCountrySeed {
+    fun codes(ctx: Context, provider: String, fallback: List<String>): List<String> = runCatching {
+        ctx.assets.open("eow-countries.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }
+                .firstOrNull { it.substringBefore('\t') == provider }
+                ?.substringAfter('\t', "")?.split(',')?.map(String::trim)
+                ?.filter { it.length == 2 }?.takeIf { it.isNotEmpty() }
+        }
+    }.getOrNull() ?: fallback
 }

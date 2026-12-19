@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yosra.vpn.auto.AutoConfigStore
 import com.yosra.vpn.auto.AutoCountryCatalog
+import com.yosra.vpn.auto.PatternihaFetcher
+import com.yosra.vpn.auto.PatternihaList
+import kotlinx.coroutines.launch
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.settings.AdvancedSettingsStore
@@ -91,9 +95,10 @@ private fun XraySettingsPanel() {
     val powStore = remember(context) { PowEngineStore.get(context) }
     val autoStore = remember(context) { AutoConfigStore(context) }
     var selectedCountry by remember { mutableStateOf(autoStore.selectedCountry()) }
-    val countryCounts = remember(selectedCountry) {
-        autoStore.countryCounts()
-    }
+    var countryCounts by remember { mutableStateOf(autoStore.countryCounts()) }
+    var refreshingCountries by remember { mutableStateOf(false) }
+    var countryRefreshResult by remember { mutableStateOf<String?>(null) }
+    val countryScope = rememberCoroutineScope()
     val powSettings by powStore.settings.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { store.snapshot() }
     val accent = YosraColors.DisconnectedBlue
@@ -292,9 +297,39 @@ PowSwitchRow(
                 )
                 Column(modifier = Modifier.padding(start = PowPad, end = PowPad, bottom = 8.dp)) {
                     PowHint(homeText(
-                        "Countries first come from config labels; after connecting, configs are tested one by one in the background and the real exit country replaces the label guess. A chosen country never falls back to another country.",
-                        "کشورها اول از اسم کانفیگ‌ها می‌آیند؛ بعد از اتصال، کانفیگ‌ها در پس‌زمینه یکی‌یکی تست می‌شوند و کشور واقعی خروجی جای حدس اولیه را می‌گیرد. کشور انتخابی هیچ‌وقت به کشور دیگری برنمی‌گردد.",
+                        "The country list ships inside the app; after connecting, configs are tested one by one in the background and the real exit country replaces the label guess. A chosen country never falls back to another country.",
+                        "لیست کشورها داخل خود اپ است؛ بعد از اتصال، کانفیگ‌ها در پس‌زمینه یکی‌یکی تست می‌شوند و کشور واقعی خروجی جای حدس اولیه را می‌گیرد. کشور انتخابی هیچ‌وقت به کشور دیگری برنمی‌گردد.",
                     ))
+                    PowButton(
+                        text = if (refreshingCountries) homeText("Updating countries…", "در حال به‌روزرسانی کشورها…")
+                        else homeText("Update countries", "به‌روزرسانی کشورها"),
+                        enabled = !refreshingCountries,
+                        accent = accent,
+                        filled = false,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    ) {
+                        refreshingCountries = true
+                        countryRefreshResult = null
+                        countryScope.launch {
+                            val result = runCatching {
+                                val fetcher = PatternihaFetcher(autoStore, null)
+                                val texts = listOfNotNull(fetcher.load(force = true)) + fetcher.loadExtra(force = true)
+                                val uris = texts.flatMap { PatternihaList.parse(it.text) }.map { it.uri }.distinct()
+                                check(uris.isNotEmpty()) { "no configs" }
+                                autoStore.reconcileCountryCatalog(uris)
+                            }
+                            countryCounts = autoStore.countryCounts()
+                            countryRefreshResult = result.fold(
+                                onSuccess = { r -> homeText(
+                                    "Updated · ${countryCounts.size} countries · ${r.newUris.size} new servers queued for testing",
+                                    "به‌روز شد · ${countryCounts.size} کشور · ${r.newUris.size} سرور جدید وارد صف تست شد",
+                                ) },
+                                onFailure = { homeText("Update failed; keeping the current list.", "به‌روزرسانی نشد؛ لیست فعلی می‌ماند.") },
+                            )
+                            refreshingCountries = false
+                        }
+                    }
+                    countryRefreshResult?.let { PowHint(it) }
                 }
             }
 

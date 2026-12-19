@@ -104,6 +104,8 @@ import com.yosra.vpn.engine.pow.PowIdentityStatus
 import com.yosra.vpn.engine.pow.PowLearnedPathSnapshot
 import com.yosra.vpn.engine.pow.PowPathMemory
 import com.yosra.vpn.engine.direct.DirectExitProvider
+import com.yosra.vpn.engine.direct.GateDirectory
+import com.yosra.vpn.engine.direct.RiseupDirectory
 import com.yosra.vpn.engine.pow.PowPhase
 import com.yosra.vpn.engine.pow.PowRegions
 import java.util.Locale
@@ -233,6 +235,9 @@ private fun PowSettingsPanel() {
         PowCoreConfig.cleanH2Peers(context)
     }
     val accent = YosraColors.DisconnectedBlue
+    var refreshingCountries by remember { mutableStateOf(false) }
+    var countryRefreshResult by remember { mutableStateOf<String?>(null) }
+    val countryScope = rememberCoroutineScope()
     val carriers = listOf(
         PowMenuChoice(
             PowCoreConfig.CHOICE_AUTO,
@@ -440,6 +445,33 @@ private fun PowSettingsPanel() {
                     accent = accent,
                     onSelect = { store.save(settings.copy(exitMode = it)) },
                 )
+                PowRowDivider()
+                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
+                    PowButton(
+                        text = if (refreshingCountries) homeText("Updating countries…", "در حال به‌روزرسانی کشورها…")
+                        else homeText("Update countries", "به‌روزرسانی کشورها"),
+                        enabled = !refreshingCountries,
+                        accent = accent,
+                        filled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        refreshingCountries = true
+                        countryRefreshResult = null
+                        countryScope.launch {
+                            val riseupOk = RiseupDirectory.refreshCountries(context)
+                            val gateOk = GateDirectory.refreshCountries(context)
+                            countryRefreshResult = if (riseupOk || gateOk) homeText(
+                                "Updated · Riseup ${RiseupDirectory.countries.value.size} countries · VPN Gate ${GateDirectory.countries.value.size} countries",
+                                "به‌روز شد · Riseup ${RiseupDirectory.countries.value.size} کشور · VPN Gate ${GateDirectory.countries.value.size} کشور",
+                            ) else homeText(
+                                "Update failed; keeping the bundled list.",
+                                "به‌روزرسانی نشد؛ لیست داخل اپ می‌ماند.",
+                            )
+                            refreshingCountries = false
+                        }
+                    }
+                    countryRefreshResult?.let { PowHint(it) }
+                }
                 if (settings.usesGateExit) {
                     val provider = if (settings.exitMode == PowEngineSettings.EXIT_RISEUP) {
                         DirectExitProvider.RISEUP

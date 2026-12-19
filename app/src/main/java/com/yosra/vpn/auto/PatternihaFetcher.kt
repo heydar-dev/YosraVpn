@@ -22,25 +22,25 @@ import kotlin.coroutines.coroutineContext
 class PatternihaFetcher(private val store: AutoConfigStore, private val network: Network?) {
     data class Result(val text: String, val source: String, val feed: AutoExtraFeed? = null)
 
-    suspend fun load(now: Long = System.currentTimeMillis()): Result? =
-        loadFeed(AutoConfigFeed.ID, "Freeport alive list", AutoConfigFeed.MIRRORS, now)
+    suspend fun load(now: Long = System.currentTimeMillis(), force: Boolean = false): Result? =
+        loadFeed(AutoConfigFeed.ID, "Freeport alive list", AutoConfigFeed.MIRRORS, now, force)
 
     /** All enabled extra feeds in parallel; a dead feed is skipped, never fatal. */
-    suspend fun loadExtra(now: Long = System.currentTimeMillis()): List<Result> {
+    suspend fun loadExtra(now: Long = System.currentTimeMillis(), force: Boolean = false): List<Result> {
         if (!store.extraSourcesEnabled()) return emptyList()
         return coroutineScope {
             AutoConfigFeed.EXTRA_FEEDS.map { feed ->
                 async(Dispatchers.IO) {
-                    loadFeed(feed.id, feed.name, feed.urls, now)?.copy(feed = feed)
+                    loadFeed(feed.id, feed.name, feed.urls, now, force)?.copy(feed = feed)
                 }
             }.awaitAll().filterNotNull()
         }
     }
 
-    private suspend fun loadFeed(feedId: String, label: String, urls: List<String>, now: Long): Result? =
+    private suspend fun loadFeed(feedId: String, label: String, urls: List<String>, now: Long, force: Boolean = false): Result? =
         withContext(Dispatchers.IO) {
             val cached = store.cachedList(feedId)
-            if (cached != null && now - store.listFetchedAt(feedId) in 0..REFRESH_MS) {
+            if (!force && cached != null && now - store.listFetchedAt(feedId) in 0..REFRESH_MS) {
                 return@withContext Result(cached, "cache")
             }
             for (url in urls) {

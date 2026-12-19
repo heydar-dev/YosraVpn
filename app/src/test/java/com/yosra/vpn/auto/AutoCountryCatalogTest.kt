@@ -108,4 +108,12 @@ class AutoCountryCatalogTest {
         assertEquals(listOf("b", "c"), result.newUris)
         assertEquals(listOf("b", "c"), result.queue)
     }
+
+    @Test
+    fun bundledCountsParseFromAsset() {
+        val rows = AutoCountryCatalog.parseBundledCounts("# comment\nDE\t1609\nUS\t2669\nbad\nFR\t0\n")
+        assertEquals(listOf("US", "DE"), rows.map { it.code })
+        assertEquals(2669, rows[0].provisional)
+        assertEquals(0, rows[0].verified)
+    }
 }

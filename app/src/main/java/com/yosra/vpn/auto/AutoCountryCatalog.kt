@@ -179,6 +179,16 @@ object AutoCountryCatalog {
         }.toSet() + verifiedByUri.filterValues { it == want }.keys
     }
 
+    /** Bundled-in-APK country list (assets/xray-countries.txt): CC<TAB>count per line. */
+    fun parseBundledCounts(text: String): List<CountryCount> =
+        text.lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                val p = line.split('\t', ' ', limit = 2)
+                val cc = p[0].trim().uppercase(Locale.ROOT)
+                val n = p.getOrNull(1)?.trim()?.toIntOrNull() ?: return@mapNotNull null
+                if (cc.length == 2 && n > 0) CountryCount(cc, verified = 0, provisional = n) else null
+            }.sortedWith(compareByDescending<CountryCount> { it.total }.thenBy { it.code }).toList()
+
     fun encode(entries: List<AutoCountryEntry>): String =
         entries.joinToString("\n") { "${it.countryCode}\t${it.testedAt}\t${it.delayMs}\t${it.exitIp}\t${it.uri}" }
 

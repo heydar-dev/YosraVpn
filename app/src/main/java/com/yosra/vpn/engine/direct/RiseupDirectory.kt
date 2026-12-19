@@ -30,22 +30,21 @@ internal object RiseupDirectory {
     internal fun prefs(ctx: Context) = ctx.getSharedPreferences("direct_riseup", Context.MODE_PRIVATE)
 
     /** Refresh the country list straight from Riseup's live EIP directory. */
-    suspend fun refreshCountries(ctx: Context) {
-        runCatching {
+    suspend fun refreshCountries(ctx: Context): Boolean = runCatching {
             val json = fetch("$ORIGIN/3/config/eip-service.json", Proxy.NO_PROXY, 256 * 1024)
             val relays = parse(json)
             val codes = relays.map { it.country }.toSet()
             prefs(ctx).edit().putString("directory", json)
                 .putLong("updated", System.currentTimeMillis()).putStringSet("countries", codes).apply()
             countries.value = codes.sorted()
-        }
-    }
+    }.isSuccess
 
     fun loadCountries(ctx: Context) {
         val p = prefs(ctx)
+        val seed = EowCountrySeed.codes(ctx, "riseup", initialCountries)
         if (System.currentTimeMillis() - p.getLong("updated", 0) in 0..7 * DAY)
-            countries.value = p.getStringSet("countries", null)?.sorted() ?: initialCountries
-        else countries.value = initialCountries
+            countries.value = p.getStringSet("countries", null)?.sorted() ?: seed
+        else countries.value = seed
     }
 
     private val hostname = Regex("""([a-z0-9][a-z0-9-]{0,62})\.riseup\.net""")
