@@ -181,6 +181,7 @@ fun MainScreen(
     var homeConfigsVisible by remember { mutableStateOf(false) }
     var homeTorCountriesVisible by remember { mutableStateOf(false) }
     var homePowCountriesVisible by remember { mutableStateOf(false) }
+    var homeXrayCountriesVisible by remember { mutableStateOf(false) }
     var directOptionsUnlocked by rememberSaveable { mutableStateOf(false) }
     var homeConfigsLibrary by remember { mutableStateOf(profileStore.snapshot()) }
     var homeConfigLatencies by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -310,6 +311,7 @@ fun MainScreen(
             homePowCountriesVisible = false
         } else {
             homeConfigsVisible = false
+            homeXrayCountriesVisible = false
             if (engineMode.isTor) homePowCountriesVisible = false else homeTorCountriesVisible = false
         }
     }
@@ -335,6 +337,7 @@ fun MainScreen(
             !homeConfigsVisible &&
             !homeTorCountriesVisible &&
             !homePowCountriesVisible &&
+            !homeXrayCountriesVisible &&
             !updateDialogVisible,
     ) {
         val connected = state == ConnectionState.CONNECTED
@@ -532,14 +535,7 @@ fun MainScreen(
                                 engineMode.isTor -> homeTorCountriesVisible = true
                                 engineMode.isPow -> homePowCountriesVisible = true
                                 engineMode.isDirect -> homePowCountriesVisible = true
-                                else -> {
-                                    val latestLibrary = profileStore.snapshot()
-                                    homeConfigsLibrary = latestLibrary
-                                    homeConfigLatencies = profileLatencyCache.snapshot(
-                                        latestLibrary.allProfiles.mapTo(hashSetOf(), ProxyProfile::id),
-                                    )
-                                    homeConfigsVisible = true
-                                }
+                                else -> homeXrayCountriesVisible = true
                             }
                         },
                     )
@@ -617,6 +613,25 @@ fun MainScreen(
                     selectedDestination = DrawerDestination.CONFIGS
                 },
                 onDismissRequest = { homeConfigsVisible = false },
+            )
+            HomeXrayCountryDialog(
+                visible = homeXrayCountriesVisible && engineMode.isXray,
+                selectedCode = com.yosra.vpn.auto.AutoConfigStore(context).selectedCountry(),
+                connected = state == ConnectionState.CONNECTED,
+                onSelect = { code ->
+                    com.yosra.vpn.auto.AutoConfigStore(context).setSelectedCountry(code)
+                    homeXrayCountriesVisible = false
+                },
+                onManage = {
+                    homeXrayCountriesVisible = false
+                    val latestLibrary = profileStore.snapshot()
+                    homeConfigsLibrary = latestLibrary
+                    homeConfigLatencies = profileLatencyCache.snapshot(
+                        latestLibrary.allProfiles.mapTo(hashSetOf(), ProxyProfile::id),
+                    )
+                    homeConfigsVisible = true
+                },
+                onDismissRequest = { homeXrayCountriesVisible = false },
             )
             HomeTorCountryDialog(
                 visible = homeTorCountriesVisible && engineMode.isTor,

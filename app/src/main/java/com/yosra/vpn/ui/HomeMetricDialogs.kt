@@ -737,6 +737,101 @@ internal fun HomePowCountryDialog(
 }
 
 @Composable
+internal fun HomeXrayCountryDialog(
+    visible: Boolean,
+    selectedCode: String,
+    connected: Boolean,
+    onSelect: (String) -> Unit,
+    onManage: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val isPersian = LocalHomePersian.current
+    val localizedFont = homeLocalizedFont()
+    val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val counts = remember(visible) {
+        if (visible) {
+            com.yosra.vpn.auto.AutoCountryCatalog.counts(
+                com.yosra.vpn.auto.AutoConfigStore(ctx).countryCatalog(),
+                System.currentTimeMillis(),
+            )
+        } else {
+            emptyList()
+        }
+    }
+    val current = selectedCode.uppercase(Locale.US)
+    val codes = remember(current, counts) {
+        val extra = current.takeIf { it.isNotEmpty() && counts.none { entry -> entry.first == it } }
+        listOf("") + counts.map { it.first } + listOfNotNull(extra)
+    }
+    val firstRowFocus = remember { FocusRequester() }
+    AnimatedHomeMetricDialog(
+        visible = visible,
+        title = homeText("Config exit country", "کشور خروجی کانفیگ‌ها"),
+        subtitle = if (isPersian) {
+            "${counts.size} کشور تأییدشده • برای انتخاب ضربه بزن"
+        } else {
+            "${counts.size} verified countries • tap to select"
+        },
+        icon = Icons.Outlined.Public,
+        onDismissRequest = onDismissRequest,
+        expanded = true,
+        panelModifier = Modifier.fillMaxWidth().fillMaxHeight(0.72f),
+        initialFocus = firstRowFocus,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(DialogInnerSurface, RoundedCornerShape(16.dp))
+                .border(1.dp, DialogBorder.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            itemsIndexed(codes, key = { _, code -> code.ifEmpty { "auto" } }) { index, code ->
+                val selected = code == current
+                val count = counts.firstOrNull { it.first == code }?.second
+                HomePowCountryDialogRow(
+                    code = code,
+                    nameLocale = nameLocale,
+                    selected = selected,
+                    connected = connected && selected,
+                    provider = when {
+                        code.isEmpty() -> homeText(
+                            "Fastest working config, any country",
+                            "سریع‌ترین کانفیگ سالم، هر کشوری",
+                        )
+                        count != null -> homeText(
+                            "$count verified configs",
+                            "$count کانفیگ تأییدشده",
+                        )
+                        else -> homeText("No verified config yet", "هنوز کانفیگ تأییدشده‌ای ندارد")
+                    },
+                    onClick = { onSelect(code) },
+                    modifier = if (index == 0) Modifier.focusRequester(firstRowFocus) else Modifier,
+                )
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        TextButton(
+            onClick = onManage,
+            modifier = Modifier
+                .align(Alignment.End)
+                .keyboardFocusRing(),
+        ) {
+            Icon(Icons.Outlined.Tune, null, tint = DialogBlue, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(
+                homeText("Configs", "کانفیگ‌ها"),
+                color = DialogBlue,
+                fontSize = 11.sp,
+                fontFamily = localizedFont,
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomePowCountryDialogRow(
     code: String,
     nameLocale: Locale,
