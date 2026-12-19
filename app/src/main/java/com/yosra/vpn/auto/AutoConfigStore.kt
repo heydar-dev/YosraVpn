@@ -75,6 +75,80 @@ class AutoConfigStore(context: Context) {
         prefs.edit().putLong("list_fetched_at:$feedId", now).apply()
     }
 
+    // Verified exit-country catalog (real country per config, probed through the config).
+    private fun catalogFile() = File(filesDir, "auto/country-catalog.tsv")
+
+    @Synchronized
+    fun countryCatalog(): List<AutoCountryEntry> =
+        AutoCountryCatalog.decode(catalogFile().takeIf(File::isFile)?.readText(Charsets.UTF_8))
+
+    @Synchronized
+    fun saveCountryCatalog(entries: List<AutoCountryEntry>) {
+        val file = catalogFile(); file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(AutoCountryCatalog.encode(entries), Charsets.UTF_8)
+        if (!tmp.renameTo(file)) { file.writeText(AutoCountryCatalog.encode(entries), Charsets.UTF_8); tmp.delete() }
+    }
+
+    @Synchronized
+    fun mergeCountryCatalog(new: List<AutoCountryEntry>, now: Long = System.currentTimeMillis()) {
+        if (new.isEmpty()) return
+        saveCountryCatalog(AutoCountryCatalog.merge(countryCatalog(), new, now))
+        // Verified configs leave the country-scan queue.
+        val verified = new.mapTo(HashSet()) { it.uri }
+        saveCountryScanQueue(countryScanQueue().filter { it !in verified })
+    }
+
+    // Country-scan queue + previous feed snapshot, so subscription refreshes can diff:
+    // new servers queue themselves for country classification, removed ones leave the catalog.
+    private fun queueFile() = File(filesDir, "auto/country-scan-queue.txt")
+    private fun seenFeedFile() = File(filesDir, "auto/country-seen-feed.txt")
+
+    private fun readUriLines(file: File): List<String>? =
+        file.takeIf(File::isFile)?.readLines(Charsets.UTF_8)?.map(String::trim)?.filter(String::isNotEmpty)
+
+    private fun writeUriLines(file: File, uris: List<String>) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(uris.joinToString("\n"), Charsets.UTF_8)
+        if (!tmp.renameTo(file)) { file.writeText(uris.joinToString("\n"), Charsets.UTF_8); tmp.delete() }
+    }
+
+    @Synchronized
+    fun countryScanQueue(): List<String> = readUriLines(queueFile()).orEmpty()
+
+    @Synchronized
+    fun saveCountryScanQueue(queue: List<String>) = writeUriLines(queueFile(), queue.distinct())
+
+    /**
+     * Reconcile catalog + queue against a freshly refreshed, complete feed set and persist
+     * the feed snapshot for the next diff. Returns what changed for logging/steps.
+     */
+    @Synchronized
+    fun reconcileCountryCatalog(
+        feedUris: List<String>,
+        now: Long = System.currentTimeMillis(),
+    ): AutoCountryCatalog.ReconcileResult {
+        val result = AutoCountryCatalog.reconcile(
+            entries = countryCatalog(),
+            queue = countryScanQueue(),
+            seenFeedUris = readUriLines(seenFeedFile())?.toSet(),
+            feedUris = feedUris,
+            now = now,
+        )
+        saveCountryCatalog(result.entries)
+        saveCountryScanQueue(result.queue)
+        writeUriLines(seenFeedFile(), feedUris.distinct())
+        return result
+    }
+
+    /** Selected exit country for Xray Auto; blank = automatic (best config anywhere). */
+    fun selectedCountry(): String = prefs.getString("selected_country", "").orEmpty().uppercase()
+
+    fun setSelectedCountry(countryCode: String) {
+        prefs.edit().putString("selected_country", countryCode.trim().uppercase()).apply()
+    }
+
     /** Extra public config feeds on/off (default on); primary Freeport list is unaffected. */
     fun extraSourcesEnabled(): Boolean = prefs.getBoolean("extra_sources_enabled", true)
 

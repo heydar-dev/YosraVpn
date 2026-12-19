@@ -122,6 +122,12 @@ class AutoConfigBootstrapper(context: Context) {
         if (extraParsed.isNotEmpty()) {
             log("AUTO extra feeds: ${extraParsed.size} candidates from ${AutoConfigFeed.EXTRA_FEEDS.size} public sources")
         }
+        // Subscription refresh diff: new servers queue for country classification on their
+        // own, removed ones leave the catalog. Only on a complete feed set, so a dead feed
+        // never prunes verified configs.
+        val feedComplete = list != null &&
+            (!store.extraSourcesEnabled() || extraResults.size == AutoConfigFeed.EXTRA_FEEDS.size)
+        val reconcile = reconcileCountryQueue(parsed, feedComplete)
         if (parsed.isEmpty()) {
             AutoBootstrapStore.fail("لیست کانفیگ دریافت نشد (GitHub/jsDelivr)", AutoStage.LIST)
             XrayLiveFlow.fail(XrayFlowStageId.LIST, "GitHub / jsDelivr / API در دسترس نبود")
@@ -141,7 +147,9 @@ class AutoConfigBootstrapper(context: Context) {
                 "extra sources" to extraByFeed.joinToString(", ") { "${it.first}=${it.second.size}" },
                 "ECH" to parsed.count { it.variant == AutoVariant.ECH }.toString(),
                 "fm+cs" to parsed.count { it.variant == AutoVariant.FM }.toString(),
-            ),
+            ) + listOfNotNull(reconcile?.let {
+                "سرور جدید در صف کشور" to "+${it.newUris.size} · صف ${it.queue.size}"
+            }),
         )
         XrayLiveFlow.start(XrayFlowStageId.CLEAN_IP)
         coroutineContext.ensureActive()
@@ -170,11 +178,20 @@ class AutoConfigBootstrapper(context: Context) {
             }
         }
         val stripped = parsed.filterNot { it.variant == AutoVariant.ECH && isLoopbackHost(it.address) }
-        val ordered = PatternihaList.withExtraQuota(
+        val selectedCountry = store.selectedCountry()
+        val catalogNow = System.currentTimeMillis()
+        val catalogForCountry = if (selectedCountry.isBlank()) emptyList()
+            else AutoCountryCatalog.forCountry(store.countryCatalog(), selectedCountry, catalogNow)
+        if (selectedCountry.isNotBlank()) {
+            log("AUTO selected exit country=$selectedCountry verified configs=${catalogForCountry.size}")
+            XrayLiveFlow.start(XrayFlowStageId.LIST, "کشور انتخابی $selectedCountry · ${catalogForCountry.size} کانفیگ تأییدشده")
+        }
+        val catalogCandidates = catalogForCountry.mapNotNull { PatternihaList.classify(it.uri) }
+        val ordered = (catalogCandidates + PatternihaList.withExtraQuota(
             PatternihaList.order(stripped + copies + echCopies, dpi, fingerprint.hasIpv6, MAX_CANDIDATES),
             extraParsed,
             AutoConfigFeed.EXTRA_QUOTA,
-        )
+        )).distinctBy(AutoCandidate::uri).take(MAX_CANDIDATES)
         log(
             "AUTO clean-IP: ${cleanIps.size} IPs, FM copies=${copies.size}, " +
                 "ECH placeholders=${echPlaceholders.size} -> remapped=${echCopies.size}",
@@ -220,23 +237,40 @@ class AutoConfigBootstrapper(context: Context) {
         XrayLiveFlow.start(XrayFlowStageId.BATCH, "0/$total", listOf("batch" to "$BATCH_SIZE", "probe" to "gstatic 204"))
         XrayLiveFlow.progress(0, total, "0/$total")
         val tested = AtomicInteger(0)
-        val ok = ArrayList<Pair<AutoCandidate, Long>>()
+        val okAll = ArrayList<Pair<AutoCandidate, Long>>()
+        val verifiedCountries = HashMap<String, Pair<String, String>>()
         for (batch in prepared.chunked(BATCH_SIZE).take(MAX_BATCHES)) {
             coroutineContext.ensureActive()
-            ok += testBatch(batch, settings, depth = 0, chainSocksPort = chainSocksPort) {
+            val result = testBatch(batch, settings, depth = 0, chainSocksPort = chainSocksPort) {
                 val done = tested.incrementAndGet()
                 ConnectionStateStore.updateConnectRouteProgress(done, total)
                 AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "$done/$total")
                 XrayLiveFlow.progress(done, total, "$done/$total")
             }
-            AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "${tested.get()}/$total · ${ok.size} OK")
-            XrayLiveFlow.start(XrayFlowStageId.BATCH, "${tested.get()}/$total · ${ok.size} OK")
-            if (ok.size >= ENOUGH_WORKING) break
+            okAll += result.ok
+            verifiedCountries += result.countries
+            AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "${tested.get()}/$total · ${okAll.size} OK")
+            XrayLiveFlow.start(XrayFlowStageId.BATCH, "${tested.get()}/$total · ${okAll.size} OK")
+            if (selectedCountry.isBlank() && okAll.size >= ENOUGH_WORKING) break
+            if (selectedCountry.isNotBlank() &&
+                okAll.count { verifiedCountries[it.first.uri]?.first == selectedCountry } >= ENOUGH_WORKING) break
         }
+        // Persist every verified real exit country, whatever was selected.
+        val catalogStamp = System.currentTimeMillis()
+        store.mergeCountryCatalog(okAll.mapNotNull { (c, delay) ->
+            verifiedCountries[c.uri]?.let { (cc, ip) -> AutoCountryEntry(c.uri, cc, ip, delay, catalogStamp) }
+        }, catalogStamp)
+        val ok = if (selectedCountry.isBlank()) okAll
+            else okAll.filter { verifiedCountries[it.first.uri]?.first == selectedCountry }
         if (ok.isEmpty()) {
-            AutoBootstrapStore.fail("هیچ کانفیگ سالمی پیدا نشد", AutoStage.TEST)
-            XrayLiveFlow.fail(XrayFlowStageId.BATCH, "هیچ کانفیگ سالمی پیدا نشد")
+            val message = if (selectedCountry.isBlank()) "هیچ کانفیگ سالمی پیدا نشد"
+                else "برای کشور انتخابی $selectedCountry کانفیگ تأییدشده‌ای پیدا نشد؛ از کشور دیگری وصل نمی‌شویم"
+            AutoBootstrapStore.fail(message, AutoStage.TEST)
+            XrayLiveFlow.fail(XrayFlowStageId.BATCH, message)
             return emptyList()
+        }
+        if (selectedCountry.isNotBlank()) {
+            log("AUTO country $selectedCountry: ${ok.size} verified configs, exit=${verifiedCountries[ok.minByOrNull { it.second }?.first?.uri]}")
         }
         val now = System.currentTimeMillis()
         val fresh = ok.sortedBy { it.second }.map { (c, delay) -> AutoRankedEntry(c.uri, delay, now) }
@@ -254,6 +288,108 @@ class AutoConfigBootstrapper(context: Context) {
         )
         log("AUTO ranked ${merged.size} configs for network; best=${fresh.first().delayMs}ms ${PatternihaList.displayName(fresh.first().uri)}")
         return merged
+    }
+
+
+    /**
+     * Subscription-refresh diff for the country catalog: new unverified servers enter the
+     * scan queue automatically, configs that left the subscription leave the catalog.
+     * Skipped on a partial feed set so a dead feed cannot prune verified entries.
+     */
+    private fun reconcileCountryQueue(
+        parsed: List<AutoCandidate>,
+        feedComplete: Boolean,
+    ): AutoCountryCatalog.ReconcileResult? {
+        if (parsed.isEmpty()) return null
+        if (!feedComplete) {
+            log("AUTO country queue: partial feed set, skipping catalog prune/queue diff")
+            return null
+        }
+        val result = store.reconcileCountryCatalog(parsed.map(AutoCandidate::uri))
+        log(
+            "AUTO country queue: +${result.newUris.size} new servers queued for country scan" +
+                (if (result.firstSync) " (initial backlog)" else "") +
+                ", queue=${result.queue.size}, removed from catalog=${result.removedCount}",
+        )
+        return result
+    }
+
+    /**
+     * Background country scan: gradually tests free configs one batch at a time and stores each
+     * one's real exit country (probed through the config) in the persistent catalog. Bounded per
+     * run, stops when [stillWanted] goes false, never blocks the live connection.
+     */
+    suspend fun scanCountries(
+        snapshot: UnderlyingNetworkSnapshot,
+        settings: AdvancedSettingsData,
+        systemDns: List<InetAddress>,
+        stillWanted: () -> Boolean,
+        chainSocksPort: Int? = null,
+    ) {
+        if (!stillWanted()) return
+        val fetcher = PatternihaFetcher(store, snapshot.network)
+        val primaryResult = fetcher.load()
+        val primary = primaryResult?.let { PatternihaList.parse(it.text) }.orEmpty()
+        val extraResults = fetcher.loadExtra()
+        val extras = extraResults.flatMap { r -> PatternihaList.parse(r.text).take(r.feed?.cap ?: 0) }
+        val parsed = PatternihaList.mergeFeeds(primary, extras)
+        if (parsed.isEmpty()) return
+        // A refresh may have landed since the connect: queue its new servers first.
+        val feedComplete = primaryResult != null &&
+            (!store.extraSourcesEnabled() || extraResults.size == AutoConfigFeed.EXTRA_FEEDS.size)
+        val reconcile = reconcileCountryQueue(parsed, feedComplete)
+        if (reconcile != null && reconcile.newUris.isNotEmpty() && !reconcile.firstSync) {
+            XrayLiveFlow.branch(
+                "دسته‌بندی کشور سرورهای جدید",
+                "+${reconcile.newUris.size} سرور جدید از به‌روزرسانی ساب‌ها وارد صف شد",
+                "صف اسکن کشور: ${reconcile.queue.size}",
+            )
+        }
+        val now = System.currentTimeMillis()
+        val known = AutoCountryCatalog.fresh(store.countryCatalog(), now).mapTo(HashSet()) { it.uri }
+        val dpi = store.dpi(networkKey(snapshot)) ?: DpiType.UNKNOWN
+        // Queued (newly arrived) servers first, then the general unverified backlog,
+        // both under the same per-run cap.
+        val byUri = parsed.associateBy(AutoCandidate::uri)
+        val queued = store.countryScanQueue().mapNotNull { byUri[it] }.filter { it.uri !in known }
+        val queuedUris = queued.mapTo(HashSet()) { it.uri }
+        val backlog = parsed.filter { it.uri !in known && it.uri !in queuedUris }
+        val todo = (
+            PatternihaList.order(queued, dpi, snapshot.fingerprint.hasIpv6, COUNTRY_SCAN_PER_RUN) +
+                PatternihaList.order(backlog, dpi, snapshot.fingerprint.hasIpv6, COUNTRY_SCAN_PER_RUN)
+            ).distinctBy(AutoCandidate::uri).take(COUNTRY_SCAN_PER_RUN)
+        if (todo.isEmpty()) {
+            log("AUTO country scan: catalog up to date (${known.size} verified, queue empty)")
+            return
+        }
+        log(
+            "AUTO country scan: testing ${todo.size} configs " +
+                "(${queued.size} queued new, ${known.size} already verified)",
+        )
+        val echCache = HashMap<String, String>()
+        val prepared = todo.mapNotNull { c ->
+            val testUri = withEchKey(c.uri, snapshot, systemDns, echCache)
+            runCatching {
+                val profile = ProfileUriParser.parse(testUri)
+                val direct = DirectCompatProfileParser.parse(profile) ?: return@runCatching null
+                Prepared(c, profile, direct)
+            }.getOrNull()
+        }
+        var verified = 0
+        for (batch in prepared.chunked(BATCH_SIZE)) {
+            coroutineContext.ensureActive()
+            if (!stillWanted()) break
+            val result = testBatch(batch, settings, depth = 0, chainSocksPort = chainSocksPort) {}
+            val stamp = System.currentTimeMillis()
+            val entries = result.ok.mapNotNull { (c, delay) ->
+                result.countries[c.uri]?.let { (cc, ip) -> AutoCountryEntry(c.uri, cc, ip, delay, stamp) }
+            }
+            store.mergeCountryCatalog(entries, stamp)
+            verified += entries.size
+            log("AUTO country scan batch: +${entries.size} verified (total this run $verified)")
+        }
+        val counts = AutoCountryCatalog.counts(store.countryCatalog(), System.currentTimeMillis())
+        log("AUTO country catalog: ${counts.sumOf { it.second }} configs in ${counts.size} countries")
     }
 
     /**
@@ -371,14 +507,20 @@ class AutoConfigBootstrapper(context: Context) {
         return if (key.isNotBlank() && key != ech) PatternihaList.withEchKey(uri, key) else uri
     }
 
+    private data class BatchResult(
+        val ok: List<Pair<AutoCandidate, Long>>,
+        /** uri -> (countryCode, exitIp) verified by connecting through the config itself. */
+        val countries: Map<String, Pair<String, String>>,
+    )
+
     private suspend fun testBatch(
         batch: List<Prepared>,
         settings: AdvancedSettingsData,
         depth: Int,
         chainSocksPort: Int? = null,
         onTested: () -> Unit,
-    ): List<Pair<AutoCandidate, Long>> {
-        if (batch.isEmpty()) return emptyList()
+    ): BatchResult {
+        if (batch.isEmpty()) return BatchResult(emptyList(), emptyMap())
         val ports = batch.map { ServerSocket(0).use { s -> s.localPort } }
         val routes = batch.mapIndexed { i, p ->
             MciXrayBatchRoute(
@@ -409,27 +551,58 @@ class AutoConfigBootstrapper(context: Context) {
                 runCatching { core.stop() }
                 if (depth >= 2 || batch.size <= 2) {
                     batch.forEach { onTested() }
-                    return emptyList()
+                    return BatchResult(emptyList(), emptyMap())
                 }
                 val half = batch.size / 2
-                return testBatch(batch.take(half), settings, depth + 1, chainSocksPort, onTested) +
-                    testBatch(batch.drop(half), settings, depth + 1, chainSocksPort, onTested)
+                val a = testBatch(batch.take(half), settings, depth + 1, chainSocksPort, onTested)
+                val b = testBatch(batch.drop(half), settings, depth + 1, chainSocksPort, onTested)
+                return BatchResult(a.ok + b.ok, a.countries + b.countries)
             }
             val results = ConcurrentHashMap<Int, Long>()
+            val countries = ConcurrentHashMap<String, Pair<String, String>>()
             val jobs = batch.indices.map { i ->
                 probeScope.launch {
                     val r = runCatching { realDelay(ports[i]) }
-                    r.getOrNull()?.let { results[i] = it }
-                        ?: log("AUTO probe auto$i ${batch[i].candidate.variant} ${PatternihaList.displayName(batch[i].candidate.uri)} failed: ${r.exceptionOrNull()?.let { it::class.java.simpleName + " " + it.message } ?: "bad status"}")
+                    val delay = r.getOrNull()
+                    if (delay != null) {
+                        results[i] = delay
+                        // Real exit country: ask through this very config, never from its name.
+                        runCatching { exitCountry(ports[i]) }.getOrNull()
+                            ?.let { countries[batch[i].candidate.uri] = it }
+                    } else {
+                        log("AUTO probe auto$i ${batch[i].candidate.variant} ${PatternihaList.displayName(batch[i].candidate.uri)} failed: ${r.exceptionOrNull()?.let { it::class.java.simpleName + " " + it.message } ?: "bad status"}")
+                    }
                     onTested()
                 }
             }
-            withTimeoutOrNull(TEST_BUDGET_MS) { jobs.joinAll() }
-            log("AUTO batch ${batch.size}: ${results.size} OK")
-            return results.map { (i, delay) -> batch[i].candidate to delay }
+            withTimeoutOrNull(TEST_BUDGET_MS + COUNTRY_BUDGET_MS) { jobs.joinAll() }
+            log("AUTO batch ${batch.size}: ${results.size} OK, countries verified=${countries.size}")
+            return BatchResult(results.map { (i, delay) -> batch[i].candidate to delay }, countries)
         } finally {
             probeScope.cancel()
             runCatching { core.stop() }
+        }
+    }
+
+    /** Exit IP + country through the route's SOCKS port (ipwho.is over TLS). */
+    private fun exitCountry(port: Int): Pair<String, String>? {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+        Socket(proxy).use { raw ->
+            raw.soTimeout = COUNTRY_TIMEOUT_MS
+            raw.connect(InetSocketAddress.createUnresolved("ipwho.is", 443), COUNTRY_TIMEOUT_MS)
+            val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(raw, "ipwho.is", 443, true) as SSLSocket
+            tls.use {
+                it.startHandshake()
+                it.outputStream.apply {
+                    write("GET / HTTP/1.1\r\nHost: ipwho.is\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+                val body = it.inputStream.readBytes().toString(Charsets.UTF_8)
+                val cc = Regex("\"country_code\"\\s*:\\s*\"([A-Z]{2})\"").find(body)?.groupValues?.get(1) ?: return null
+                val ip = Regex("\"ip\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1).orEmpty()
+                return cc to ip
+            }
         }
     }
 
@@ -498,6 +671,9 @@ class AutoConfigBootstrapper(context: Context) {
         const val MAX_CANDIDATES = 48
         const val ENOUGH_WORKING = 3
         const val TEST_BUDGET_MS = 9_000L
+        const val COUNTRY_BUDGET_MS = 6_000L
+        const val COUNTRY_TIMEOUT_MS = 5_000
+        const val COUNTRY_SCAN_PER_RUN = 96
         const val PROBE_TIMEOUT_MS = 7_000
         const val PAGE_PENALTY_MS = 1_500L
         const val PAGE_TIMEOUT_MS = 2_000

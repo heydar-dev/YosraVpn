@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yosra.vpn.auto.AutoConfigStore
+import com.yosra.vpn.auto.AutoCountryCatalog
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.settings.AdvancedSettingsStore
@@ -87,6 +89,11 @@ private fun XraySettingsPanel() {
     val store = remember(context) { AdvancedSettingsStore(context) }
     val s by store.state.collectAsStateWithLifecycle()
     val powStore = remember(context) { PowEngineStore.get(context) }
+    val autoStore = remember(context) { AutoConfigStore(context) }
+    var selectedCountry by remember { mutableStateOf(autoStore.selectedCountry()) }
+    val countryCounts = remember(selectedCountry) {
+        AutoCountryCatalog.counts(autoStore.countryCatalog(), System.currentTimeMillis())
+    }
     val powSettings by powStore.settings.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { store.snapshot() }
     val accent = YosraColors.DisconnectedBlue
@@ -245,6 +252,43 @@ PowSwitchRow(
                         XrayIntField(homeText("First check (s)", "اولین بررسی (ثانیه)"), s.keepAliveIdleSeconds, 1..7200, Modifier.weight(1f)) { v -> save { it.copy(keepAliveIdleSeconds = v) } }
                         XrayIntField(homeText("Then every (s)", "بعد هر (ثانیه)"), s.keepAliveIntervalSeconds, 1..600, Modifier.weight(1f)) { v -> save { it.copy(keepAliveIntervalSeconds = v) } }
                     }
+                }
+            }
+
+
+            XraySection(
+                icon = Icons.Outlined.Public,
+                title = homeText("Config exit country", "کشور خروجی کانفیگ‌ها"),
+                summary = if (selectedCountry.isBlank())
+                    homeText("Automatic · ${countryCounts.size} countries verified", "خودکار · ${countryCounts.size} کشور تأییدشده")
+                else homeText("Only $selectedCountry", "فقط $selectedCountry"),
+                accent = accent,
+            ) {
+                PowPickerRow(
+                    icon = Icons.Outlined.Public,
+                    label = homeText("Exit country", "کشور خروجی"),
+                    sheetTitle = homeText("Verified by connecting through each config", "با اتصال از داخل هر کانفیگ تأیید شده"),
+                    choices = buildList {
+                        add(PowMenuChoice("", homeText("Automatic (best anywhere)", "خودکار (بهترین از همه‌جا)"),
+                            homeText("Fastest working config, any country.", "سریع‌ترین کانفیگ سالم، هر کشوری.")))
+                        countryCounts.forEach { (cc, count) ->
+                            val name = java.util.Locale("", cc).getDisplayCountry(java.util.Locale("fa"))
+                            add(PowMenuChoice(cc, "$name ($cc)", homeText("$count verified configs", "$count کانفیگ تأییدشده")))
+                        }
+                        if (selectedCountry.isNotBlank() && countryCounts.none { it.first == selectedCountry }) {
+                            add(PowMenuChoice(selectedCountry, selectedCountry,
+                                homeText("No verified config yet", "هنوز کانفیگ تأییدشده‌ای ندارد")))
+                        }
+                    },
+                    selectedId = selectedCountry,
+                    accent = accent,
+                    onSelect = { id -> selectedCountry = id; autoStore.setSelectedCountry(id) },
+                )
+                Column(modifier = Modifier.padding(start = PowPad, end = PowPad, bottom = 8.dp)) {
+                    PowHint(homeText(
+                        "Configs are tested one by one in the background after connecting; each country here is the real exit country, not the config name. A chosen country never falls back to another country.",
+                        "کانفیگ‌ها بعد از اتصال، در پس‌زمینه یکی‌یکی تست می‌شوند؛ کشور هرکدام کشور واقعی خروجی است، نه اسم کانفیگ. کشور انتخابی هیچ‌وقت به کشور دیگری برنمی‌گردد.",
+                    ))
                 }
             }
 

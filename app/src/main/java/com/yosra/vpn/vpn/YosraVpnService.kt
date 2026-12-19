@@ -1103,6 +1103,8 @@ class YosraVpnService : VpnService() {
             try {
                 runCatching {
                     autoBootstrapper.measureSpeeds(snapshot, settings, systemDns, ::wanted, chainSocksPort)
+                    // Gradual background country scan fills the verified-country catalog.
+                    autoBootstrapper.scanCountries(snapshot, settings, systemDns, ::wanted, chainSocksPort)
                 }
             } finally {
                 watcher.cancel()
@@ -1222,7 +1224,23 @@ class YosraVpnService : VpnService() {
             return false
         }
 
-        val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri).filter { it != failedUri }
+        val selectedCountry = autoBootstrapper.store.selectedCountry()
+        val countryUris = if (selectedCountry.isBlank()) null else
+            com.yosra.vpn.auto.AutoCountryCatalog.forCountry(
+                autoBootstrapper.store.countryCatalog(), selectedCountry, System.currentTimeMillis(),
+            ).mapTo(HashSet()) { it.uri }
+        if (selectedCountry.isNotBlank()) {
+            AppLogRepository.info(
+                LogSource.ADAPTIVE,
+                "AUTO selected exit country=$selectedCountry verified=${countryUris?.size ?: 0}",
+            )
+            com.yosra.vpn.auto.XrayLiveFlow.start(
+                com.yosra.vpn.auto.XrayFlowStageId.LIST,
+                "کشور انتخابی $selectedCountry · ${countryUris?.size ?: 0} کانفیگ تأییدشده",
+            )
+        }
+        val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri)
+            .filter { it != failedUri && (countryUris == null || it in countryUris) }
         if (cached.isNotEmpty()) {
             AppLogRepository.info(LogSource.ADAPTIVE, "AUTO using ${cached.size} cached configs for this network")
             listOf(AutoStage.OPERATOR, AutoStage.LIST, AutoStage.CLEAN_IP, AutoStage.TEST).forEach {
