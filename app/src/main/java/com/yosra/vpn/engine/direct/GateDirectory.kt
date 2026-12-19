@@ -30,9 +30,42 @@ internal object GateDirectory {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("direct_gate_directory", Context.MODE_PRIVATE)
     fun loadCountries(ctx: Context) {
         val p = prefs(ctx)
-        val age = System.currentTimeMillis() - p.getLong("updated", 0)
-        countries.value = if (age in 0..WEEK) p.getStringSet("countries", emptySet()).orEmpty().sorted()
-        else if (System.currentTimeMillis() - SEED_AT in 0..WEEK) SEED_COUNTRIES else emptyList()
+        val cached = p.getStringSet("countries", emptySet()).orEmpty()
+        // Seed countries stay visible until a live directory replaces them;
+        // expiring the seed left the picker empty before the first connect.
+        countries.value = (cached + SEED_COUNTRIES).distinct().sorted()
+    }
+
+    /** Refresh the country list straight from the live VPN Gate directory. */
+    suspend fun refreshCountries(ctx: Context) = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = withDirectHttps(URL("https://www.vpngate.net/api/iphone/"), Proxy.NO_PROXY) { conn ->
+                conn.connectTimeout = 6_000
+                conn.readTimeout = 10_000
+                conn.instanceFollowRedirects = false
+                check(conn.responseCode == 200) { "VPN Gate directory HTTP " + conn.responseCode }
+                conn.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16_384)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        check(out.size() + n <= MAX_BYTES) { "VPN Gate directory too large" }
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+            }
+            val rows = parse(bytes)
+            check(rows.isNotEmpty()) { "VPN Gate directory contained no supported TCP relays" }
+            val directory = AtomicFile(File(ctx.noBackupFilesDir, "direct-gate.csv"))
+            val file = directory.startWrite()
+            try { file.write(bytes); directory.finishWrite(file) } catch (e: Exception) { directory.failWrite(file); throw e }
+            val codes = rows.map { it.country }.toSet()
+            prefs(ctx).edit().putLong("updated", System.currentTimeMillis()).putStringSet("countries", codes).apply()
+            countries.value = codes.sorted()
+        }
+        Unit
     }
 
     suspend fun candidates(ctx: Context, basePort: Int, country: String, hours: Int): List<GateRelay> = withContext(Dispatchers.IO) {
@@ -72,12 +105,13 @@ internal object GateDirectory {
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 rows = if (age in 0..WEEK) cached() else emptyList()
-                if (rows.isEmpty() && now - SEED_AT in 0..WEEK) {
+                if (rows.isEmpty()) { // bundled seed as last resort, however old
                     rows = ctx.assets.open("direct/gate-seed.csv.gz").use { src -> GZIPInputStream(src).use { parse(it.readBytes()) } }
                 }
                 if (rows.isEmpty()) throw IllegalStateException("VPN Gate directory unavailable: " + e.message, e)
             }
         }
+        if (rows.isNotEmpty()) countries.value = rows.map { it.country }.distinct().sorted()
         val candidates = rows.filter { country.isBlank() || it.country.equals(country, true) }
         check(candidates.isNotEmpty()) { "No current VPN Gate TCP relay for $country" }
         ranked(candidates, p, now)
@@ -139,9 +173,8 @@ internal object GateDirectory {
                 profile.append("<$name>\n$pem\n</$name>\n")
             }
             GateRelay(ip, port, code.lowercase(java.util.Locale.US), head[2].toLongOrNull() ?: 0, profile.toString())
-        }.distinctBy { it.id }.take(256).toList()
+        }.distinctBy { it.id }.toList()
     }
 
-    private const val SEED_AT = 1795877922809L
     private val SEED_COUNTRIES = listOf("in", "jp", "kr", "ro", "ru", "th", "us", "vn")
 }

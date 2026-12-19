@@ -29,6 +29,18 @@ internal object RiseupDirectory {
     val countries = MutableStateFlow(initialCountries)
     internal fun prefs(ctx: Context) = ctx.getSharedPreferences("direct_riseup", Context.MODE_PRIVATE)
 
+    /** Refresh the country list straight from Riseup's live EIP directory. */
+    suspend fun refreshCountries(ctx: Context) {
+        runCatching {
+            val json = fetch("$ORIGIN/3/config/eip-service.json", Proxy.NO_PROXY, 256 * 1024)
+            val relays = parse(json)
+            val codes = relays.map { it.country }.toSet()
+            prefs(ctx).edit().putString("directory", json)
+                .putLong("updated", System.currentTimeMillis()).putStringSet("countries", codes).apply()
+            countries.value = codes.sorted()
+        }
+    }
+
     fun loadCountries(ctx: Context) {
         val p = prefs(ctx)
         if (System.currentTimeMillis() - p.getLong("updated", 0) in 0..7 * DAY)
@@ -133,6 +145,7 @@ internal object RiseupDirectory {
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { cached ?: throw e }
 
+        if (rows.isNotEmpty()) countries.value = rows.map { it.country }.distinct().sorted()
         val selected = GateDirectory.ranked(rows.filter { country.isEmpty() || it.country.equals(country, true) }, p, now)
         check(selected.isNotEmpty()) { "No Riseup TCP gateway for $country" }
         val ca = ctx.assets.open("direct/riseup-ca.pem").bufferedReader().use { it.readText() }.trim()

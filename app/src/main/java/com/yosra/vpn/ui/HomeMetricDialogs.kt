@@ -664,7 +664,9 @@ internal fun HomePowCountryDialog(
     val localizedFont = homeLocalizedFont()
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val current = PowRegions.normalize(selectedCode)
-    val available = if (direct) directCountries(directProvider, openRung = openRung, active = visible) else PowRegions.RECOMMENDED
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val available = if (direct) directCountries(directProvider, openRung = openRung, active = visible)
+        else PowRegions.options(com.yosra.vpn.engine.pow.PowEngineStore.get(ctx).availableRegions())
     val loading by OpenRungDirectory.loading.collectAsStateWithLifecycle()
     val failed by OpenRungDirectory.failed.collectAsStateWithLifecycle()
     val codes = remember(current, direct, available) {

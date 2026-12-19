@@ -418,6 +418,13 @@ class PowRegionsTest {
         assertTrue(PowRegions.RECOMMENDED.containsAll(listOf("de", "nl", "us")))
         assertFalse(PowRegions.RECOMMENDED.contains("ir"))
     }
+
+    @Test
+    fun optionsCoverAllKnownPsiphonRegionsPlusLiveOnes() {
+        val options = PowRegions.options(listOf("TR"))
+        assertTrue(options.containsAll(listOf("bg", "ee", "hu", "lv", "sk", "au", "id", "tr")))
+        assertTrue(options.size >= 31)
+    }
 }
 
 class PowQualityPolicyTest {

@@ -379,13 +379,13 @@ internal fun directCountries(provider: DirectExitProvider, openRung: Boolean = f
         DirectExitProvider.PSIPHON -> remember { PowRegions.options(emptyList()) }
         DirectExitProvider.RISEUP -> {
             val ctx = LocalContext.current
-            androidx.compose.runtime.LaunchedEffect(ctx) { RiseupDirectory.loadCountries(ctx) }
+            androidx.compose.runtime.LaunchedEffect(ctx) { RiseupDirectory.loadCountries(ctx); RiseupDirectory.refreshCountries(ctx) }
             val countries by RiseupDirectory.countries.collectAsStateWithLifecycle()
             countries
         }
         DirectExitProvider.VPN_GATE -> {
             val ctx = LocalContext.current
-            androidx.compose.runtime.LaunchedEffect(ctx) { GateDirectory.loadCountries(ctx) }
+            androidx.compose.runtime.LaunchedEffect(ctx) { GateDirectory.loadCountries(ctx); GateDirectory.refreshCountries(ctx) }
             val countries by GateDirectory.countries.collectAsStateWithLifecycle()
             countries
         }
