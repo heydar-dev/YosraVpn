@@ -142,6 +142,18 @@ class AutoConfigStore(context: Context) {
         return result
     }
 
+    /** Every config uri in the cached subscription lists (primary + extra feeds). */
+    fun cachedFeedUris(): List<String> {
+        val feeds = listOf(AutoConfigFeed.ID) + AutoConfigFeed.EXTRA_FEEDS.map { it.id }
+        return feeds.flatMap { feedId ->
+            cachedList(feedId)?.let { PatternihaList.parse(it) }.orEmpty()
+        }.map(AutoCandidate::uri).distinct()
+    }
+
+    /** Picker rows: provisional label countries from the start, verified exits replacing them. */
+    fun countryCounts(now: Long = System.currentTimeMillis()): List<AutoCountryCatalog.CountryCount> =
+        AutoCountryCatalog.combinedCounts(countryCatalog(), cachedFeedUris(), now)
+
     /** Selected exit country for Xray Auto; blank = automatic (best config anywhere). */
     fun selectedCountry(): String = prefs.getString("selected_country", "").orEmpty().uppercase()
 

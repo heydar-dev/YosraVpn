@@ -67,6 +67,35 @@ class AutoCountryCatalogTest {
     }
 
     @Test
+    fun provisionalCountryFromLabel() {
+        assertEquals("DE", AutoCountryCatalog.provisionalCountry("vless://u@1.2.3.4:443#🇩🇪 Frankfurt"))
+        assertEquals("NL", AutoCountryCatalog.provisionalCountry("vless://u@1.2.3.4:443#Netherlands-01"))
+        assertEquals("FR", AutoCountryCatalog.provisionalCountry("trojan://u@1.2.3.4:443#[FR] Paris"))
+        assertEquals("SE", AutoCountryCatalog.provisionalCountry("vless://u@server.example.se:443#node"))
+        assertEquals(null, AutoCountryCatalog.provisionalCountry("vless://u@1.2.3.4:443#fast node"))
+    }
+
+    @Test
+    fun combinedCountsVerifiedReplacesProvisional() {
+        val feed = listOf(
+            "vless://u@1.1.1.1:443#🇩🇪 a",
+            "vless://u@2.2.2.2:443#🇩🇪 b",
+            "vless://u@3.3.3.3:443#🇳🇱 c",
+        )
+        // First config labelled DE but verified NL: verified wins, no double count.
+        val rows = AutoCountryCatalog.combinedCounts(listOf(e(feed[0], "NL", 100)), feed, now)
+        assertEquals(
+            listOf(
+                AutoCountryCatalog.CountryCount("NL", verified = 1, provisional = 1),
+                AutoCountryCatalog.CountryCount("DE", verified = 0, provisional = 1),
+            ),
+            rows,
+        )
+        assertEquals(setOf(feed[1]), AutoCountryCatalog.urisForCountry(
+            listOf(e(feed[0], "NL", 100)), feed, "DE", now))
+    }
+
+    @Test
     fun firstSyncQueuesUnverifiedBacklog() {
         val result = AutoCountryCatalog.reconcile(
             entries = listOf(e("a", "DE", 100)),

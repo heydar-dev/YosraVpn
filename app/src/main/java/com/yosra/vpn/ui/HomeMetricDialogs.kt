@@ -751,27 +751,24 @@ internal fun HomeXrayCountryDialog(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val counts = remember(visible) {
         if (visible) {
-            com.yosra.vpn.auto.AutoCountryCatalog.counts(
-                com.yosra.vpn.auto.AutoConfigStore(ctx).countryCatalog(),
-                System.currentTimeMillis(),
-            )
+com.yosra.vpn.auto.AutoConfigStore(ctx).countryCounts()
         } else {
             emptyList()
         }
     }
     val current = selectedCode.uppercase(Locale.US)
     val codes = remember(current, counts) {
-        val extra = current.takeIf { it.isNotEmpty() && counts.none { entry -> entry.first == it } }
-        listOf("") + counts.map { it.first } + listOfNotNull(extra)
+        val extra = current.takeIf { it.isNotEmpty() && counts.none { entry -> entry.code == it } }
+        listOf("") + counts.map { it.code } + listOfNotNull(extra)
     }
     val firstRowFocus = remember { FocusRequester() }
     AnimatedHomeMetricDialog(
         visible = visible,
         title = homeText("Config exit country", "کشور خروجی کانفیگ‌ها"),
         subtitle = if (isPersian) {
-            "${counts.size} کشور تأییدشده • برای انتخاب ضربه بزن"
+            "${counts.size} کشور • برای انتخاب ضربه بزن"
         } else {
-            "${counts.size} verified countries • tap to select"
+            "${counts.size} countries • tap to select"
         },
         icon = Icons.Outlined.Public,
         onDismissRequest = onDismissRequest,
@@ -790,7 +787,7 @@ internal fun HomeXrayCountryDialog(
         ) {
             itemsIndexed(codes, key = { _, code -> code.ifEmpty { "auto" } }) { index, code ->
                 val selected = code == current
-                val count = counts.firstOrNull { it.first == code }?.second
+                val row = counts.firstOrNull { it.code == code }
                 HomePowCountryDialogRow(
                     code = code,
                     nameLocale = nameLocale,
@@ -801,11 +798,19 @@ internal fun HomeXrayCountryDialog(
                             "Fastest working config, any country",
                             "سریع‌ترین کانفیگ سالم، هر کشوری",
                         )
-                        count != null -> homeText(
-                            "$count verified configs",
-                            "$count کانفیگ تأییدشده",
+                        row != null && row.verified > 0 && row.provisional > 0 -> homeText(
+                            "${row.verified} verified · ${row.provisional} provisional",
+                            "${row.verified} تأییدشده · ${row.provisional} اولیه",
                         )
-                        else -> homeText("No verified config yet", "هنوز کانفیگ تأییدشده‌ای ندارد")
+                        row != null && row.verified > 0 -> homeText(
+                            "${row.verified} verified configs",
+                            "${row.verified} کانفیگ تأییدشده",
+                        )
+                        row != null -> homeText(
+                            "${row.provisional} provisional configs",
+                            "${row.provisional} کانفیگ اولیه",
+                        )
+                        else -> homeText("No config yet", "هنوز کانفیگی ندارد")
                     },
                     onClick = { onSelect(code) },
                     modifier = if (index == 0) Modifier.focusRequester(firstRowFocus) else Modifier,

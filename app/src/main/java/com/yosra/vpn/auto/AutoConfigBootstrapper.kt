@@ -187,7 +187,17 @@ class AutoConfigBootstrapper(context: Context) {
             XrayLiveFlow.start(XrayFlowStageId.LIST, "کشور انتخابی $selectedCountry · ${catalogForCountry.size} کانفیگ تأییدشده")
         }
         val catalogCandidates = catalogForCountry.mapNotNull { PatternihaList.classify(it.uri) }
-        val ordered = (catalogCandidates + PatternihaList.withExtraQuota(
+        // Before the first scan the catalog is empty: provisional label countries make the
+        // chosen country selectable and testable right away; verified exits replace guesses.
+        val provisionalCandidates = if (selectedCountry.isBlank()) emptyList() else {
+            val verifiedUris = catalogCandidates.mapTo(HashSet()) { it.uri }
+            parsed.filter { it.uri !in verifiedUris &&
+                AutoCountryCatalog.provisionalCountry(it.uri) == selectedCountry }
+        }
+        if (selectedCountry.isNotBlank()) {
+            log("AUTO country $selectedCountry provisional configs=${provisionalCandidates.size}")
+        }
+        val ordered = (catalogCandidates + provisionalCandidates + PatternihaList.withExtraQuota(
             PatternihaList.order(stripped + copies + echCopies, dpi, fingerprint.hasIpv6, MAX_CANDIDATES),
             extraParsed,
             AutoConfigFeed.EXTRA_QUOTA,

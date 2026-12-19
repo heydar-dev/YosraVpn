@@ -1226,9 +1226,12 @@ class YosraVpnService : VpnService() {
 
         val selectedCountry = autoBootstrapper.store.selectedCountry()
         val countryUris = if (selectedCountry.isBlank()) null else
-            com.yosra.vpn.auto.AutoCountryCatalog.forCountry(
-                autoBootstrapper.store.countryCatalog(), selectedCountry, System.currentTimeMillis(),
-            ).mapTo(HashSet()) { it.uri }
+            com.yosra.vpn.auto.AutoCountryCatalog.urisForCountry(
+                autoBootstrapper.store.countryCatalog(),
+                autoBootstrapper.store.cachedFeedUris() +
+                    autoBootstrapper.healthy(snapshot).map { it.uri },
+                selectedCountry, System.currentTimeMillis(),
+            )
         if (selectedCountry.isNotBlank()) {
             AppLogRepository.info(
                 LogSource.ADAPTIVE,
@@ -1236,7 +1239,7 @@ class YosraVpnService : VpnService() {
             )
             com.yosra.vpn.auto.XrayLiveFlow.start(
                 com.yosra.vpn.auto.XrayFlowStageId.LIST,
-                "کشور انتخابی $selectedCountry · ${countryUris?.size ?: 0} کانفیگ تأییدشده",
+                "کشور انتخابی $selectedCountry · ${countryUris?.size ?: 0} کانفیگ",
             )
         }
         val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri)

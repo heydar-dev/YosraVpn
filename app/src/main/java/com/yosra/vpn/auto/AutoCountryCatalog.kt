@@ -1,5 +1,9 @@
 package com.yosra.vpn.auto
 
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+
 /** One free config whose real exit country was verified by connecting through it. */
 data class AutoCountryEntry(
     val uri: String,
@@ -70,6 +74,109 @@ object AutoCountryCatalog {
         val newUris = feed.filter { it !in verified && (seenFeedUris == null || it !in seenFeedUris) }
         val newQueue = (queue.filter { it in feedSet && it !in verified } + newUris).distinct()
         return ReconcileResult(kept, newQueue, newUris, removed, seenFeedUris == null)
+    }
+
+    /** One country row for the picker: verified (real exit) vs provisional (from the config name). */
+    data class CountryCount(val code: String, val verified: Int, val provisional: Int) {
+        val total: Int get() = verified + provisional
+    }
+
+    private val isoCodes: Set<String> by lazy { Locale.getISOCountries().toSet() }
+    private val nameToCode: Map<String, String> by lazy {
+        buildMap {
+            for (cc in Locale.getISOCountries()) {
+                put(Locale("", cc).getDisplayCountry(Locale.ENGLISH).lowercase(Locale.ROOT), cc)
+                put(Locale("", cc).getDisplayCountry(Locale("fa")).lowercase(Locale.ROOT), cc)
+            }
+            put("usa", "US"); put("uk", "GB"); put("holland", "NL")
+            put("south korea", "KR"); put("north korea", "KP"); put("russia", "RU")
+            put("iran", "IR"); put("turkey", "TR"); put("uae", "AE")
+        }
+    }
+
+    private val namesByLength: List<Pair<String, String>> by lazy {
+        nameToCode.entries.sortedByDescending { it.key.length }.map { it.key to it.value }
+    }
+
+    /**
+     * Provisional country guessed before any scan, from the config's own label: flag emoji,
+     * country name (English/Persian), an explicit delimited ISO code, or a ccTLD host/SNI.
+     * Null when the label says nothing; a verified exit country always replaces this guess.
+     */
+    fun provisionalCountry(uri: String): String? {
+        val label = runCatching {
+            URLDecoder.decode(uri.substringAfter('#', ""), StandardCharsets.UTF_8.name())
+        }.getOrDefault(uri.substringAfter('#', ""))
+        // Flag emoji: two regional-indicator surrogate pairs (U+1F1E6..U+1F1FF).
+        fun regionalAt(i: Int): Int? =
+            if (i + 1 < label.length && label[i].code == 0xD83C && label[i + 1].code in 0xDDE6..0xDDFF)
+                label[i + 1].code - 0xDDE6 else null
+        for (i in 0 until label.length - 3) {
+            val a = regionalAt(i); val b = regionalAt(i + 2)
+            if (a != null && b != null) {
+                val cc = "" + ('A' + a) + ('A' + b)
+                if (cc in isoCodes) return cc
+            }
+        }
+        val lower = label.lowercase(Locale.ROOT)
+        // Longest country name first so "United States" wins over a shorter overlap.
+        namesByLength.firstOrNull { (name, _) ->
+            name.length >= 3 && lower.contains(name)
+        }?.let { return it.value }
+        // Explicit delimited code, e.g. [DE], -NL-, |FR|, DE-1. Uppercase only, to avoid
+        // matching ordinary two-letter words in labels.
+        Regex("""(?<![A-Za-z])([A-Z]{2})(?![A-Za-z])""").findAll(label).forEach { m ->
+            val cc = m.groupValues[1]
+            if (cc in isoCodes && cc !in setOf("IP", "ID", "TV", "WS", "SS")) return cc
+        }
+        // ccTLD of the server host or SNI (never a bare IP: no offline geo database).
+        val query = PatternihaList.queryOf(uri)
+        for (host in listOf(PatternihaList.addressOf(uri).orEmpty(), query["sni"].orEmpty(), query["host"].orEmpty())) {
+            val tld = host.trim().lowercase(Locale.ROOT).substringAfterLast('.', "")
+            if (tld.length == 2 && tld.uppercase(Locale.ROOT) in isoCodes) return tld.uppercase(Locale.ROOT)
+        }
+        return null
+    }
+
+    /** Provisional country per uri for a whole feed, only where the label says something. */
+    fun provisional(feedUris: List<String>): Map<String, String> =
+        feedUris.distinct().mapNotNull { uri -> provisionalCountry(uri)?.let { uri to it } }.toMap()
+
+    /**
+     * Picker rows from the first moment: provisional countries from the cached feed labels,
+     * with verified exit countries replacing the guess per config as scans land.
+     */
+    fun combinedCounts(
+        entries: List<AutoCountryEntry>,
+        feedUris: List<String>,
+        now: Long,
+    ): List<CountryCount> {
+        val verifiedByUri = fresh(entries, now).associate { it.uri to it.countryCode.uppercase(Locale.ROOT) }
+        val verified = HashMap<String, Int>(); val provisional = HashMap<String, Int>()
+        for (uri in feedUris.distinct()) {
+            val v = verifiedByUri[uri]
+            if (v != null) verified[v] = (verified[v] ?: 0) + 1
+            else provisionalCountry(uri)?.let { provisional[it] = (provisional[it] ?: 0) + 1 }
+        }
+        // Verified configs no longer in the cached feed still count.
+        for ((uri, cc) in verifiedByUri) if (uri !in feedUris) verified[cc] = (verified[cc] ?: 0) + 1
+        return (verified.keys + provisional.keys).map { cc ->
+            CountryCount(cc, verified[cc] ?: 0, provisional[cc] ?: 0)
+        }.sortedWith(compareByDescending<CountryCount> { it.total }.thenBy { it.code })
+    }
+
+    /** Uris whose effective country (verified first, else provisional) matches [countryCode]. */
+    fun urisForCountry(
+        entries: List<AutoCountryEntry>,
+        feedUris: List<String>,
+        countryCode: String,
+        now: Long,
+    ): Set<String> {
+        val verifiedByUri = fresh(entries, now).associate { it.uri to it.countryCode.uppercase(Locale.ROOT) }
+        val want = countryCode.uppercase(Locale.ROOT)
+        return feedUris.distinct().filter { uri ->
+            (verifiedByUri[uri] ?: provisionalCountry(uri)) == want
+        }.toSet() + verifiedByUri.filterValues { it == want }.keys
     }
 
     fun encode(entries: List<AutoCountryEntry>): String =

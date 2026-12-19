@@ -92,7 +92,7 @@ private fun XraySettingsPanel() {
     val autoStore = remember(context) { AutoConfigStore(context) }
     var selectedCountry by remember { mutableStateOf(autoStore.selectedCountry()) }
     val countryCounts = remember(selectedCountry) {
-        AutoCountryCatalog.counts(autoStore.countryCatalog(), System.currentTimeMillis())
+        autoStore.countryCounts()
     }
     val powSettings by powStore.settings.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { store.snapshot() }
@@ -260,24 +260,30 @@ PowSwitchRow(
                 icon = Icons.Outlined.Public,
                 title = homeText("Config exit country", "کشور خروجی کانفیگ‌ها"),
                 summary = if (selectedCountry.isBlank())
-                    homeText("Automatic · ${countryCounts.size} countries verified", "خودکار · ${countryCounts.size} کشور تأییدشده")
+                    homeText("Automatic · ${countryCounts.size} countries", "خودکار · ${countryCounts.size} کشور")
                 else homeText("Only $selectedCountry", "فقط $selectedCountry"),
                 accent = accent,
             ) {
                 PowPickerRow(
                     icon = Icons.Outlined.Public,
                     label = homeText("Exit country", "کشور خروجی"),
-                    sheetTitle = homeText("Verified by connecting through each config", "با اتصال از داخل هر کانفیگ تأیید شده"),
+                    sheetTitle = homeText("Country from config label, verified after scan", "کشور از اسم کانفیگ، تأییدشده بعد از اسکن"),
                     choices = buildList {
                         add(PowMenuChoice("", homeText("Automatic (best anywhere)", "خودکار (بهترین از همه‌جا)"),
                             homeText("Fastest working config, any country.", "سریع‌ترین کانفیگ سالم، هر کشوری.")))
-                        countryCounts.forEach { (cc, count) ->
-                            val name = java.util.Locale("", cc).getDisplayCountry(java.util.Locale("fa"))
-                            add(PowMenuChoice(cc, "$name ($cc)", homeText("$count verified configs", "$count کانفیگ تأییدشده")))
+                        countryCounts.forEach { row ->
+                            val name = java.util.Locale("", row.code).getDisplayCountry(java.util.Locale("fa"))
+                            val detail = when {
+                                row.verified > 0 && row.provisional > 0 ->
+                                    homeText("${row.verified} verified · ${row.provisional} provisional", "${row.verified} تأییدشده · ${row.provisional} اولیه")
+                                row.verified > 0 -> homeText("${row.verified} verified configs", "${row.verified} کانفیگ تأییدشده")
+                                else -> homeText("${row.provisional} provisional configs", "${row.provisional} کانفیگ اولیه")
+                            }
+                            add(PowMenuChoice(row.code, "$name (${row.code})", detail))
                         }
-                        if (selectedCountry.isNotBlank() && countryCounts.none { it.first == selectedCountry }) {
+                        if (selectedCountry.isNotBlank() && countryCounts.none { it.code == selectedCountry }) {
                             add(PowMenuChoice(selectedCountry, selectedCountry,
-                                homeText("No verified config yet", "هنوز کانفیگ تأییدشده‌ای ندارد")))
+                                homeText("No config yet", "هنوز کانفیگی ندارد")))
                         }
                     },
                     selectedId = selectedCountry,
@@ -286,8 +292,8 @@ PowSwitchRow(
                 )
                 Column(modifier = Modifier.padding(start = PowPad, end = PowPad, bottom = 8.dp)) {
                     PowHint(homeText(
-                        "Configs are tested one by one in the background after connecting; each country here is the real exit country, not the config name. A chosen country never falls back to another country.",
-                        "کانفیگ‌ها بعد از اتصال، در پس‌زمینه یکی‌یکی تست می‌شوند؛ کشور هرکدام کشور واقعی خروجی است، نه اسم کانفیگ. کشور انتخابی هیچ‌وقت به کشور دیگری برنمی‌گردد.",
+                        "Countries first come from config labels; after connecting, configs are tested one by one in the background and the real exit country replaces the label guess. A chosen country never falls back to another country.",
+                        "کشورها اول از اسم کانفیگ‌ها می‌آیند؛ بعد از اتصال، کانفیگ‌ها در پس‌زمینه یکی‌یکی تست می‌شوند و کشور واقعی خروجی جای حدس اولیه را می‌گیرد. کشور انتخابی هیچ‌وقت به کشور دیگری برنمی‌گردد.",
                     ))
                 }
             }
