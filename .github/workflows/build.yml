@@ -93,6 +93,23 @@ jobs:
             exit "$status"
           fi
 
+      - name: Build Yosra native cores (libyosra.so + libDirect.so)
+        # Native cores MUST be rebuilt from current source: the copies in
+        # source-parts are old and reject new config fields
+        # (masque_data_check etc.), breaking WARP at runtime.
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          cargo install cargo-ndk --locked
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            rm -f "app/src/main/jniLibs/$abi/libyosra.so" "app/src/main/jniLibs/$abi/libDirect.so"
+            ANDROID_HOME="$ANDROID_HOME" bash core/build-android.sh -Abi "$abi" -Core Pow
+            ANDROID_HOME="$ANDROID_HOME" bash core/build-android.sh -Abi "$abi" -Core Direct
+            test -s "app/src/main/jniLibs/$abi/libyosra.so"
+            test -s "app/src/main/jniLibs/$abi/libDirect.so"
+          done
+          strings app/src/main/jniLibs/arm64-v8a/libyosra.so | grep -q masque_data_check
+
       - name: Free disk/memory before Gradle
         # PT sources + Go build cache + source-parts are no longer needed;
         # freeing them avoids disk/memory pressure during APK packaging.
