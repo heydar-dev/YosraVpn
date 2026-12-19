@@ -39,7 +39,7 @@ internal fun NotificationCompat.Builder.setVpnContent(
     val down = traffic?.let { NotificationTrafficMeter.downText(it, showRates) }.orEmpty()
     val up = traffic?.let { NotificationTrafficMeter.upText(it, showRates) }.orEmpty()
 
-    fun views(showButtons: Boolean) = RemoteViews(context.packageName, R.layout.notification_vpn_status).apply {
+    fun views(showButtons: Boolean) = RemoteViews(context.packageName, R.layout.notification_vpn_status_v2).apply {
         // Same avatar inside both collapsed and expanded views; the system
         // large icon is intentionally not used, it swaps on expand.
         val avatar = VpnNotificationAvatar.bitmap(context)
