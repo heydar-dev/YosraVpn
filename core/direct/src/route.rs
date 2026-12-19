@@ -16,7 +16,7 @@ use route_support::direct_support::{
     load_verified_masque_read_only, mark_ready, masque_config_path, masque_scan_peers,
     open_scan_carrier_cached, record_log, remember_clean_h2, serve, unique_scan_peers,
     use_extended_connect, warp_config_path, Carrier, CarrierStartupStage, CarrierStartupTrace,
-    CarrierVerifier, ForwarderGuard, INNER_MTU, MASQUE_SEEDS, MAX_DATAGRAM_SIZE,
+    CarrierVerifier, ForwarderGuard, INNER_MTU, MASQUE_SEEDS, MASQUE_SEEDS_V6, MAX_DATAGRAM_SIZE,
 };
 use route_support::error::{AetherError as CoreError, Result};
 use route_support::{initialize, IpScan, ScanMode, StartOptions};
@@ -114,11 +114,12 @@ fn eligible_carriers(
 fn plan_carriers(
     known: impl IntoIterator<Item = SocketAddr>,
     sampled: impl IntoIterator<Item = SocketAddr>,
+    ip_scan: IpScan,
 ) -> (Vec<SocketAddr>, Vec<SocketAddr>) {
-    let known = unique_scan_peers(known, IpScan::V4);
+    let known = unique_scan_peers(known, ip_scan);
     let saved: std::collections::HashSet<_> = known.iter().copied().collect();
     let known: Vec<_> = known.into_iter().take(MAX_PEERS / 2).collect();
-    let sampled = unique_scan_peers(sampled, IpScan::V4)
+    let sampled = unique_scan_peers(sampled, ip_scan)
         .into_iter()
         .filter(|peer| !saved.contains(peer))
         .take(MAX_PEERS - known.len())
@@ -208,11 +209,17 @@ pub async fn run(options: StartOptions) -> Result<()> {
             MASQUE_SEEDS
                 .iter()
                 .filter_map(|ip| ip.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, 443))),
+        )
+        .chain(
+            MASQUE_SEEDS_V6
+                .iter()
+                .filter(|_| options.ip_scan.want_v6())
+                .filter_map(|ip| ip.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, 443))),
         );
     let skip_ip = options.direct_retry_skip_ip;
     let (known, sampled, range_peers) = if let Some(peer) = options.forced_peer {
         let known: Vec<_> = eligible_carriers([peer], skip_ip)
-            .filter(|peer| peer.is_ipv4() && peer.port() == 443)
+            .filter(|peer| peer.port() == 443)
             .collect();
         if known.is_empty() {
             return Err(CoreError::Other(
@@ -224,9 +231,10 @@ pub async fn run(options: StartOptions) -> Result<()> {
         let (known, sampled) = plan_carriers(
             eligible_carriers(saved_peers, skip_ip),
             eligible_carriers(
-                masque_scan_peers(ScanMode::Turbo, &[443], IpScan::V4),
+                masque_scan_peers(ScanMode::Turbo, &[443], options.ip_scan),
                 skip_ip,
             ),
+            options.ip_scan,
         );
         let range_peers = eligible_carriers(range_candidates(options.scan_mode), skip_ip).collect();
         (known, sampled, range_peers)
@@ -273,6 +281,9 @@ pub async fn run(options: StartOptions) -> Result<()> {
         diagnostic
             .trace
             .advance(CarrierStartupStage::WireGuardValidation);
+        record_log(format!(
+            "Direct data check: peer={peer} handshake ok, verifying real WireGuard data before ready"
+        ));
         let (stack, tunnel) = establish_wg(wireguard, local, INNER_MTU, false, 20, "Direct", true)
             .await
             .inspect_err(|error| {
@@ -286,8 +297,7 @@ pub async fn run(options: StartOptions) -> Result<()> {
         Ok::<_, CoreError>((peer, source, ping, carrier, relay, stack, tunnel))
     };
     let warm = options.direct_preferred_peer.filter(|p| {
-        p.is_ipv4()
-            && p.port() == 443
+        p.port() == 443
             && Some(p.ip()) != skip_ip
             && options.forced_peer.is_none()
             && options.scan_mode != ScanMode::Thorough
@@ -447,13 +457,22 @@ mod tests {
         let peers = |prefix, count| {
             (1..=count).map(move |host| SocketAddr::from(([192, 0, prefix, host], 443)))
         };
-        let (known, sampled) = plan_carriers(peers(2, 16), peers(2, 16).chain(peers(3, 24)));
+        let (known, sampled) = plan_carriers(peers(2, 16), peers(2, 16).chain(peers(3, 24)), IpScan::Both);
         assert_eq!(known, peers(2, 12).collect::<Vec<_>>());
         assert_eq!(sampled, peers(3, 12).collect::<Vec<_>>());
 
-        let (known, sampled) = plan_carriers(peers(2, 4), peers(3, 24));
+        let (known, sampled) = plan_carriers(peers(2, 4), peers(3, 24), IpScan::Both);
         assert_eq!(known.len(), 4);
         assert_eq!(sampled.len(), 20);
+    }
+
+    #[test]
+    fn dual_stack_plan_keeps_ipv6_carriers() {
+        let v6: SocketAddr = "[2606:4700:103::1]:443".parse().unwrap();
+        let (known, _) = plan_carriers([v6], [], IpScan::Both);
+        assert_eq!(known, vec![v6]);
+        let (known, _) = plan_carriers([v6], [], IpScan::V4);
+        assert!(known.is_empty());
     }
 }
 

@@ -80,7 +80,7 @@ pub mod direct_support {
     };
     pub use crate::h3_carrier::Carrier;
     pub use crate::masque_h2::{connect_tcp, use_extended_connect, CarrierStartupStage, CarrierStartupTrace};
-    pub use crate::prober::{direct_range_peers, masque_scan_peers, MASQUE_SEEDS};
+    pub use crate::prober::{direct_range_peers, masque_scan_peers, MASQUE_SEEDS, MASQUE_SEEDS_V6};
     pub use crate::quic::MAX_DATAGRAM_SIZE;
     pub use crate::tls::CarrierVerifier;
     pub use crate::netstack::spawn as spawn_exit_stack;

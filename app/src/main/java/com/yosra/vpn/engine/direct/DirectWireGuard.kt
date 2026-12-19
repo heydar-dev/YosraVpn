@@ -9,6 +9,7 @@ package com.yosra.vpn.engine.direct
 
 import android.net.VpnService
 import com.yosra.vpn.engine.pow.OobKeyFetch
+import com.yosra.vpn.engine.pow.PowCoreConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import android.os.SystemClock
@@ -146,7 +147,7 @@ internal class DirectWireGuard(private val service: VpnService) {
         }
         val scanMode = if (androidBootstrap || remembered != null) DirectScanMode.TURBO else settings.scanMode
         val fragmentation = remembered?.settings?.optBoolean("h2_fragmentation")
-            ?: (!androidBootstrap && (settings.adaptiveClientHello || settings.fragmentEnabled))
+            ?: (settings.adaptiveClientHello || settings.fragmentEnabled)
         val startupBudgetMs = when {
             androidBootstrap -> settings.scanMode.startupTimeoutMs / 2
             remembered != null -> 20_000L
@@ -160,7 +161,11 @@ internal class DirectWireGuard(private val service: VpnService) {
         val preferredPeer = if (settings.learnRoutes && remembered == null && scanMode != DirectScanMode.DEEP)
             DirectH2Profiles.find(service, network, excludedCarrierIp)?.peer else null
         // Public H2 seed already shipped in PoW core's MASQUE_SEEDS. Full discovery runs alongside it.
-        val warmPeer = preferredPeer ?: if (androidBootstrap) "162.159.199.2:443" else null
+        val warmPeer = preferredPeer ?: if (androidBootstrap) "[2606:4700:103::1]:443" else null
+        DirectStatusStore.update(
+            DirectPhase.BUILDING, 10,
+            "Direct attempt $profile · IPv4+IPv6 scan · data check · fragmentation=$fragmentation",
+        )
         AppLogRepository.info(
             LogSource.XRAY,
             "Direct native startup: profile=$profile scan=${scanMode.id} h2_fragmentation=$fragmentation " +
@@ -188,6 +193,11 @@ internal class DirectWireGuard(private val service: VpnService) {
             .put("wireguard_config_path", File(directory, "wireguard.toml").absolutePath)
             .put("protocol", "masque")
             .put("masque_transport", "h2")
+            .put("ip_scan", "both")
+            .put("masque_data_check", true)
+            .put("h2_keepalive_secs", 5)
+            .put("h2_keepalive_timeout_secs", 10)
+            .put("endpoint_cache_path", PowCoreConfig.cleanH2File(service).absolutePath)
             .put("direct_h2_sni", settings.masqueH2Sni)
             .put("scan_mode", scanMode.id)
             .put("direct_retry_skip_ip", excludedCarrierIp)
