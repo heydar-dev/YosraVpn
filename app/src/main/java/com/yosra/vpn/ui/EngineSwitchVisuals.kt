@@ -110,7 +110,7 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
 internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.XRAY_CF -> homeText("Cloudflare SNI engine", "موتور کلودفلر")
     EngineMode.TOR_WEBTUNNEL -> homeText("Tor engine", "موتور تور")
-    EngineMode.Yosra_POW -> homeText("PoW engine", "موتور PoW")
+    EngineMode.Yosra_POW -> homeText("EoW engine", "موتور خروجی روی وارپ (EoW)")
     EngineMode.Yosra_DIRECT -> homeText("Direct engine", "موتور دایرکت")
 }
 
@@ -124,7 +124,7 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
 private fun EngineMode.shortName(): String = when (this) {
     EngineMode.XRAY_CF -> "Xray"
     EngineMode.TOR_WEBTUNNEL -> "Tor"
-    EngineMode.Yosra_POW -> "PoW"
+    EngineMode.Yosra_POW -> "EoW"
     EngineMode.Yosra_DIRECT -> "Direct"
 }
 

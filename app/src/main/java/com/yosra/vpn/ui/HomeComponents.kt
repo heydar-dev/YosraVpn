@@ -404,7 +404,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
         Text(
             text = when {
                 engineMode.isTor -> "TOR BRIDGE"
-                engineMode.isPow -> "PoW ENGINE"
+                engineMode.isPow -> "EoW ENGINE"
                 engineMode.isDirect -> "DIRECT ENGINE"
                 else -> "SECURE TUNNEL"
             },
@@ -1137,9 +1137,9 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                 homeText("Device VPN is routing through Tor", "VPN دستگاه از Tor می‌گذره")
             }
             engineMode.isPow -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
-                homeText("Local Yosra PoW SOCKS only · no device VPN", "فقط SOCKS محلی Yosra PoW · بدون VPN دستگاه")
+                homeText("Local Yosra EoW SOCKS only · no device VPN", "فقط SOCKS محلی Yosra EoW · بدون VPN دستگاه")
             } else {
-                homeText("Device VPN is routing through Yosra PoW", "VPN دستگاه از Yosra PoW می‌گذره")
+                homeText("Device VPN is routing through Yosra EoW", "VPN دستگاه از Yosra EoW می‌گذره")
             }
             engineMode.isDirect && directStatus.openRung -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
                 homeText("Local SOCKS through OpenDirect", "پراکسی محلی از طریق OpenDirect")
@@ -1721,7 +1721,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         }
     }
     return when {
-        text.startsWith("Starting Yosra PoW") -> PowStepCopy("راه‌اندازی Yosra PoW")
+        text.startsWith("Starting Yosra EoW") -> PowStepCopy("راه‌اندازی Yosra EoW")
         text.startsWith("Reconnecting for country") -> PowStepCopy("اتصال دوباره برای کشور انتخاب‌شده", lastWord(text))
         text.startsWith("Connecting MASQUE") -> PowStepCopy("اتصال به MASQUE")
         text.startsWith("Connecting WireGuard") -> PowStepCopy("اتصال به WireGuard")
@@ -1735,7 +1735,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Trying ") -> PowStepCopy("امتحان مسیر بعدی", psiphonRoute(text.removePrefix("Trying ").trim()))
         text.startsWith("Creating device") -> PowStepCopy("ساخت VPN دستگاه")
         text.startsWith("Routing device") -> PowStepCopy("هدایت ترافیک به تونل")
-        text.startsWith("Yosra PoW ready") -> PowStepCopy("اتصال برقرار شد")
+        text.startsWith("Yosra EoW ready") -> PowStepCopy("اتصال برقرار شد")
         text.startsWith("Key account key won via ") || text.startsWith("Key account key saved via ") -> {
             val route = text.substringAfter(" via ").substringBefore(" ").trim().trimEnd(')')
             val label = when (route) {

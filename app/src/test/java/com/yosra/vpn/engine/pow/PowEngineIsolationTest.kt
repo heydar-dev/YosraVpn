@@ -40,7 +40,7 @@ class PowEngineIsolationTest {
             assertEquals("در حال آزمایش ترافیک تونل", PowStatusCopy.h3ScanStage(true, stage))
             assertEquals("Testing tunnel traffic", PowStatusCopy.h3ScanStage(false, stage))
 
-            PowStatusStore.update(PowPhase.CONNECTED, 100, "Yosra PoW ready")
+            PowStatusStore.update(PowPhase.CONNECTED, 100, "Yosra EoW ready")
             val connected = PowStatusStore.status.value
             PowStatusStore.note("H3 New Method: Scanning IP addresses", outerStage = true)
             assertEquals(connected, PowStatusStore.status.value)

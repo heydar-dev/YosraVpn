@@ -7,6 +7,10 @@
 
 package com.yosra.vpn.engine.direct
 
+/**
+ * Legacy OpenDirect/OpenRung progress steps, retained for EoW and existing UI models.
+ * Direct itself is a plain SNI/ClientHello connection and never enters these steps.
+ */
 enum class OpenDirectStep(val phase: DirectPhase, val percent: Int, val english: String, val persian: String,
     val englishDetail: String, val persianDetail: String) {
     NETWORK(DirectPhase.BUILDING, 5, "Internet", "بررسی اینترنت",

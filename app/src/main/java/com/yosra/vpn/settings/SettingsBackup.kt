@@ -202,7 +202,27 @@ object SettingsBackup {
         putAdvanced(settings, advanced)
         putPow(settings, pow, adaptive)
         putTor(settings, tor)
-        putDirect(settings, direct)
+        // Older versions know Riseup / VPN Gate only as Direct exits. When
+        // Direct has no exit of its own, mirror the EoW gate exit there so
+        // restoring this backup on an old version keeps the exit (in
+        // Direct) instead of dropping it; a real Direct choice is kept.
+        putDirect(
+            settings,
+            if (direct.exitProvider == DirectExitProvider.AUTOMATIC && pow.usesGateExit) {
+                direct.copy(
+                    exitProvider = if (pow.exitMode == PowEngineSettings.EXIT_RISEUP) {
+                        DirectExitProvider.RISEUP
+                    } else {
+                        DirectExitProvider.VPN_GATE
+                    },
+                    riseupCountry = pow.riseupCountry,
+                    gateCountry = pow.gateCountry,
+                    gateCacheHours = pow.gateCacheHours,
+                )
+            } else {
+                direct
+            },
+        )
         settings.putTyped(SNI_URL, "string", sni.url)
         settings.putTyped(SNI_WORKERS, "int", sni.workers)
         settings.putTyped(SNI_TIMEOUT, "int", sni.timeout)
@@ -281,10 +301,23 @@ object SettingsBackup {
         val profiles = readOptionalString(settings, PROFILES, tally)
         val selected = readOptionalString(settings, SELECTED, tally)
         val advanced = mergeAdvanced(advancedNow, bag)
-        val pow = mergePow(powNow, bag)
+        val powMerged = mergePow(powNow, bag)
         val adaptive = bag.bool(ADAPTIVE, adaptiveNow)
         val tor = mergeTor(torNow, bag)
         val direct = mergeDirect(directNow, bag)
+        // Backups from before EoW had Riseup / VPN Gate exits only under
+        // Direct: carry that choice into EoW (guarded inside, so a
+        // hand-picked EoW exit in the same backup is never overridden).
+        val pow = if (!bag.has("${POW}riseup_country") && !bag.has("${POW}gate_country")) {
+            powMerged.withLegacyDirectExit(
+                providerId = direct.exitProvider.id,
+                legacyRiseupCountry = direct.riseupCountry,
+                legacyGateCountry = direct.gateCountry,
+                legacyGateCacheHours = direct.gateCacheHours,
+            )
+        } else {
+            powMerged
+        }
         val sniUrl = bag.text(SNI_URL, sniNow.url) { raw ->
             val clean = raw.trim()
             clean.takeIf { it.length in 1..SniMakerController.MAX_URL_CHARS }
@@ -841,6 +874,11 @@ object SettingsBackup {
             savedIpsOnly = bag.bool("${p}saved_ips_only", current.savedIpsOnly),
             chainPsiphon = current.chainPsiphon,
             exitMode = bag.choice("${p}exit_mode", current.exitMode, d.exitMode, PowEngineSettings.EXIT_MODES),
+            riseupCountry = bag.country("${p}riseup_country", current.riseupCountry, PowRegions::normalize),
+            gateCountry = bag.country("${p}gate_country", current.gateCountry, PowRegions::normalize),
+            gateCacheHours = bag.num("${p}gate_cache_hours", current.gateCacheHours, d.gateCacheHours) {
+                it in PowEngineSettings.GATE_CACHE_CHOICES
+            },
             keyFetch = bag.choice("${p}key_fetch", current.keyFetch, d.keyFetch, PowCoreConfig.KEY_FETCHES),
             psiphonTunnelPool = bag.bool("${p}psiphon_tunnel_pool", current.psiphonTunnelPool),
             quicTuned = bag.bool("${p}quic_tuned", current.quicTuned),
@@ -1058,6 +1096,9 @@ object SettingsBackup {
         settings.putTyped("${p}saved_ips_only", "bool", value.savedIpsOnly)
         settings.putTyped("${p}chain_psiphon", "bool", value.chainPsiphon)
         settings.putTyped("${p}exit_mode", "string", value.exitMode)
+        settings.putTyped("${p}riseup_country", "string", value.riseupCountry)
+        settings.putTyped("${p}gate_country", "string", value.gateCountry)
+        settings.putTyped("${p}gate_cache_hours", "int", value.gateCacheHours)
         settings.putTyped("${p}key_fetch", "string", value.keyFetch)
         settings.putTyped("${p}psiphon_tunnel_pool", "bool", value.psiphonTunnelPool)
         settings.putTyped("${p}quic_tuned", "bool", value.quicTuned)
@@ -1225,6 +1266,9 @@ object SettingsBackup {
         "${ADV}tunAddress", "${ADV}nativeDns", "${ADV}dnsResolverUrl", "${ADV}tunRoute",
         "${ADV}dnsServeStale", "${ADV}tcpFastOpen", "${ADV}bigBuffers", "${ADV}prewarm",
         "${POW}exit_country", "${POW}outer_transport", "${POW}obfuscation_profile",
+        "${POW}link_recipe", "${POW}carrier_choice", "${POW}saved_ips_only",
+        "${POW}chain_psiphon", "${POW}exit_mode", "${POW}riseup_country",
+        "${POW}gate_country", "${POW}gate_cache_hours", "${POW}adv_chain_exit_behind_warp",
         "${POW}h2_fragmentation", "${POW}scan_mode", "${POW}optimized_mode",
         "${POW}key_fetch", "${POW}psiphon_tunnel_pool", "${POW}quic_tuned",
         "${POW}adv_logcat_mirror", "${POW}adv_h2_obfuscation", "${POW}adv_tun_mtu",

@@ -25,8 +25,8 @@ YosraVpn is a free Android VPN that needs no config and no account: install the 
 
 - **Xray** — one-tap auto configs from free sources, plus profile management (VLESS, VMess, Trojan, Shadowsocks, WireGuard, Reality)
 - **Tor** — WebTunnel, obfs4, Snowflake, meek_lite and Conjure bridges with automatic best-bridge selection and exit-country choice
-- **PoW** — layered WARP + Psiphon tunnel, no config needed
-- **Direct** — direct connection with advanced ClientHello settings
+- **EoW (Exit over WARP)** — WARP/MASQUE carrier + selectable exit (Psiphon/Riseup/VPN Gate/no exit), no config needed
+- **Direct** — direct connection with SNI/ClientHello manipulation, no carrier and no country exit
 
 Shared features: device VPN mode or local SOCKS5 proxy, per-app bypass, home-screen widget, Quick Settings tile, live logs, route speed test, settings backup, and a Persian/English UI.
 
@@ -58,7 +58,7 @@ Download the APK and install it; if Android warns about installing from an unkno
 
 ## How to use
 
-1. Open the app and pick one of the four engines (Xray auto-config or PoW are the simplest starting points).
+1. Open the app and pick one of the four engines (Xray auto-config or EoW are the simplest starting points).
 2. Tap connect and approve Android's VPN permission.
 3. If it does not connect on your network, try another engine; in Tor, Automatic mode picks the best bridge for you.
 4. If needed, use App Bypass to choose which apps go through the tunnel and which connect directly.
@@ -67,7 +67,7 @@ Download the APK and install it; if Android warns about installing from an unkno
 
 - No account and no sign-up.
 - The app contains no analytics or tracking SDKs; settings and logs stay on your device.
-- Your traffic goes through the engine you chose (for example the Tor network, an Xray config server, or WARP/Psiphon); each of those networks works as it normally does, and this app adds nothing on top.
+- Your traffic goes through the engine you chose (for example the Tor network, an Xray config server, or the WARP carrier and selectable EoW exit); each of those networks works as it normally does, and this app adds nothing on top.
 
 ## Building from source
 

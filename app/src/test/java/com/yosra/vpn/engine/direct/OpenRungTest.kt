@@ -106,11 +106,19 @@ class OpenRungTest {
         assertThrows(IllegalArgumentException::class.java) { signed("access", future, trusted = false) }
     }
 
-    @Test fun countrySelectionIsIndependentAndProducesAnExclusiveBrokerTarget() {
+    @Test fun legacyCountrySelectionIsNeutralisedInDirectButBrokerTargetStaysExclusive() {
+        // Direct no longer runs OpenRung or any country exit (EoW does), so
+        // the stored choice is neutralised; the countries survive normalised
+        // for migration, and the retained broker helper still takes an
+        // exclusive country target.
         val settings = DirectEngineSettings(openRung = true, openRungCountry = "DE",
             exitProvider = DirectExitProvider.RISEUP, riseupCountry = "fr").validated()
-        assertEquals("de", settings.requestedCountry)
-        assertEquals("fr", settings.copy(openRung = false).requestedCountry)
+        assertFalse(settings.openRung)
+        assertEquals(DirectExitProvider.AUTOMATIC, settings.exitProvider)
+        assertEquals("", settings.requestedCountry)
+        assertEquals("de", settings.openRungCountry)
+        assertEquals("fr", settings.riseupCountry)
+        assertEquals("", settings.copy(openRung = true).validated().requestedCountry)
         val country = OpenRungBroker.accessRequest(null, settings.openRungCountry)
         assertEquals("DE", country.getString("country"))
         assertFalse(country.has("relay_id"))

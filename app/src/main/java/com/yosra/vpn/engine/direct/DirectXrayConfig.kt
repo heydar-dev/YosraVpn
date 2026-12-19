@@ -15,6 +15,7 @@ import com.yosra.vpn.settings.DirectDomainWhitelist
 import com.yosra.vpn.vpn.VpnPauseStore
 
 internal object DirectXrayConfig {
+    // Legacy tags kept for EoW/compat only; Direct never emits these outbounds.
     const val TAG_OPENRUNG = "direct-openrung"
     const val TAG_TLS = "direct-tls"
     const val TAG_TCP = "direct-tcp-frag"
@@ -27,11 +28,6 @@ internal object DirectXrayConfig {
     const val PROBE_URL = "https://www.youtube.com/generate_204"
     private const val BALANCER = "direct-clienthello"
     private const val RECORD_SNI = "record-sni"
-    private val youtubeDomains = listOf(
-        "domain:youtube.com", "domain:youtu.be", "domain:youtube-nocookie.com",
-        "domain:googlevideo.com", "domain:ytimg.com", "full:yt3.ggpht.com",
-        "full:youtubei.googleapis.com", "full:youtube.googleapis.com",
-    ).joinToString(",") { "\"$it\"" }
     val localMasks = mapOf(
         "oob" to listOf("--oob", "0"),
         RECORD_SNI to listOf("--tlsrec", "2+s"),
@@ -43,7 +39,7 @@ internal object DirectXrayConfig {
         "tcp-small" to fragment("1-1", "32-64", "1-2", 6),
         "tcp-medium" to fragment("1-1", "80-160", "1-2", 5),
     )
-    val trafficTags = listOf(TAG_TLS, TAG_TCP, TAG_PLAIN, TAG_WEB_PLAIN, TAG_UDP, TAG_NOISE, TAG_WIREGUARD) +
+    val trafficTags = listOf(TAG_TLS, TAG_TCP, TAG_PLAIN, TAG_WEB_PLAIN, TAG_UDP, TAG_NOISE) +
         (adaptiveMasks.keys + localMasks.keys).map { "$ADAPTIVE_PREFIX$it" }
 
     fun build(
@@ -54,16 +50,16 @@ internal object DirectXrayConfig {
         nativeTun: Boolean,
         noiseAllowed: Boolean = true,
         maskPorts: Map<String, Int> = emptyMap(),
-        wireGuardSocksPort: Int? = null,
-        countryExit: Boolean = false,
+        // Legacy carrier/exit parameters: accepted for source compatibility, always ignored.
+        // Direct is a plain SNI/ClientHello connection with no carrier and no country exit.
+        @Suppress("UNUSED_PARAMETER") wireGuardSocksPort: Int? = null,
+        @Suppress("UNUSED_PARAMETER") countryExit: Boolean = false,
         sessionDns: AdaptiveDnsResolver? = null,
         learnedRoute: String? = null,
     ): String {
-        val gateExit = raw.exitProvider.usesOpenVpn && wireGuardSocksPort != null
-        val s = raw.validated().let { if (gateExit) it.copy(iranDirect = false) else it }
-        val paused = !gateExit && VpnPauseStore.isPaused()
-        val chained = wireGuardSocksPort != null && !paused
-        val adaptive = s.adaptiveClientHello && !paused && !chained
+        val s = raw.validated()
+        val paused = VpnPauseStore.isPaused()
+        val adaptive = s.adaptiveClientHello && !paused
         val ipStrategy = if (s.ipv6) "ForceIP" else "ForceIPv4"
         val sockopt = """"sockopt":{"domainStrategy":"$ipStrategy","happyEyeballs":{"tryDelayMs":300,"prioritizeIPv6":${s.ipv6},"interleave":4,"maxConcurrentTry":20}}"""
         val useFrag = !s.adaptiveClientHello && s.fragmentEnabled && !paused
@@ -77,7 +73,6 @@ internal object DirectXrayConfig {
             add("""{"tag":"dns-out","protocol":"dns","settings":{"rewriteNetwork":"tcp","rules":[{"qType":"1,28","action":"hijack"},{"action":"return","rCode":0}]}}""")
             add("""{"tag":"$TAG_PLAIN","protocol":"freedom","settings":{},"streamSettings":{$sockopt}}""")
             add("""{"tag":"$TAG_UDP","protocol":"freedom","settings":{},"streamSettings":{"sockopt":{"domainStrategy":"$ipStrategy"}}}""")
-            if (chained) add("""{"tag":"$TAG_WIREGUARD","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":$wireGuardSocksPort}]}}""")
             if (useFrag) add("""{"tag":"$TAG_TLS","protocol":"freedom","settings":{},"streamSettings":{"finalmask":{"tcp":[$helloStages]},$sockopt}}""")
             if (adaptive) {
                 add("""{"tag":"$TAG_WEB_PLAIN","protocol":"freedom","settings":{},"streamSettings":{$sockopt}}""")
@@ -111,45 +106,31 @@ internal object DirectXrayConfig {
         val tcpOther = if (s.tcpFragmentEnabled) TAG_TCP else TAG_PLAIN
         val rules = buildList {
             add("""{"type":"field","inboundTag":$inboundTags,"port":"53","outboundTag":"dns-out"}""")
-            if (chained) {
-                add("""{"type":"field","inboundTag":["dns-unfiltered","dns-cloudflare","dns-google"],"outboundTag":"$TAG_WIREGUARD"}""")
-            } else {
-                // Use static DoH routes so the TLS observer cannot depend on itself.
-                add("""{"type":"field","inboundTag":["dns-unfiltered"],"outboundTag":"$tlsTag"}""")
-                add("""{"type":"field","inboundTag":["dns-cloudflare"],"outboundTag":"$dnsRecordTag"}""")
-                add("""{"type":"field","inboundTag":["dns-google"],"outboundTag":"$dnsOobTag"}""")
-            }
+            // Use static DoH routes so the TLS observer cannot depend on itself.
+            add("""{"type":"field","inboundTag":["dns-unfiltered"],"outboundTag":"$tlsTag"}""")
+            add("""{"type":"field","inboundTag":["dns-cloudflare"],"outboundTag":"$dnsRecordTag"}""")
+            add("""{"type":"field","inboundTag":["dns-google"],"outboundTag":"$dnsOobTag"}""")
             add("""{"type":"field","inboundTag":["dns-domestic","dns-fallback"],"outboundTag":"$TAG_PLAIN"}""")
             if (paused) {
                 add("""{"type":"field","network":"tcp,udp","outboundTag":"$TAG_PLAIN"}""")
             }
             val wlJson = DirectDomainWhitelist.xrayDomainsJson(DirectDomainWhitelist.snapshotOrEmpty())
-            if (!gateExit && wlJson.isNotEmpty()) {
+            if (wlJson.isNotEmpty()) {
                 add("""{"type":"field","network":"tcp,udp","domain":[$wlJson],"outboundTag":"$TAG_PLAIN"}""")
             }
             if (s.iranDirect) {
-                // YouTube CDN addresses can be classified as domestic even when the site is blocked.
-                if (chained) add("""{"type":"field","network":"tcp","domain":[$youtubeDomains],"outboundTag":"$TAG_WIREGUARD"}""")
                 add("""{"type":"field","network":"tcp","domain":[$iranDomains],"outboundTag":"$TAG_PLAIN"}""")
                 add("""{"type":"field","network":"udp","domain":[$iranDomains],"outboundTag":"$TAG_UDP"}""")
                 add("""{"type":"field","network":"tcp","ip":[$irIps],"outboundTag":"$TAG_PLAIN"}""")
                 add("""{"type":"field","network":"udp","ip":[$irIps],"outboundTag":"$TAG_UDP"}""")
             }
             add("""{"type":"field","ip":["10.10.34.0/24"],"outboundTag":"block"}""")
-            if (gateExit) {
-                add("""{"type":"field","ip":[$privateIps],"outboundTag":"block"}""")
-            } else {
-                add("""{"type":"field","network":"tcp","ip":[$privateIps],"outboundTag":"$TAG_PLAIN"}""")
-                add("""{"type":"field","network":"udp","ip":[$privateIps],"outboundTag":"$TAG_UDP"}""")
-            }
+            add("""{"type":"field","network":"tcp","ip":[$privateIps],"outboundTag":"$TAG_PLAIN"}""")
+            add("""{"type":"field","network":"udp","ip":[$privateIps],"outboundTag":"$TAG_UDP"}""")
             if (!s.ipv6) add("""{"type":"field","ip":["::/0"],"outboundTag":"block"}""")
             if (s.blockQuic) {
                 add("""{"type":"field","network":"udp","protocol":["quic"],"outboundTag":"block"}""")
                 add("""{"type":"field","network":"udp","port":"443","outboundTag":"block"}""")
-            }
-            if (chained) {
-                if (countryExit) add("""{"type":"field","network":"udp","outboundTag":"block"}""")
-                add("""{"type":"field","network":"tcp,udp","outboundTag":"$TAG_WIREGUARD"}""")
             }
             add("""{"type":"field","network":"udp","outboundTag":"${if (useNoise) TAG_NOISE else TAG_UDP}"}""")
             add("""{"type":"field","network":"tcp","protocol":["tls"],$tlsRoute}""")
@@ -163,26 +144,18 @@ internal object DirectXrayConfig {
         val preferredDns = sessionDns.takeIf { s.autoSelectDns && !paused }
         val resolverAddress = preferredDns?.url ?: s.unfilteredDns
         val defaultDns = preferredDns == null && s.unfilteredDns == DirectEngineSettings.DEFAULT_UNFILTERED_DNS
-        val foreignDns = if (!chained && preferredDns != null && preferredDns.bootstrapHosts.isEmpty()) {
+        val foreignDns = if (preferredDns != null && preferredDns.bootstrapHosts.isEmpty()) {
             resolverAddress.replaceFirst("https://", "https+local://")
-        } else if (chained && !resolverAddress.contains("://")) {
-            val host = if (resolverAddress.contains(':')) "[${resolverAddress.trim('[', ']')}]" else resolverAddress
-            "tcp://$host"
         } else resolverAddress
         val strict = !s.autoSelectDns && s.strictDns
         val customDns = if (defaultDns && !strict) emptyList() else listOf(
             """{"tag":"dns-unfiltered","address":"${q(foreignDns)}","timeoutMs":2000}""",
         )
-        val youtubeDns = if (chained && s.iranDirect) listOf(
-            """{"tag":"dns-unfiltered","address":"${q(foreignDns)}","domains":[$youtubeDomains],"timeoutMs":2500,"skipFallback":true}""",
-        ) else emptyList()
-        val fallbackDns = if (chained) listOf(
-            """{"tag":"dns-unfiltered","address":"https://1.1.1.1/dns-query","timeoutMs":2500}""",
-        ) else listOf(
+        val fallbackDns = listOf(
             """{"tag":"dns-unfiltered","address":"https+local://1.1.1.1/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-fallback","address":"${q(s.domesticDns)}","timeoutMs":1200,"unexpectedIPs":["10.10.34.0/24"]}""",
         )
-        val dnsServers = (if (strict) youtubeDns + domestic + customDns else youtubeDns + domestic + customDns + listOf(
+        val dnsServers = (if (strict) domestic + customDns else domestic + customDns + listOf(
             """{"tag":"dns-cloudflare","address":"https://cloudflare-dns.com/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-google","address":"https://dns.google/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-cloudflare","address":"https://mozilla.cloudflare-dns.com/dns-query","timeoutMs":1800}""",
@@ -203,6 +176,7 @@ internal object DirectXrayConfig {
         return """{"log":{"loglevel":"warning","dnsLog":false},$stats$dns"inbounds":[$inbounds],"outbounds":[$outbounds],"routing":{"domainStrategy":"IPOnDemand","rules":[$rules]$balancer}$observer}"""
     }
 
+    // Legacy OpenRung config builder, retained for EoW; Direct never calls it.
     fun openRung(relay: OpenRungRelay, link: OpenRungNetwork, socksAddress: String, socksPort: Int,
         mtu: Int, nativeTun: Boolean, paused: Boolean): String =
         openRung(relay, link.iface, link.address, socksAddress, socksPort, mtu, nativeTun, paused)

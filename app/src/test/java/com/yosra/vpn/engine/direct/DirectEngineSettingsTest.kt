@@ -17,8 +17,40 @@ class DirectEngineSettingsTest {
     fun defaultsUseDirectWithBalancedSearchAndAutomaticDns() {
         assertEquals(DirectScanMode.BALANCED, DirectEngineSettings.DEFAULT.scanMode)
         assertTrue(DirectEngineSettings.DEFAULT.autoSelectDns)
-        assertTrue(DirectEngineSettings.DEFAULT.wireGuardOverDirect)
+        // Direct is a plain SNI/ClientHello connection: no WireGuard/MASQUE
+        // carrier and no country exit by default.
+        assertFalse(DirectEngineSettings.DEFAULT.wireGuardOverDirect)
         assertFalse(DirectEngineSettings.DEFAULT.openRung)
+        assertEquals(DirectExitProvider.AUTOMATIC, DirectEngineSettings.DEFAULT.exitProvider)
+        assertEquals("", DirectEngineSettings.DEFAULT.requestedCountry)
+    }
+
+    @Test
+    fun legacyCarrierAndExitChoicesAreNeutralisedButCountriesSurviveForEowMigration() {
+        val legacy = DirectEngineSettings.DEFAULT.copy(
+            wireGuardOverDirect = true,
+            openRung = true,
+            exitProvider = DirectExitProvider.RISEUP,
+            exitCountryCode = " FI ",
+            riseupCountry = "FR",
+            gateCountry = "JP",
+            openRungCountry = "DE",
+        ).validated()
+        assertFalse(legacy.wireGuardOverDirect)
+        assertFalse(legacy.openRung)
+        assertEquals(DirectExitProvider.AUTOMATIC, legacy.exitProvider)
+        assertEquals("", legacy.requestedCountry)
+        // The country fields themselves stay (normalised) so the one-time
+        // EoW migration can still read the old Direct exit choice.
+        assertEquals("fi", legacy.exitCountryCode)
+        assertEquals("fr", legacy.riseupCountry)
+        assertEquals("jp", legacy.gateCountry)
+        assertEquals("de", legacy.openRungCountry)
+        // Old stored provider ids still parse for backups/migration.
+        assertEquals(DirectExitProvider.RISEUP, DirectExitProvider.stored("riseup"))
+        assertEquals(DirectExitProvider.VPN_GATE, DirectExitProvider.stored("vpngate"))
+        assertEquals(DirectExitProvider.PSIPHON, DirectExitProvider.stored(null, legacyCountry = "de"))
+        assertEquals(DirectExitProvider.AUTOMATIC, DirectExitProvider.stored("bogus"))
     }
 
     @Test

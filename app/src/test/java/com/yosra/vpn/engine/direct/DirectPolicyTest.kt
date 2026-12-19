@@ -70,7 +70,7 @@ class DirectPolicyTest {
         assertEquals(rows.take(1), orderExitRelays(rows.take(1), rows.first().id, null))
     }
 
-    @Test fun learnedRouteOnlyReplacesStandaloneWebSelection() {
+    @Test fun learnedRouteReplacesStandaloneWebSelectionAndIgnoresLegacyCarrierPort() {
         fun config(tag: String, port: Int? = null) = JSONObject(DirectXrayConfig.build(
             DirectEngineSettings.DEFAULT, "127.0.0.1", 10808, 1280, nativeTun = true,
             wireGuardSocksPort = port, learnedRoute = tag,
@@ -83,12 +83,18 @@ class DirectPolicyTest {
             it.optString("port") == "443" && it.optString("outboundTag") == tag
         })
         assertTrue(config("direct-hello-missing").has("burstObservatory"))
-        assertFalse(config(tag, 18432).toString().contains(tag))
+        // Direct has no carrier any more, so a legacy carrier port must not
+        // displace the learned ClientHello route or revive the observer.
+        val withLegacyPort = config(tag, 18432)
+        assertFalse(withLegacyPort.has("burstObservatory"))
+        assertTrue(withLegacyPort.toString().contains(tag))
+        assertFalse(withLegacyPort.toString().contains(DirectXrayConfig.TAG_WIREGUARD))
     }
 
     @Test fun strictManualDnsKeepsTheDomesticRuleAndOnlyOneForeignResolver() {
         val settings = DirectEngineSettings.DEFAULT.copy(autoSelectDns = false, strictDns = true,
             unfilteredDns = "https://9.9.9.9/dns-query", iranDirect = true)
+        // The legacy carrier port is ignored; strict DNS holds either way.
         for (port in listOf(null, 18432)) {
             val config = JSONObject(DirectXrayConfig.build(settings, "127.0.0.1", 10808, 1280,
                 nativeTun = true, wireGuardSocksPort = port))

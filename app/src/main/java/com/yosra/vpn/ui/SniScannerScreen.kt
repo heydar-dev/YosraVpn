@@ -84,7 +84,7 @@ internal fun SniScannerScreen(engine: EngineMode, onMenuClick: () -> Unit) {
         EngineMode.Yosra_POW -> {
             val store = remember(context) { PowEngineStore.get(context) }
             val settings by store.settings.collectAsStateWithLifecycle()
-            SniCatalogPage(engine, "PoW", settings.masqueH2Sni, onMenuClick) { name ->
+            SniCatalogPage(engine, "EoW", settings.masqueH2Sni, onMenuClick) { name ->
                 store.save(store.snapshot().copy(masqueH2Sni = name))
             }
         }
@@ -180,7 +180,7 @@ private fun SniCatalogPage(
                                     "Applies to the next Direct connection using WireGuard.",
                                     "در اتصال بعدی Direct با WireGuard اعمال می‌شود.",
                                 )
-                                else -> homeText("Applies to the next PoW MASQUE H2 connection.", "در اتصال بعدی PoW با MASQUE H2 اعمال می‌شود.")
+                                else -> homeText("Applies to the next EoW MASQUE H2 connection.", "در اتصال بعدی EoW با MASQUE H2 اعمال می‌شود.")
                             },
                             fontSize = 11.sp,
                             color = YosraColors.TextSecondary,

@@ -295,8 +295,8 @@ private fun GeneralSettingsContent(
                     if (engineMode.isPow) {
                         SettingsNavRow(
                             icon = Icons.Outlined.Hub,
-                            title = homeText("Yosra PoW", "Yosra PoW"),
-                            summary = homeText("Connection path and MASQUE", "مسیر اتصال و تنظیمات MASQUE"),
+                            title = homeText("Yosra EoW", "Yosra EoW"),
+                            summary = homeText("WARP/MASQUE carrier and selectable exit", "حامل WARP/MASQUE و خروجی انتخابی"),
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onPowSettingsClick,

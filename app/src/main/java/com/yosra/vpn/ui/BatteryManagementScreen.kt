@@ -147,7 +147,7 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                         } else if (powStore != null && powOptimized != null) {
                             PowSwitchRow(
                                 icon = Icons.Outlined.NetworkCheck,
-                                title = homeText("Lighter PoW checks", "بررسی سبک اتصال PoW"),
+                                title = homeText("Lighter EoW checks", "بررسی سبک اتصال EoW"),
                                 subtitle = homeText(
                                     "Uses lighter checks from the next connection.",
                                     "بررسی‌های کم‌مصرف‌تر از اتصال بعدی.",

@@ -190,7 +190,7 @@ internal fun HomeCountryDialog(
         visible = visible,
         title = homeText("My IP Information", "اطلاعات IP من"),
         subtitle = when {
-            throughPow -> homeText("Public exit details through Yosra PoW", "مشخصات IP خروجی از طریق Yosra PoW")
+            throughPow -> homeText("Public exit details through Yosra EoW", "مشخصات IP خروجی از طریق Yosra EoW")
             throughTor -> homeText("Public exit details through Tor", "مشخصات IP خروجی از طریق Tor")
             else -> homeText("Public exit details through Xray", "مشخصات IP خروجی از طریق Xray")
         },
@@ -275,7 +275,7 @@ internal fun HomeCountryDialog(
             ) {
                 Text(
                     text = "${info.provider} • ${formatTime(info.fetchedAtMs)} • ${when {
-                        throughPow -> "Yosra PoW SOCKS"
+                        throughPow -> "Yosra EoW SOCKS"
                         throughTor -> "Tor SOCKS"
                         else -> "Xray SOCKS"
                     }}",
@@ -334,7 +334,7 @@ internal fun HomePingDialog(
         visible = visible,
         title = homeText("Ping details", "جزئیات پینگ"),
         subtitle = when {
-            throughPow -> homeText("Live HTTPS measurement through Yosra PoW", "سنجش زنده مسیر HTTPS از Yosra PoW")
+            throughPow -> homeText("Live HTTPS measurement through Yosra EoW", "سنجش زنده مسیر HTTPS از Yosra EoW")
             throughTor -> homeText("Live HTTPS measurement through Tor", "سنجش زنده مسیر HTTPS از Tor")
             else -> homeText("Live HTTPS route measurement", "سنجش زنده مسیر HTTPS")
         },
@@ -492,8 +492,8 @@ internal fun HomePingDialog(
                 homeText("Method", "روش تست"),
                 when {
                     throughPow -> homeText(
-                        "HTTPS payload through Yosra PoW SOCKS",
-                        "ارسال HTTPS از SOCKS مربوط به Yosra PoW",
+                        "HTTPS payload through Yosra EoW SOCKS",
+                        "ارسال HTTPS از SOCKS مربوط به Yosra EoW",
                     )
                     throughTor -> homeText(
                         "HTTPS payload through Tor SOCKS",
@@ -756,7 +756,7 @@ private fun HomePowCountryDialogRow(
     val subtitle = when {
         provider != null -> provider
         automatic -> homeText("Psiphon picks the best exit", "خروجی را Psiphon انتخاب می‌کند")
-        else -> homeText("Yosra PoW EXIT • $iso", "خروجی Yosra PoW • $iso")
+        else -> homeText("Yosra EoW EXIT • $iso", "خروجی Yosra EoW • $iso")
     }
     val accent = if (connected) YosraColors.ConnectedGreen else DialogBlue
     val highlighted = selected || connected

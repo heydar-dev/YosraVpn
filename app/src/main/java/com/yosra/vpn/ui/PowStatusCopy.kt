@@ -34,7 +34,7 @@ internal object PowStatusCopy {
             PowPhase.OUTER -> "Connecting..."
             PowPhase.INNER -> "Starting secure tunnel..."
             PowPhase.BRIDGING -> "Almost ready..."
-            else -> "Connecting Yosra PoW..."
+            else -> "Connecting Yosra EoW..."
         }
     }
 
@@ -57,8 +57,8 @@ internal object PowStatusCopy {
             trimmed.startsWith("Starting Psiphon") -> "دارم تونل امن رو روشن می‌کنم"
             trimmed.startsWith("Trying") -> "نشد، دارم راه بعدی رو امتحان می‌کنم"
             trimmed.startsWith("Routing device") -> "دارم اینترنت گوشیت رو وصل می‌کنم"
-            trimmed.startsWith("Yosra PoW ready") -> "${homeLtr("Yosra PoW")} وصله، برو حالشو ببر"
-            trimmed.startsWith("Starting Yosra PoW") -> "دارم ${homeLtr("Yosra PoW")} رو روشن می‌کنم"
+            trimmed.startsWith("Yosra EoW ready") -> "${homeLtr("Yosra EoW")} وصله، برو حالشو ببر"
+            trimmed.startsWith("Starting Yosra EoW") -> "دارم ${homeLtr("Yosra EoW")} رو روشن می‌کنم"
             trimmed.startsWith("Creating device") -> "دارم ${homeLtr("VPN")} گوشیت رو می‌سازم"
             trimmed.startsWith("SIM changed") -> "سیم‌کارت عوض شد؛ دارم دوباره وصل می‌کنم…"
             trimmed.startsWith("Reconnecting after") -> "دارم دوباره وصل میشم..."
@@ -66,9 +66,9 @@ internal object PowStatusCopy {
             trimmed.isNotEmpty() -> homeLtr(trimmed)
             phase == PowPhase.OUTER -> "دارم وصل میشم..."
             phase == PowPhase.INNER -> "یه لحظه، دارم تونل رو راه میندازم..."
-            percent in 1..99 -> "${homeLtr("Yosra PoW")} $percent% ..."
-            showRouteProgress -> "دارم ${homeLtr("Yosra PoW")} رو روشن می‌کنم..."
-            else -> "دارم ${homeLtr("Yosra PoW")} رو روشن می‌کنم..."
+            percent in 1..99 -> "${homeLtr("Yosra EoW")} $percent% ..."
+            showRouteProgress -> "دارم ${homeLtr("Yosra EoW")} رو روشن می‌کنم..."
+            else -> "دارم ${homeLtr("Yosra EoW")} رو روشن می‌کنم..."
         }
     }
 }

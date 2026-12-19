@@ -117,7 +117,7 @@ class YosraVpnService : VpnService() {
     /** The Patterniha link Auto is connected with, so a health failure can be charged to it. */
     @Volatile private var activeAutoUri: String? = null
     /**
-     * Chained exit behind WARP (Xray Auto only): the PoW coordinator is up as
+     * Chained exit behind WARP (Xray Auto only): the EoW coordinator is up as
      * a WARP-only entry on PowCoreConfig.CHAIN_SOCKS_PORT and Xray proxy
      * outbounds dial through it. Owned by the Auto connect; every teardown
      * path stops it via cleanupRoute unless explicitly kept for the next
@@ -640,7 +640,7 @@ class YosraVpnService : VpnService() {
                     TorStatusStore.update(TorPhase.FAILED, 0, error.message.orEmpty().ifBlank { "Tor connect failed" })
                 }
                 if (activeEngine.isPow) {
-                    PowStatusStore.update(PowPhase.FAILED, 0, error.message.orEmpty().ifBlank { "Yosra PoW connect failed" })
+                    PowStatusStore.update(PowPhase.FAILED, 0, error.message.orEmpty().ifBlank { "Yosra EoW connect failed" })
                 }
                 if (activeEngine.isDirect) {
                     DirectStatusStore.update(DirectPhase.FAILED, 0, error.message.orEmpty().ifBlank { "Yosra Direct connect failed" })
@@ -679,7 +679,7 @@ class YosraVpnService : VpnService() {
 
     /**
      * Apply / lift pause without tearing down the VPN session.
-     * PoW/Tor: SOCKS-layer direct. Xray/Direct: reload core config on the same TUN/process.
+     * EoW/Tor: SOCKS-layer direct. Xray/Direct: reload core config on the same TUN/process.
      */
     private suspend fun applyPauseRouting(paused: Boolean) {
         PowSocksConnectOnly.setTrafficPaused(paused)
@@ -689,7 +689,7 @@ class YosraVpnService : VpnService() {
                 // SOCKS split already honors the flag; live sockets were dropped in setTrafficPaused.
                 AppLogRepository.info(
                     LogSource.SERVICE,
-                    if (paused) "Pause applied (PoW/Tor SOCKS direct-only)" else "Resume applied (PoW/Tor tunnel restored)",
+                    if (paused) "Pause applied (EoW/Tor SOCKS direct-only)" else "Resume applied (EoW/Tor tunnel restored)",
                 )
             }
             activeEngine.isDirect -> {
@@ -748,7 +748,7 @@ class YosraVpnService : VpnService() {
 
     /**
      * Rebuild Xray/Direct routing on the same TUN so whitelist adds/removes take effect now.
-     * PoW/Tor already read [DirectDomainWhitelist] / DomesticDirect live per CONNECT.
+     * EoW/Tor already read [DirectDomainWhitelist] / DomesticDirect live per CONNECT.
      */
     private suspend fun applyDirectWhitelistRouting() {
         val hosts = com.yosra.vpn.settings.DirectDomainWhitelist.snapshotOrEmpty()
@@ -759,7 +759,7 @@ class YosraVpnService : VpnService() {
         when {
             activeEngine.isPow || activeEngine.isTor -> {
                 // SOCKS match is live; nothing to rebuild.
-                AppLogRepository.info(LogSource.SERVICE, "Whitelist live for PoW/Tor SOCKS (no reload)")
+                AppLogRepository.info(LogSource.SERVICE, "Whitelist live for EoW/Tor SOCKS (no reload)")
             }
             activeEngine.isDirect -> {
                 val settings = advancedSettingsStore.snapshot()
@@ -814,7 +814,7 @@ class YosraVpnService : VpnService() {
         ConnectionStateStore.tryBeginDisconnect()
         val stopToken = generation.incrementAndGet()
         disconnectGate.begin(stopToken, closeAppTasks)
-        // Tell the PoW engine right away so a blocking native step (key race, certificate
+        // Tell the EoW engine right away so a blocking native step (key race, certificate
         // renewal, address scan, MASQUE dial) aborts before we start joining jobs.
         if (activeEngine.isPow || chainEntryActive) runCatching { powCoordinator.signalStop() }
         val pendingJobs = listOfNotNull(
@@ -1121,7 +1121,7 @@ class YosraVpnService : VpnService() {
         candidate.runtimeOptions.copy(chainSocksPort = chainSocksPortOrNull())
 
     /**
-     * Chained exit behind WARP (opt-in, Auto only): raise the WARP-only PoW
+     * Chained exit behind WARP (opt-in, Auto only): raise the WARP-only EoW
      * entry and wait until it carries, before any Xray candidate is tried.
      * No-op when the setting is off, so the plain Auto path is unchanged.
      * Throws on failure: the user asked for the chain, so never fall back
@@ -1632,7 +1632,7 @@ class YosraVpnService : VpnService() {
         if (!isProxyMode()) startStatsMonitor(token)
         startHealthMonitor(token)
         onSessionUp()
-        AppLogRepository.success(LogSource.POW, "Yosra PoW engine is active")
+        AppLogRepository.success(LogSource.POW, "Yosra EoW engine is active (Exit over WARP)")
     }
 
     private suspend fun connectDirectEngine(token: Long, settings: AdvancedSettingsData) {
@@ -1640,7 +1640,7 @@ class YosraVpnService : VpnService() {
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.Yosra_DIRECT
         DirectStatusStore.reset()
-        // Drop any leftover Tor / PoW / Xray listeners before Direct starts.
+        // Drop any leftover Tor / EoW / Xray listeners before Direct starts.
         runCatching { torCoordinator.stop() }
         chainEntryActive = false
         runCatching { powCoordinator.stop() }
@@ -1678,11 +1678,11 @@ class YosraVpnService : VpnService() {
         if (!engineModeStore.snapshot().isPow) return
         val state = ConnectionStateStore.state.value
         if (state != ConnectionState.CONNECTED && state != ConnectionState.CONNECTING) {
-            AppLogRepository.info(LogSource.POW, "Exit country saved for the next Yosra PoW connection")
+            AppLogRepository.info(LogSource.POW, "Exit country saved for the next Yosra EoW connection")
             return
         }
-        val country = powEngineStore.snapshot().exitCountryCode.ifBlank { "auto" }
-        AppLogRepository.info(LogSource.POW, "Reconnecting Yosra PoW for egress=$country")
+        val country = powEngineStore.snapshot().requestedExitCountry.ifBlank { "auto" }
+        AppLogRepository.info(LogSource.POW, "Reconnecting Yosra EoW for egress=$country")
         ConnectRescueStore.hide()
         activeEngine = EngineMode.Yosra_POW
         val token = generation.incrementAndGet()
@@ -1727,10 +1727,10 @@ class YosraVpnService : VpnService() {
                 PowStatusStore.update(
                     PowPhase.FAILED,
                     0,
-                    error.message.orEmpty().ifBlank { "Yosra PoW reconnect failed" },
+                    error.message.orEmpty().ifBlank { "Yosra EoW reconnect failed" },
                 )
                 Log.e(TAG, "pow reconnect failed", error)
-                AppLogRepository.error(LogSource.POW, "Yosra PoW reconnect failed", error)
+                AppLogRepository.error(LogSource.POW, "Yosra EoW reconnect failed", error)
                 lifecycleMutex.withLock {
                     failClosedLocked(token)
                 }
@@ -1773,7 +1773,7 @@ class YosraVpnService : VpnService() {
         val tunMtu = PowTunRelayConfig.mtuForChain(mtu, ceiling = PowTunRelayConfig.MAX_CUSTOM_MTU)
         AppLogRepository.debug(
             LogSource.TUN,
-            "PoW TUN mtu=$tunMtu address=${address.ipAddress}/${address.prefixLength} " +
+            "EoW TUN mtu=$tunMtu address=${address.ipAddress}/${address.prefixLength} " +
                 "router=${address.router} routing=${routing.mode.name.lowercase()} " +
                 "selected=${routing.selectedPackages.size}",
         )
@@ -2756,7 +2756,7 @@ class YosraVpnService : VpnService() {
         val engine = engineModeStore.snapshot()
         return when {
             engine.isTor -> "Tor"
-            engine.isPow -> "PoW"
+            engine.isPow -> "EoW"
             engine.isDirect -> "Direct"
             else -> "Xray"
         }
@@ -2788,7 +2788,7 @@ class YosraVpnService : VpnService() {
         }
         val raw = when {
             engine.isPow -> PowStatusStore.status.value.exitRegion.ifBlank {
-                powEngineStore.snapshot().exitCountryCode
+                powEngineStore.snapshot().requestedExitCountry
             }
             engine.isTor -> torEngineStore.snapshot().exitCountryCode
             engine.isDirect -> ""
@@ -2803,7 +2803,7 @@ class YosraVpnService : VpnService() {
         val exitCountry = when {
             engine.isTor -> torEngineStore.snapshot().exitCountryCode
             powWarpOnly -> ""
-            engine.isPow -> powEngineStore.snapshot().exitCountryCode
+            engine.isPow -> powEngineStore.snapshot().requestedExitCountry
             else -> ""
         }
         return ExitIpInfoRepository.lookupId(

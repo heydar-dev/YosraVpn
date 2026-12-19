@@ -32,7 +32,10 @@ import com.yosra.vpn.settings.TunBackend
 import com.yosra.vpn.vpn.TunStats
 import com.yosra.vpn.vpn.VpnPauseStore
 import com.yosra.vpn.vpn.NetworkFingerprintResolver
+import com.yosra.vpn.engine.direct.DirectExitProvider
 import com.yosra.vpn.engine.direct.DirectH2Profiles
+import com.yosra.vpn.engine.direct.GateExit
+import java.util.Locale
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
@@ -131,8 +134,15 @@ class PowConnectionCoordinator(
      * nor its own session watch (watchdog / quality / network restore).
      */
     @Volatile private var chainEntryMode = false
-    /** User picked 'Psiphon only': no PoW core/WARP leg at all, for connect and every retune. */
+    /** User picked 'Psiphon only': no EoW core/WARP leg at all, for connect and every retune. */
     @Volatile private var psiphonOnly = false
+    /** Session exit is Riseup / VPN Gate riding the WARP carrier SOCKS. */
+    @Volatile private var gateMode = false
+    @Volatile private var gateExit: GateExit? = null
+    /** Country the live gate exit verified as; "" until it connects. */
+    @Volatile private var gateObservedCountry = ""
+    /** Relay the last gate exit used, deprioritised on the next rebuild. */
+    @Volatile private var lastGateRelay: String? = null
     @Volatile private var innerReady = false
     @Volatile private var routing = false
     @Volatile private var activeTunnelProtocol = ""
@@ -193,7 +203,7 @@ class PowConnectionCoordinator(
     fun isHealthyPath(): Boolean =
         !stopRequested.get() &&
             innerReady &&
-            (warpOnly || psiphonTunnelCount.get() > 0) &&
+            (warpOnly || (gateMode && gateExit?.isRunning() == true) || psiphonTunnelCount.get() > 0) &&
             (proxyMode || PowTun2Socks.isRunning) &&
             (directPsiphon || (PowNative.isRunning() && PowNative.isReady()))
 
@@ -270,6 +280,9 @@ class PowConnectionCoordinator(
         warpOnly = false
         directPsiphon = false
         psiphonOnly = false
+        gateMode = false
+        gateObservedCountry = ""
+        lastGateRelay = null
         sessionMtu = PowTunRelayConfig.DEFAULT_MTU
         activeTunnelProtocol = ""
         lastOuterProtocol = ""
@@ -309,7 +322,7 @@ class PowConnectionCoordinator(
                         "Dropped $expired stale WARP endpoint cache(s) so the next hop can be measured again",
                     )
                 }
-                PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra PoW")
+                PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra EoW (Exit over WARP) · شروع خروجی روی وارپ")
                 val ipv6State = NetworkIpv6.state(appContext)
                 PowStatusStore.note(
                     "Network IPv6 " + when (ipv6State) {
@@ -361,6 +374,14 @@ class PowConnectionCoordinator(
                     )
                 }
                 psiphonOnly = currentSettings.exitMode == PowEngineSettings.EXIT_PSIPHON
+                gateMode = currentSettings.usesGateExit && !chainEntryMode
+                if (gateMode) {
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "EoW exit: ${gateExitLabel()} over WARP" +
+                            gateCountrySuffix(currentSettings.requestedExitCountry),
+                    )
+                }
                 var outer = if (psiphonOnly) {
                     AppLogRepository.info(LogSource.POW, "Exit: Psiphon only - WARP leg skipped")
                     null
@@ -422,7 +443,42 @@ class PowConnectionCoordinator(
                     error("WARP did not come up")
                 }
                 val outerName: String
-                if (!chain) {
+                if (!chain && gateMode) {
+                    // Riseup / VPN Gate exit: OpenVPN dials out through the
+                    // WARP carrier SOCKS (CHAIN_SOCKS_PORT) and serves the
+                    // session SOCKS itself, exactly where Psiphon would sit.
+                    outerName = outer ?: error("WARP did not come up")
+                    startGateExit()
+                    ensureActive()
+                    if (!proxyMode) {
+                        openDeviceTun(establishTun)
+                        val fd = tunFd ?: error("VPN interface missing")
+                        PowStatusStore.update(
+                            PowPhase.BRIDGING,
+                            90,
+                            "Routing device traffic through Yosra EoW · ${gateExitLabel()}" +
+                                gateCountrySuffix(gateObservedCountry),
+                        )
+                        if (!PowSocksConnectOnly.start(PowCoreConfig.TUN_SOCKS_PORT, socksPort)) {
+                            error("Could not start whole-device routing")
+                        }
+                        if (!PowTun2Socks.start(
+                                service,
+                                fd,
+                                PowCoreConfig.TUN_SOCKS_PORT,
+                                sessionMtu,
+                                tunAddress,
+                                tunBackend,
+                                udp = false,
+                            )
+                        ) {
+                            PowSocksConnectOnly.stop()
+                            error("Could not start whole-device routing")
+                        }
+                        routing = true
+                    }
+                    PowLiveExit.publish(socksPort, warp = false)
+                } else if (!chain) {
                     outerName = outer ?: "WARP"
                     if (!proxyMode) openDeviceTun(establishTun)
                     finishWithoutPsiphon()
@@ -463,7 +519,7 @@ class PowConnectionCoordinator(
                 if (!proxyMode) {
                     openDeviceTun(establishTun)
                     val fd = tunFd ?: error("VPN interface missing")
-                    PowStatusStore.update(PowPhase.BRIDGING, 90, "Routing device traffic through Yosra PoW")
+                    PowStatusStore.update(PowPhase.BRIDGING, 90, "Routing device traffic through Yosra EoW")
                     if (!PowSocksConnectOnly.start(PowCoreConfig.TUN_SOCKS_PORT, socksPort)) {
                         error("Could not start whole-device routing")
                     }
@@ -488,17 +544,10 @@ class PowConnectionCoordinator(
                 recordLadderWinner()
                 maybeStartSidecar()
                 if (!chainEntryMode) rememberConnectedMode()
-                val ready = when {
-                    chainEntryMode ->
-                        "WARP chain entry ready · SOCKS 127.0.0.1:$socksPort (Xray exit behind WARP)"
-                    proxyMode -> "Yosra PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
-                    warpOnly -> "Yosra PoW ready · Tunnel VPN through WARP"
-                    directPsiphon -> "Yosra PoW ready · Tunnel VPN through Psiphon"
-                    else -> "Yosra PoW ready · Tunnel VPN through Psiphon over WARP"
-                }
+                val ready = readyLine()
                 PowStatusStore.update(PowPhase.CONNECTED, 100, ready, outerLabel = outerName)
                 AppLogRepository.success(LogSource.POW, ready)
-                if (!warpOnly && currentSettings.psiphonStrategy != "auto") {
+                if (!warpOnly && !gateMode && currentSettings.psiphonStrategy != "auto") {
                     val port = socksPort
                     val client = psiphonClientGeneration.get()
                     qualityScope.launch {
@@ -524,7 +573,7 @@ class PowConnectionCoordinator(
             PowStatusStore.update(
                 PowPhase.FAILED,
                 0,
-                error.message.orEmpty().ifBlank { "Yosra PoW connect failed" },
+                error.message.orEmpty().ifBlank { "Yosra EoW connect failed" },
             )
             withContext(NonCancellable) { stop() }
             throw error
@@ -574,7 +623,7 @@ class PowConnectionCoordinator(
                 !restoreWaiting.get() &&
                 crashRecovers.incrementAndGet() > PowQualityPolicy.MAX_CRASH_RECOVERS
             ) {
-                AppLogRepository.warning(LogSource.POW, "Yosra PoW path refresh limit reached")
+                AppLogRepository.warning(LogSource.POW, "Yosra EoW path refresh limit reached")
                 return@withLock false
             }
             // Outer must accept SOCKS and actually forward traffic — isRunning alone can be a zombie.
@@ -614,7 +663,7 @@ class PowConnectionCoordinator(
                 ) {
                     return
                 }
-                AppLogRepository.info(LogSource.POW, "Network restored — retrying Yosra PoW now")
+                AppLogRepository.info(LogSource.POW, "Network restored — retrying Yosra EoW now")
                 restoreAttempts.set(0)
                 scheduleRestoreAttempt("network restored", immediate = true)
             }
@@ -782,7 +831,7 @@ class PowConnectionCoordinator(
         cancelQualityWork()
         publishReconnecting(reason)
         registerNetworkCallback()
-        AppLogRepository.warning(LogSource.POW, "Yosra PoW waiting to reconnect: $reason")
+        AppLogRepository.warning(LogSource.POW, "Yosra EoW waiting to reconnect: $reason")
         scheduleRestoreAttempt(reason, immediate = false)
     }
 
@@ -806,7 +855,7 @@ class PowConnectionCoordinator(
             } else {
                 AppLogRepository.warning(
                     LogSource.POW,
-                    "Yosra PoW reconnect missed ($reason); waiting for the next attempt",
+                    "Yosra EoW reconnect missed ($reason); waiting for the next attempt",
                 )
                 if (!stopRequested.get() && restoreWaiting.get()) {
                     scheduleRestoreAttempt(reason, immediate = false)
@@ -853,14 +902,7 @@ class PowConnectionCoordinator(
         val outer = PowStatusStore.status.value.outerLabel.ifBlank {
             PowCoreConfig.outerLabel(lastOuterProtocol.ifBlank { store.rememberedOuterProtocol().orEmpty() })
         }
-        val ready = when {
-            chainEntryMode ->
-                "WARP chain entry ready · SOCKS 127.0.0.1:$socksPort (Xray exit behind WARP)"
-            proxyMode -> "Yosra PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
-            warpOnly -> "Yosra PoW ready · Tunnel VPN through WARP"
-            directPsiphon -> "Yosra PoW ready · Tunnel VPN through Psiphon"
-            else -> "Yosra PoW ready · Tunnel VPN through Psiphon over WARP"
-        }
+        val ready = readyLine()
         PowStatusStore.update(PowPhase.CONNECTED, 100, ready, outerLabel = outer)
         if (!chainEntryMode) {
             notificationSink?.invoke(true)
@@ -870,6 +912,7 @@ class PowConnectionCoordinator(
 
     private suspend fun retuneInnerOnly(reason: String): Boolean {
         if (stopRequested.get() || warpOnly) return !stopRequested.get() && warpOnly
+        if (gateMode) return rebuildGateExit(reason)
         setRetuning(true)
         PowSocksConnectOnly.setFailFast(true)
         AppLogRepository.info(LogSource.POW, "Inner-only rebuild ($reason)")
@@ -908,6 +951,39 @@ class PowConnectionCoordinator(
             false
         } finally {
             innerCallbacksArmed.set(true)
+            PowSocksConnectOnly.setFailFast(false)
+            setRetuning(false)
+        }
+    }
+
+    /** Carrier still healthy: rebuild only the Riseup / VPN Gate exit on it. */
+    private suspend fun rebuildGateExit(reason: String): Boolean {
+        setRetuning(true)
+        PowSocksConnectOnly.setFailFast(true)
+        AppLogRepository.info(LogSource.POW, "EoW gate exit rebuild ($reason): ${gateExitLabel()}")
+        innerReady = false
+        return try {
+            withContext(Dispatchers.IO) { stopGateExit() }
+            if (stopRequested.get()) return false
+            delay(400)
+            startGateExit()
+            if (stopRequested.get()) return false
+            innerReady = true
+            lastRetuneAt = SystemClock.elapsedRealtime()
+            val sample = PowPathProbe.measureMsLite(socksPort)
+            if (sample > 0L) baselineRttMs = sample
+            AppLogRepository.success(
+                LogSource.POW,
+                "EoW gate exit rebuilt: ${gateExitLabel()}" + gateCountrySuffix(gateObservedCountry) +
+                    if (sample > 0L) " ${sample}ms" else "",
+            )
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLogRepository.warning(LogSource.POW, "EoW gate exit rebuild failed: ${error.message}")
+            false
+        } finally {
             PowSocksConnectOnly.setFailFast(false)
             setRetuning(false)
         }
@@ -1034,7 +1110,13 @@ class PowConnectionCoordinator(
             AppLogRepository.info(
                 LogSource.POW,
                 "Carrier ${plan.summary} · key ${currentSettings.keyFetch} · " +
-                    when (currentSettings.exitMode) { PowEngineSettings.EXIT_WARP -> "WARP only"; PowEngineSettings.EXIT_PSIPHON -> "Psiphon only"; else -> "Psiphon chain" },
+                    when (currentSettings.exitMode) {
+                        PowEngineSettings.EXIT_WARP -> "WARP only"
+                        PowEngineSettings.EXIT_PSIPHON -> "Psiphon only"
+                        PowEngineSettings.EXIT_RISEUP -> "RiseupVPN exit over WARP"
+                        PowEngineSettings.EXIT_VPNGATE -> "VPN Gate exit over WARP"
+                        else -> "Psiphon chain"
+                    },
             )
         }
         for ((offset, protocol) in ordered.withIndex()) {
@@ -1166,6 +1248,7 @@ class PowConnectionCoordinator(
             it.copy(
                 mode = when {
                     warpOnly -> PowEngineSettings.EXIT_WARP
+                    gateMode -> currentSettings.exitMode
                     psiphonOnly -> PowEngineSettings.EXIT_PSIPHON
                     directPsiphon -> "direct"
                     else -> PowEngineSettings.EXIT_CHAIN
@@ -1179,7 +1262,13 @@ class PowConnectionCoordinator(
             protocol = protocol,
             transport = if (protocol == "masque") wonTransport else "",
             ip = if (protocol == "psiphon") "" else wonIp,
-            throughPsiphon = !warpOnly,
+            throughPsiphon = !warpOnly && !gateMode,
+            exitMode = when {
+                warpOnly -> PowEngineSettings.EXIT_WARP
+                gateMode -> currentSettings.exitMode
+                psiphonOnly -> PowEngineSettings.EXIT_PSIPHON
+                else -> PowEngineSettings.EXIT_CHAIN
+            },
         )
     }
 
@@ -1231,7 +1320,7 @@ class PowConnectionCoordinator(
         var reportedBusy = false
         while (PowNative.isRunning() || thread?.isAlive == true) {
             if (!reportedBusy && SystemClock.elapsedRealtime() >= deadline) {
-                AppLogRepository.warning(LogSource.POW, "PoW native worker still stopping; keeping the route paused")
+                AppLogRepository.warning(LogSource.POW, "EoW native worker still stopping; keeping the route paused")
                 if (!waitForExit) return false
                 reportedBusy = true
             }
@@ -1251,6 +1340,109 @@ class PowConnectionCoordinator(
         PowStatusStore.update(PowPhase.BRIDGING, 88, "Creating device VPN interface")
         tunFd = establishTun(tunAddress, sessionMtu) ?: error("Android could not establish the VPN interface")
         ownsTun = true
+    }
+
+    private fun gateProvider(): DirectExitProvider =
+        if (currentSettings.exitMode == PowEngineSettings.EXIT_RISEUP) {
+            DirectExitProvider.RISEUP
+        } else {
+            DirectExitProvider.VPN_GATE
+        }
+
+    private fun gateExitLabel(): String =
+        if (currentSettings.exitMode == PowEngineSettings.EXIT_RISEUP) "RiseupVPN" else "VPN Gate"
+
+    private fun gateExitLabelFa(): String =
+        if (currentSettings.exitMode == PowEngineSettings.EXIT_RISEUP) "رایزآپ" else "VPN Gate"
+
+    /** " (Netherlands / هلند)" for a country code, or the automatic wording. */
+    private fun gateCountrySuffix(code: String): String {
+        val clean = PowRegions.normalize(code)
+        return if (clean.isEmpty()) {
+            " (automatic country / کشور خودکار)"
+        } else {
+            " (${PowRegions.name(clean)} / ${PowRegions.name(clean, Locale("fa"))})"
+        }
+    }
+
+    private fun readyLine(): String = when {
+        chainEntryMode ->
+            "WARP chain entry ready · SOCKS 127.0.0.1:$socksPort (Xray exit behind WARP)"
+        gateMode -> "Yosra EoW ready · ${gateExitLabel()} over WARP" +
+            gateCountrySuffix(gateObservedCountry) +
+            if (proxyMode) " · Proxy SOCKS 127.0.0.1:$socksPort" else ""
+        proxyMode -> "Yosra EoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
+        warpOnly -> "Yosra EoW ready · Tunnel VPN through WARP"
+        directPsiphon -> "Yosra EoW ready · Tunnel VPN through Psiphon"
+        else -> "Yosra EoW ready · Tunnel VPN through Psiphon over WARP"
+    }
+
+    /**
+     * Raise the Riseup / VPN Gate exit on the WARP carrier: OpenVPN dials
+     * its relay through the carrier SOCKS (CHAIN_SOCKS_PORT, the same
+     * upstream role Direct's WireGuard SOCKS played) and the exit serves
+     * the session SOCKS on [socksPort]. GateExit verifies the exit IP and
+     * country changed before this returns.
+     */
+    private suspend fun startGateExit() {
+        check(socksPort != PowCoreConfig.CHAIN_SOCKS_PORT) {
+            "EoW exit SOCKS port clashes with the WARP carrier port"
+        }
+        val country = currentSettings.requestedExitCountry
+        PowStatusStore.update(
+            PowPhase.INNER,
+            55,
+            "Starting ${gateExitLabel()} exit over WARP${gateCountrySuffix(country)}" +
+                " · شروع خروجی ${gateExitLabelFa()} روی وارپ",
+        )
+        AppLogRepository.info(
+            LogSource.POW,
+            "EoW gate exit starting: ${gateExitLabel()}" + gateCountrySuffix(country) +
+                " upstream=127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT} socks=127.0.0.1:$socksPort",
+        )
+        val exit = GateExit(appContext, gateProvider())
+        gateExit = exit
+        try {
+            val observed = exit.start(
+                PowCoreConfig.CHAIN_SOCKS_PORT,
+                socksPort,
+                country,
+                currentSettings.gateCacheHours,
+                lastGateRelay,
+                null,
+            )
+            gateObservedCountry = observed
+            lastGateRelay = exit.activeRelay
+            PowStatusStore.update(
+                PowPhase.INNER,
+                80,
+                "${gateExitLabel()} exit verified${gateCountrySuffix(observed)}" +
+                    " · خروجی ${gateExitLabelFa()} تأیید شد",
+                exitRegion = observed.uppercase(Locale.US),
+            )
+            AppLogRepository.success(
+                LogSource.POW,
+                "EoW gate exit verified: ${gateExitLabel()}" + gateCountrySuffix(observed),
+            )
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { stopGateExit() }
+            throw cancelled
+        } catch (error: Throwable) {
+            stopGateExit()
+            AppLogRepository.warning(
+                LogSource.POW,
+                "EoW gate exit failed: ${gateExitLabel()}" + gateCountrySuffix(country) +
+                    ": ${error.message}",
+            )
+            throw error
+        }
+    }
+
+    private fun stopGateExit() {
+        val exit = gateExit ?: return
+        gateExit = null
+        gateObservedCountry = ""
+        runCatching { exit.stop() }
     }
 
     private suspend fun finishWithoutPsiphon() {
@@ -1575,7 +1767,7 @@ class PowConnectionCoordinator(
             appContext,
             qualityProbePort(),
             optimized = currentSettings.optimizedMode,
-            exitLabel = if (warpOnly) "WARP" else "Psiphon",
+            exitLabel = if (warpOnly) "WARP" else if (gateMode) gateExitLabel() else "Psiphon",
         ) {
             session == sessionGeneration.get() &&
                 !networkVerificationMutex.isLocked &&
@@ -1599,7 +1791,7 @@ class PowConnectionCoordinator(
     }
 
     private fun recordLadderWinner() {
-        if (startupSelecting || warpOnly || currentSettings.psiphonStrategy != "auto") return
+        if (startupSelecting || warpOnly || gateMode || currentSettings.psiphonStrategy != "auto") return
         // The auto+H2 ladder (native, A, F) is not the F/A ladder the
         // remembered index describes; saving its index would start the
         // other ladder (or this one) at the wrong strategy.
@@ -1640,7 +1832,7 @@ class PowConnectionCoordinator(
     }
 
     private fun recordStrategyRtt(rttMs: Long) {
-        if (currentSettings.psiphonStrategy != "auto" || rttMs <= 0L || warpOnly || !innerReady) return
+        if (currentSettings.psiphonStrategy != "auto" || rttMs <= 0L || warpOnly || gateMode || !innerReady) return
         val strategy = activeLadder().getOrNull(winnerIndex()) ?: return
         if (strategy.name == "native") return
         store.saveStrategyRtt(rttKey(strategy.name), rttMs)
@@ -1727,6 +1919,7 @@ class PowConnectionCoordinator(
         innerCallbacksArmed.set(false)
         PowSocksConnectOnly.setFailFast(false)
         withContext(Dispatchers.IO + NonCancellable) {
+            stopGateExit()
             runCatching { sidecar.stop() }
             ghostServing = false
             runCatching { ghostInner.release("session stopped") }
@@ -1755,7 +1948,7 @@ class PowConnectionCoordinator(
     }
 
     private fun sidecarWanted(): Boolean =
-        currentSettings.psiphonTunnelPool && !proxyMode && !warpOnly && !stopRequested.get()
+        currentSettings.psiphonTunnelPool && !proxyMode && !warpOnly && !gateMode && !stopRequested.get()
 
     /** Tunnel 2 follows tunnel 1: started (or re-routed) each time tunnel 1 connects. */
     private fun maybeStartSidecar() {
@@ -1972,6 +2165,7 @@ class PowConnectionCoordinator(
         if (stopRequested.get() || !innerReady) return false
         if (!proxyMode && !PowTun2Socks.isRunning) return false
         if (directPsiphon) return true
+        if (gateMode && gateExit?.isRunning() != true) return false
         return PowNative.isRunning()
     }
 
@@ -2594,7 +2788,7 @@ class PowConnectionCoordinator(
                 lastStableAt = SystemClock.elapsedRealtime()
                 if (baselineRttMs <= 0L) {
                     baselineRttMs = sample
-                    AppLogRepository.info(LogSource.POW, "Yosra PoW path baseline ${sample}ms")
+                    AppLogRepository.info(LogSource.POW, "Yosra EoW path baseline ${sample}ms")
                     recordStrategyRtt(sample)
                 } else if (sample < baselineRttMs) {
                     baselineRttMs = (baselineRttMs * 3L + sample) / 4L
@@ -2647,7 +2841,7 @@ class PowConnectionCoordinator(
     private fun ghostEligible(): Boolean =
         currentSettings.ghostHandover &&
             !currentSettings.psiphonTunnelPool &&
-            !proxyMode && !warpOnly && !stopRequested.get() &&
+            !proxyMode && !warpOnly && !gateMode && !stopRequested.get() &&
             PowTun2Socks.isRunning && innerReady &&
             lastPsiphonConfig.isNotBlank() &&
             isScreenOn()
@@ -2783,7 +2977,7 @@ class PowConnectionCoordinator(
         else PowSocksConnectOnly.dropRelays()
         AppLogRepository.info(
             LogSource.POW,
-            "Refreshing Yosra PoW path behind the VPN ($reason, ${if (quality) "quality" else "recovery"})",
+            "Refreshing Yosra EoW path behind the VPN ($reason, ${if (quality) "quality" else "recovery"})",
         )
         innerReady = false
         return try {
@@ -2796,6 +2990,7 @@ class PowConnectionCoordinator(
                 }
             }
             discardPsiphonClient()
+            withContext(Dispatchers.IO) { stopGateExit() }
             delay(350)
             if (stopRequested.get()) return false
             if (!stopOuterLeg()) return false
@@ -2836,6 +3031,27 @@ class PowConnectionCoordinator(
                 )
                 return true
             }
+            if (gateMode) {
+                // Fresh carrier is up: re-raise the Riseup / VPN Gate exit
+                // on it; the session SOCKS port (and TUN relay) is unchanged.
+                startGateExit()
+                if (stopRequested.get()) return false
+                innerReady = true
+                lastRetuneAt = SystemClock.elapsedRealtime()
+                val sample = PowPathProbe.measureMsLite(socksPort)
+                if (sample > 0L) {
+                    baselineRttMs = sample
+                    recentSamples = mutableListOf(sample)
+                    lastStableAt = SystemClock.elapsedRealtime()
+                }
+                AppLogRepository.success(
+                    LogSource.POW,
+                    "Yosra EoW path refreshed via $outer · ${gateExitLabel()} exit" +
+                        gateCountrySuffix(gateObservedCountry) +
+                        if (sample > 0L) " (${sample}ms)" else "",
+                )
+                return true
+            }
             armRegionPhase(retune = true)
             ladderIndex = rememberedLadderStart()
             ladderAttempts = 0
@@ -2856,13 +3072,13 @@ class PowConnectionCoordinator(
             }
             AppLogRepository.success(
                 LogSource.POW,
-                "Yosra PoW path refreshed via $outer" + if (sample > 0L) " (${sample}ms)" else "",
+                "Yosra EoW path refreshed via $outer" + if (sample > 0L) " (${sample}ms)" else "",
             )
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            AppLogRepository.warning(LogSource.POW, "Yosra PoW path refresh failed: ${error.message}")
+            AppLogRepository.warning(LogSource.POW, "Yosra EoW path refresh failed: ${error.message}")
             false
         } finally {
             innerCallbacksArmed.set(true)

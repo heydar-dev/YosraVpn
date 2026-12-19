@@ -169,8 +169,15 @@ private fun PowLivePathContent(modifier: Modifier) {
     val phase = status.phase
     val connected = phase == PowPhase.CONNECTED
     val mode = live.mode.ifBlank { settings.exitMode }
-    val warpUsed = mode == PowEngineSettings.EXIT_CHAIN || mode == PowEngineSettings.EXIT_WARP
-    val psiphonUsed = mode != PowEngineSettings.EXIT_WARP
+    val warpUsed = mode != PowEngineSettings.EXIT_PSIPHON
+    val psiphonUsed = mode == PowEngineSettings.EXIT_CHAIN || mode == PowEngineSettings.EXIT_PSIPHON
+    val gateUsed = mode == PowEngineSettings.EXIT_RISEUP || mode == PowEngineSettings.EXIT_VPNGATE
+    val exitUsed = psiphonUsed || gateUsed
+    val exitName = when (mode) {
+        PowEngineSettings.EXIT_RISEUP -> "RiseupVPN"
+        PowEngineSettings.EXIT_VPNGATE -> "VPN Gate"
+        else -> "Psiphon"
+    }
     val retuning = live.retuning && connected
 
     fun stateFor(used: Boolean, readyAt: Int): PathState = when {
@@ -232,15 +239,17 @@ private fun PowLivePathContent(modifier: Modifier) {
             ),
         ),
         PathNode(
-            "psiphon", Icons.Outlined.Shield, "Psiphon",
-            if (psiphonUsed) listOf(live.psiphonProtocol.ifBlank { "—" }, exitCountry).joinToString(" · ")
+            "psiphon", Icons.Outlined.Shield, exitName,
+            if (exitUsed) listOf(
+                if (gateUsed) "OpenVPN" else live.psiphonProtocol.ifBlank { "—" }, exitCountry,
+            ).joinToString(" · ")
             else homeText("Not used in this mode", "توی این حالت استفاده نمی‌شه"),
             ":$psiphonPort",
-            stateFor(psiphonUsed, 3),
+            stateFor(exitUsed, 3),
             listOf(
-                homeText("Protocol", "پروتکل") to live.psiphonProtocol.ifBlank { "—" },
+                homeText("Protocol", "پروتکل") to if (gateUsed) "OpenVPN" else live.psiphonProtocol.ifBlank { "—" },
                 homeText("Exit country", "کشور خروجی") to exitCountry,
-                homeText("Route", "مسیر") to if (mode == PowEngineSettings.EXIT_CHAIN) homeText("Through WARP", "از روی WARP") else homeText("Direct", "مستقیم"),
+                homeText("Route", "مسیر") to if (mode == PowEngineSettings.EXIT_PSIPHON) homeText("Direct", "مستقیم") else homeText("Through WARP", "از روی WARP"),
                 homeText("SOCKS port", "پورت SOCKS") to homeLtr("127.0.0.1:$psiphonPort"),
             ),
         ),

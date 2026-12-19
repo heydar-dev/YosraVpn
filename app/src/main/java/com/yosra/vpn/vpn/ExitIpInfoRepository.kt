@@ -120,7 +120,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
             val timeoutMs = if (engine.isTor || engine.isPow) TOR_LOOKUP_TIMEOUT_MS else LOOKUP_TIMEOUT_MS
             val via = when {
                 engine.isTor -> "Tor SOCKS"
-                powWarpOnly -> "Yosra PoW WARP SOCKS"
+                powWarpOnly -> "Yosra EoW WARP SOCKS"
                 engine.isPow -> "Yosra PoW SOCKS"
                 else -> "Xray SOCKS"
             }

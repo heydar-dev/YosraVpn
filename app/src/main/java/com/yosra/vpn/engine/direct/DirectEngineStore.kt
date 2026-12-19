@@ -31,10 +31,9 @@ class DirectEngineStore private constructor(context: Context) {
 
     @Synchronized
     fun save(value: DirectEngineSettings) {
-        val v = value.copy(
-            adaptiveClientHello = true,
-            openRung = value.openRung && (com.yosra.vpn.BuildConfig.OPENRUNG_TEST || com.yosra.vpn.BuildConfig.DEBUG),
-        ).validated()
+        // validated() forces the legacy carrier/exit flags off; their keys are still written
+        // below (neutral values) so older readers and backups never see a missing key.
+        val v = value.copy(adaptiveClientHello = true).validated()
         NetworkGuardStore.get(appContext).setIranDirect(v.iranDirect)
         prefs.edit()
             .remove("openRungCellular")
@@ -83,37 +82,39 @@ class DirectEngineStore private constructor(context: Context) {
 
     private fun load(): DirectEngineSettings {
         val d = DirectEngineSettings.DEFAULT
-        fun s(k: String, def: String) = prefs.getString(k, def) ?: def
-        fun b(k: String, def: Boolean) = prefs.getBoolean(k, def)
+        // runCatching: a legacy key with an unexpected type must not break loading Direct.
+        fun s(k: String, def: String) = runCatching { prefs.getString(k, def) }.getOrNull() ?: def
+        fun b(k: String, def: Boolean) = runCatching { prefs.getBoolean(k, def) }.getOrDefault(def)
+        fun i(k: String, def: Int) = runCatching { prefs.getInt(k, def) }.getOrDefault(def)
         val iran = runCatching { NetworkGuardStore.get(appContext).snapshot().iranDirect }
             .getOrElse { b("iranDirect", d.iranDirect) }
         return DirectEngineSettings(
             openRungCountry = s("openRungCountry", ""),
-            openRung = (com.yosra.vpn.BuildConfig.OPENRUNG_TEST || com.yosra.vpn.BuildConfig.DEBUG) && b("openRung", d.openRung),
+            openRung = b("openRung", d.openRung), // read for compat; validated() forces it off
             wireGuardOverDirect = b(UNLOCKED_CONNECTION_METHOD, d.wireGuardOverDirect),
             masqueH2Sni = s(KEY_MASQUE_H2_SNI, d.masqueH2Sni),
-            scanMode = DirectScanMode.fromStored(prefs.getString("scanMode", null), b("scanRangesByLatency", false)),
+            scanMode = DirectScanMode.fromStored(runCatching { prefs.getString("scanMode", null) }.getOrNull(), b("scanRangesByLatency", false)),
             strictDns = b("strictDns", d.strictDns),
             learnRoutes = b("learnRoutes", d.learnRoutes),
             autoSelectDns = b("autoSelectDns", d.autoSelectDns),
-            exitProvider = DirectExitProvider.stored(prefs.getString("exitProvider", null), s("exitCountryCode", "")),
+            exitProvider = DirectExitProvider.stored(runCatching { prefs.getString("exitProvider", null) }.getOrNull(), s("exitCountryCode", "")), // validated() -> AUTOMATIC
             riseupCountry = s("riseupCountry", ""),
             gateCountry = s("gateCountry", ""),
-            gateCacheHours = prefs.getInt("gateCacheHours", 6),
-            exitCountryCode = prefs.getString("exitCountryCode", d.exitCountryCode) ?: d.exitCountryCode,
+            gateCacheHours = i("gateCacheHours", 6),
+            exitCountryCode = s("exitCountryCode", d.exitCountryCode),
             fragmentEnabled = b("fragmentEnabled", d.fragmentEnabled),
             variant = s("variant", d.variant),
             helloLengths = s("helloLengths", d.helloLengths),
             helloDelays = s("helloDelays", d.helloDelays),
-            helloMaxSplit = prefs.getInt("helloMaxSplit", d.helloMaxSplit),
+            helloMaxSplit = i("helloMaxSplit", d.helloMaxSplit),
             secondStageEnabled = b("secondStageEnabled", d.secondStageEnabled),
             secondLengths = s("secondLengths", d.secondLengths),
             secondDelays = s("secondDelays", d.secondDelays),
-            secondMaxSplit = prefs.getInt("secondMaxSplit", d.secondMaxSplit),
+            secondMaxSplit = i("secondMaxSplit", d.secondMaxSplit),
             tcpFragmentEnabled = b("tcpFragmentEnabled", d.tcpFragmentEnabled),
             tcpLengths = s("tcpLengths", d.tcpLengths),
             tcpDelays = s("tcpDelays", d.tcpDelays),
-            tcpMaxSplit = prefs.getInt("tcpMaxSplit", d.tcpMaxSplit),
+            tcpMaxSplit = i("tcpMaxSplit", d.tcpMaxSplit),
             udpNoise = b("udpNoise", d.udpNoise),
             blockQuic = b("blockQuic", d.blockQuic),
             ipv6 = b("ipv6", d.ipv6),

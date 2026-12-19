@@ -22,8 +22,18 @@ data class PowEngineSettings(
     /** MASQUE H2 only: saved clean addresses only, no scan (old saved recipe). */
     val savedIpsOnly: Boolean = false,
     val chainPsiphon: Boolean = true,
-    /** chain = Psiphon over WARP, warp = WARP only, psiphon = Psiphon direct (no WARP leg). */
+    /**
+     * EoW (Exit over WARP) exit choice: chain = Psiphon over WARP (default),
+     * riseup = RiseupVPN over WARP, vpngate = VPN Gate over WARP,
+     * warp = WARP only (no exit), psiphon = Psiphon direct (no WARP leg).
+     */
     val exitMode: String = EXIT_CHAIN,
+    /** RiseupVPN exit country ("" = automatic); kept apart from the Psiphon country. */
+    val riseupCountry: String = "",
+    /** VPN Gate exit country ("" = automatic); kept apart from the Psiphon country. */
+    val gateCountry: String = "",
+    /** Hours a fetched VPN Gate relay list stays fresh (1 / 6 / 24). */
+    val gateCacheHours: Int = GATE_CACHE_DEFAULT_HOURS,
     val keyFetch: String = PowCoreConfig.KEY_AUTO,
     val psiphonTunnelPool: Boolean = false,
     val quicTuned: Boolean = false,
@@ -68,7 +78,7 @@ data class PowEngineSettings(
     /** Prove the local tunnel with a real round trip while traffic is idle. */
     val idleBridgeCheck: Boolean = true,
     /**
-     * Chained exit behind WARP: in Xray Auto mode, raise a WARP-only PoW
+     * Chained exit behind WARP: in Xray Auto mode, raise a WARP-only EoW
      * entry first and dial the Xray exit through it (dialerProxy), so the
      * carrier only sees the WARP leg. Off by default; applies next connect.
      */
@@ -83,7 +93,51 @@ data class PowEngineSettings(
     fun masqueUsesIpv6(): Boolean =
         masqueIpVersion.trim().lowercase() in setOf("v6", "both")
 
-    fun validated(): PowEngineSettings = validatedRaw().let { it.copy(chainPsiphon = it.exitMode != EXIT_WARP) }
+    /** True when the chosen exit is an OpenVPN exit (Riseup / VPN Gate) riding the WARP carrier. */
+    val usesGateExit: Boolean get() = exitMode == EXIT_RISEUP || exitMode == EXIT_VPNGATE
+
+    /** Country asked of the chosen exit; "" = automatic. WARP-only asks for none. */
+    val requestedExitCountry: String get() = when (exitMode) {
+        EXIT_RISEUP -> riseupCountry
+        EXIT_VPNGATE -> gateCountry
+        EXIT_CHAIN, EXIT_PSIPHON -> exitCountryCode
+        else -> ""
+    }
+
+    fun validated(): PowEngineSettings = validatedRaw().let {
+        it.copy(chainPsiphon = it.exitMode == EXIT_CHAIN || it.exitMode == EXIT_PSIPHON)
+    }
+
+    /**
+     * One-time transfer of the old Direct exit choice into EoW: the
+     * Riseup / VPN Gate countries and cache window are copied when EoW has
+     * none of its own yet, and the exit itself only moves when EoW is still
+     * on its default (Psiphon chain), so a hand-picked EoW exit is never
+     * hijacked. Direct's Psiphon / automatic choices do not move: EoW
+     * already defaults to Psiphon, and automatic there meant "no exit".
+     */
+    fun withLegacyDirectExit(
+        providerId: String?,
+        legacyRiseupCountry: String,
+        legacyGateCountry: String,
+        legacyGateCacheHours: Int,
+    ): PowEngineSettings {
+        val movedMode = when (providerId?.trim()?.lowercase()) {
+            EXIT_RISEUP -> EXIT_RISEUP
+            EXIT_VPNGATE -> EXIT_VPNGATE
+            else -> null
+        }
+        return copy(
+            exitMode = if (movedMode != null && exitMode == EXIT_CHAIN) movedMode else exitMode,
+            riseupCountry = riseupCountry.ifBlank { legacyRiseupCountry },
+            gateCountry = gateCountry.ifBlank { legacyGateCountry },
+            gateCacheHours = if (gateCacheHours == GATE_CACHE_DEFAULT_HOURS) {
+                legacyGateCacheHours
+            } else {
+                gateCacheHours
+            },
+        ).validated()
+    }
 
     private fun validatedRaw(): PowEngineSettings {
         val country = PowRegions.normalize(exitCountryCode)
@@ -180,6 +234,9 @@ data class PowEngineSettings(
             keyFetch = if (fetch in PowCoreConfig.KEY_FETCHES) fetch else PowCoreConfig.KEY_AUTO,
             h2Obfuscation = h2Obfuscation.trim().lowercase().let { if (it in H2_OBFS_CHOICES) it else H2_OBFS_UNCHANGED },
             exitMode = exitMode.trim().lowercase().let { if (it in EXIT_MODES) it else EXIT_CHAIN },
+            riseupCountry = PowRegions.normalize(riseupCountry),
+            gateCountry = PowRegions.normalize(gateCountry),
+            gateCacheHours = gateCacheHours.takeIf { it in GATE_CACHE_CHOICES } ?: GATE_CACHE_DEFAULT_HOURS,
             tunMtu = tunMtu.takeIf { it in TUN_MTU_MIN..TUN_MTU_MAX } ?: TUN_MTU_DEFAULT,
             h2FragmentMode = migratedFrag,
             h2Fingerprint = h2Fingerprint.trim().lowercase().let { if (it in H2_FP_CHOICES) it else H2_FP_DEFAULT },
@@ -209,9 +266,13 @@ data class PowEngineSettings(
         const val TUN_MTU_MIN = 1_000
         const val TUN_MTU_MAX = 1_500
         const val EXIT_CHAIN = "chain"
+        const val EXIT_RISEUP = "riseup"
+        const val EXIT_VPNGATE = "vpngate"
         const val EXIT_WARP = "warp"
         const val EXIT_PSIPHON = "psiphon"
-        val EXIT_MODES = setOf(EXIT_CHAIN, EXIT_WARP, EXIT_PSIPHON)
+        val EXIT_MODES = setOf(EXIT_CHAIN, EXIT_RISEUP, EXIT_VPNGATE, EXIT_WARP, EXIT_PSIPHON)
+        const val GATE_CACHE_DEFAULT_HOURS = 6
+        val GATE_CACHE_CHOICES = listOf(1, GATE_CACHE_DEFAULT_HOURS, 24)
         const val H2_FRAG_AUTO = "auto"
         const val H2_FRAG_ON = "on"
         const val H2_FRAG_OFF = "off"

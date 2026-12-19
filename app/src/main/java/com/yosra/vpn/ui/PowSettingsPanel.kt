@@ -103,7 +103,10 @@ import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.engine.pow.PowIdentityStatus
 import com.yosra.vpn.engine.pow.PowLearnedPathSnapshot
 import com.yosra.vpn.engine.pow.PowPathMemory
+import com.yosra.vpn.engine.direct.DirectExitProvider
 import com.yosra.vpn.engine.pow.PowPhase
+import com.yosra.vpn.engine.pow.PowRegions
+import java.util.Locale
 import com.yosra.vpn.engine.pow.PowStatusStore
 import com.yosra.vpn.logging.AppLogRepository
 import com.yosra.vpn.logging.LogSource
@@ -148,7 +151,7 @@ internal fun PowSettingsScreen(onBack: () -> Unit) {
 internal fun PowCompactHeader(
     accent: Color,
     onBack: () -> Unit,
-    title: String = homeText("Yosra PoW", "Yosra PoW"),
+    title: String = homeText("Yosra EoW", "خروجی روی وارپ"),
     subtitle: String = homeText("Connection settings", "تنظیمات اتصال"),
     icon: ImageVector = Icons.Outlined.Hub,
 ) {
@@ -296,24 +299,40 @@ private fun PowSettingsPanel() {
     )
     val exits = listOf(
         PowMenuChoice(
-            "chain",
+            PowEngineSettings.EXIT_CHAIN,
             homeLtr("WARP → Psiphon"),
             homeText(
-                "Traffic goes through WARP, then exits via Psiphon. Works best with WireGuard or MASQUE HTTP/2.",
-                "ترافیک از WARP وارد Psiphon می‌شود. با WireGuard یا MASQUE HTTP/2 بهتر کار می‌کند.",
+                "Default. Traffic goes through WARP, then exits via Psiphon. Works best with WireGuard or MASQUE HTTP/2.",
+                "پیش‌فرض. ترافیک از WARP وارد Psiphon می‌شود. با WireGuard یا MASQUE HTTP/2 بهتر کار می‌کند.",
             ),
         ),
         PowMenuChoice(
-            "warp",
-            homeText("WARP only", "فقط WARP"),
+            PowEngineSettings.EXIT_RISEUP,
+            homeLtr("WARP → RiseupVPN"),
             homeText(
-                "Traffic exits straight through WARP. Psiphon stays off.",
-                "ترافیک مستقیم از WARP خارج می‌شود و Psiphon خاموش می‌ماند.",
+                "Traffic goes through WARP, then exits via a RiseupVPN gateway in the country below.",
+                "ترافیک از WARP وارد درگاه RiseupVPN در کشور پایین می‌شود و از آنجا خارج می‌شود.",
             ),
         ),
         PowMenuChoice(
-            "psiphon",
-            homeText("Psiphon only", "فقط Psiphon"),
+            PowEngineSettings.EXIT_VPNGATE,
+            homeLtr("WARP → VPN Gate"),
+            homeText(
+                "Traffic goes through WARP, then exits via a volunteer VPN Gate relay. Volunteer relays log connections.",
+                "ترافیک از WARP وارد سرور داوطلب VPN Gate می‌شود. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
+            ),
+        ),
+        PowMenuChoice(
+            PowEngineSettings.EXIT_WARP,
+            homeText("WARP only (no exit)", "فقط WARP (بدون خروجی)"),
+            homeText(
+                "Traffic exits straight through WARP. No exit service on top.",
+                "ترافیک مستقیم از WARP خارج می‌شود و هیچ سرویس خروجی روی آن نیست.",
+            ),
+        ),
+        PowMenuChoice(
+            PowEngineSettings.EXIT_PSIPHON,
+            homeText("Psiphon only (no WARP)", "فقط Psiphon (بدون WARP)"),
             homeText(
                 "Psiphon connects on its own; WARP is never started. Lighter on battery, harder through DPI.",
                 "Psiphon بدون WARP وصل می‌شود. مصرف باتری کمتر، ولی عبور از DPI سخت‌تر.",
@@ -371,7 +390,7 @@ private fun PowSettingsPanel() {
         Column(verticalArrangement = Arrangement.spacedBy(PowGap)) {
             if (!PowNative.available) {
                 Text(
-                    homeText(PowNative.unavailableReason, "این گوشی از Yosra PoW پشتیبانی نمی‌کند."),
+                    homeText(PowNative.unavailableReason, "این گوشی از خروجی روی وارپ (EoW) پشتیبانی نمی‌کند."),
                     color = YosraColors.ErrorRed,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -421,6 +440,57 @@ private fun PowSettingsPanel() {
                     accent = accent,
                     onSelect = { store.save(settings.copy(exitMode = it)) },
                 )
+                if (settings.usesGateExit) {
+                    val provider = if (settings.exitMode == PowEngineSettings.EXIT_RISEUP) {
+                        DirectExitProvider.RISEUP
+                    } else {
+                        DirectExitProvider.VPN_GATE
+                    }
+                    val nameLocale = if (LocalHomePersian.current) Locale("fa") else Locale.ENGLISH
+                    val countries = directCountries(provider)
+                        .map { PowMenuChoice(it, PowRegions.name(it, nameLocale)) }
+                    PowRowDivider()
+                    PowPickerRow(
+                        icon = Icons.Outlined.Public,
+                        label = homeText("Exit country", "کشور خروجی"),
+                        sheetTitle = homeText("Exit country", "کشور خروجی"),
+                        subtitle = directProviderName(provider),
+                        choices = listOf(
+                            PowMenuChoice("", homeText("Automatic", "خودکار")),
+                        ) + countries,
+                        selectedId = settings.requestedExitCountry,
+                        unlistedTitle = settings.requestedExitCountry.takeIf { it.isNotBlank() }
+                            ?.let { PowRegions.name(it, nameLocale) },
+                        accent = accent,
+                        onSelect = { code ->
+                            store.save(
+                                if (provider == DirectExitProvider.RISEUP) {
+                                    settings.copy(riseupCountry = code)
+                                } else {
+                                    settings.copy(gateCountry = code)
+                                },
+                            )
+                        },
+                    )
+                    if (provider == DirectExitProvider.VPN_GATE) {
+                        PowRowDivider()
+                        PowPickerRow(
+                            icon = Icons.Outlined.Refresh,
+                            label = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
+                            sheetTitle = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
+                            subtitle = homeText(
+                                "On connection. Volunteer relays log connections.",
+                                "هنگام اتصال. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
+                            ),
+                            choices = PowEngineSettings.GATE_CACHE_CHOICES.map {
+                                PowMenuChoice(it.toString(), homeText("$it h", "$it ساعت"))
+                            },
+                            selectedId = settings.gateCacheHours.toString(),
+                            accent = accent,
+                            onSelect = { store.save(settings.copy(gateCacheHours = it.toInt())) },
+                        )
+                    }
+                }
                 PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,
@@ -1592,7 +1662,7 @@ private fun PowKeyCard(
     var fetching by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val fetchingLabel = homeText("Getting the key…", "در حال گرفتن کلید…")
-    val busyLabel = homeText("Disconnect PoW first.", "اول اتصال PoW را قطع کن.")
+    val busyLabel = homeText("Disconnect EoW first.", "اول اتصال خروجی روی وارپ را قطع کن.")
     val fetchedLabel = homeText("Key saved.", "کلید ذخیره شد.")
     val failedLabel = homeText("Key request failed.", "گرفتن کلید ناموفق بود.")
     val certAskingLabel = homeText("Getting a certificate…", "در حال گرفتن گواهی…")

@@ -11,6 +11,10 @@ import com.yosra.vpn.engine.DEFAULT_MASQUE_SNI
 import com.yosra.vpn.engine.normalizeSniHostname
 import com.yosra.vpn.engine.pow.PowRegions
 
+/**
+ * Legacy country-exit providers. Direct no longer runs any of them (they move to EoW);
+ * the enum and the stored fields below stay only so old settings/backups keep parsing.
+ */
 enum class DirectExitProvider(val id: String) {
     AUTOMATIC("automatic"), VPN_GATE("vpngate"), PSIPHON("psiphon"), RISEUP("riseup");
 
@@ -33,10 +37,11 @@ enum class DirectScanMode(val id: String, internal val startupTimeoutMs: Long) {
     }
 }
 
-/** Engine 4 connects directly to the original destination and preserves end-to-end TLS. */
+/** Engine 4 (Direct) connects straight to the original destination, only shaping SNI/ClientHello.
+ * No MASQUE/WireGuard carrier and no country exit: the public IP does not change. */
 data class DirectEngineSettings(
     val adaptiveClientHello: Boolean = true,
-    val wireGuardOverDirect: Boolean = true,
+    val wireGuardOverDirect: Boolean = false,
     val scanMode: DirectScanMode = DirectScanMode.BALANCED,
     val autoSelectDns: Boolean = true,
     val strictDns: Boolean = false,
@@ -69,16 +74,16 @@ data class DirectEngineSettings(
     val openRungCountry: String = "",
     val masqueH2Sni: String = DEFAULT_MASQUE_SNI,
 ) {
-    val requestedCountry: String get() = if (openRung) openRungCountry else when (exitProvider) {
-        DirectExitProvider.AUTOMATIC -> ""
-        DirectExitProvider.PSIPHON -> exitCountryCode
-        DirectExitProvider.RISEUP -> riseupCountry
-        DirectExitProvider.VPN_GATE -> gateCountry
-    }
+    /** Direct has no country exit, so no country is ever requested. */
+    val requestedCountry: String get() = ""
 
     fun validated(): DirectEngineSettings = copy(
         masqueH2Sni = normalizeSniHostname(masqueH2Sni) ?: DEFAULT_MASQUE_SNI,
-        wireGuardOverDirect = wireGuardOverDirect || exitProvider != DirectExitProvider.AUTOMATIC,
+        // Direct is carrier-free: legacy carrier/exit choices are neutralised on every read/save.
+        // The country fields themselves are kept (normalised) so EoW migration can still read them.
+        wireGuardOverDirect = false,
+        exitProvider = DirectExitProvider.AUTOMATIC,
+        openRung = false,
         riseupCountry = PowRegions.normalize(riseupCountry),
         openRungCountry = PowRegions.normalize(openRungCountry),
         gateCountry = PowRegions.normalize(gateCountry),

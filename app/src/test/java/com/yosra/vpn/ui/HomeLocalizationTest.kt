@@ -29,10 +29,10 @@ class HomeLocalizationTest {
 
     @Test
     fun sentencePeriodIsNotSwallowedByEnglish() {
-        val mixed = localizePersian("از اتصال بعدی Yosra PoW اعمال می‌شود.")
-        assertTrue(mixed.contains("\u2068Yosra PoW\u2069"))
+        val mixed = localizePersian("از اتصال بعدی Yosra EoW اعمال می‌شود.")
+        assertTrue(mixed.contains("\u2068Yosra EoW\u2069"))
         assertTrue(mixed.endsWith("."))
-        assertFalse(mixed.contains("\u2068Yosra PoW.\u2069"))
+        assertFalse(mixed.contains("\u2068Yosra EoW.\u2069"))
     }
 
     @Test

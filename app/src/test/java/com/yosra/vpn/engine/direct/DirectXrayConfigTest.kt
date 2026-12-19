@@ -21,13 +21,15 @@ class DirectXrayConfigTest {
         val resolver = AdaptiveDnsResolvers.QUAD9
         val config = JSONObject(DirectXrayConfig.build(
             DirectEngineSettings.DEFAULT, "127.0.0.1", 10808, 1280,
-            nativeTun = true, wireGuardSocksPort = 18432, sessionDns = resolver,
+            nativeTun = true, sessionDns = resolver,
         ))
         val dns = config.getJSONObject("dns")
         val servers = dns.getJSONArray("servers")
-        assertEquals(resolver.url, servers.getJSONObject(0).getString("address"))
-        assertEquals("dns-domestic", servers.getJSONObject(1).getString("tag"))
-        assertEquals(resolver.url, servers.getJSONObject(2).getString("address"))
+        // No carrier chain reorders DNS any more: the domestic resolver is
+        // scoped to Iranian domains, so the selected resolver is the first
+        // one that answers foreign domains.
+        assertEquals("dns-domestic", servers.getJSONObject(0).getString("tag"))
+        assertEquals(resolver.url, servers.getJSONObject(1).getString("address"))
         assertEquals("9.9.9.9", dns.getJSONObject("hosts").getJSONArray("dns.quad9.net").getString(0))
     }
 
@@ -133,59 +135,67 @@ class DirectXrayConfigTest {
         assertTrue(off.contains("geoip:private"))
     }
 
-    @Test fun wireGuardOnlyRoutesThroughAnEstablishedLocalChain() {
+    @Test fun legacyCarrierAndExitInputsNeverEmitAChainOutbound() {
         val defaults = DirectEngineSettings.DEFAULT
-        assertTrue(defaults.wireGuardOverDirect)
+        assertFalse(defaults.wireGuardOverDirect)
         assertEquals("", defaults.exitCountryCode)
         assertFalse(build(defaults).toString().contains(DirectXrayConfig.TAG_WIREGUARD))
-        val config = JSONObject(DirectXrayConfig.build(
-            defaults.copy(wireGuardOverDirect = true), "127.0.0.1", 10808, 1280,
-            nativeTun = true, wireGuardSocksPort = 18432,
-        ))
-        val outbounds = config.getJSONArray("outbounds")
-        val chain = (0 until outbounds.length()).map(outbounds::getJSONObject)
-            .single { it.getString("tag") == DirectXrayConfig.TAG_WIREGUARD }
-        val server = chain.getJSONObject("settings").getJSONArray("servers").getJSONObject(0)
-        assertEquals("127.0.0.1", server.getString("address"))
-        assertEquals(18432, server.getInt("port"))
-        val rules = config.getJSONObject("routing").getJSONArray("rules")
-        val destinations = (0 until rules.length()).map { rules.getJSONObject(it).optString("outboundTag") }
-        assertTrue(destinations.indexOf("dns-out") < destinations.indexOf(DirectXrayConfig.TAG_WIREGUARD))
-        assertTrue(destinations.indexOf(DirectXrayConfig.TAG_WIREGUARD) < destinations.lastIndexOf(DirectXrayConfig.TAG_UDP))
+        // Legacy carrier/exit inputs are accepted for source compatibility
+        // and ignored: the config is byte-identical to the plain Direct one.
+        val legacy = DirectXrayConfig.build(
+            defaults.copy(
+                wireGuardOverDirect = true, openRung = true,
+                exitProvider = DirectExitProvider.RISEUP, exitCountryCode = "de",
+            ),
+            "127.0.0.1", 10808, 1280,
+            nativeTun = true, wireGuardSocksPort = 18432, countryExit = true,
+        )
+        assertEquals(
+            DirectXrayConfig.build(defaults, "127.0.0.1", 10808, 1280, nativeTun = true),
+            legacy,
+        )
+        assertFalse(legacy.contains(DirectXrayConfig.TAG_WIREGUARD))
+        assertFalse(legacy.contains(DirectXrayConfig.TAG_OPENRUNG))
+        assertFalse(legacy.contains("18432"))
     }
 
-    @Test fun countryExitBlocksGeneralUdpBeforeTheTcpOnlyProxy() {
+    @Test fun legacyCountryExitDoesNotBlockGeneralUdpOrRequestACountry() {
         val settings = DirectEngineSettings.DEFAULT.copy(wireGuardOverDirect = true, exitCountryCode = " DE ")
+        // The country survives normalisation for EoW migration, but Direct
+        // itself never requests one.
         assertEquals("de", settings.validated().exitCountryCode)
+        assertEquals("", settings.validated().requestedCountry)
         val config = JSONObject(DirectXrayConfig.build(
             settings, "127.0.0.1", 10808, 1280, nativeTun = true,
             wireGuardSocksPort = 18432, countryExit = true,
         ))
         val rules = config.getJSONObject("routing").getJSONArray("rules")
         val routing = (0 until rules.length()).map(rules::getJSONObject)
-        val exit = routing.indexOfFirst {
-            it.optString("network") == "tcp,udp" && it.optString("outboundTag") == DirectXrayConfig.TAG_WIREGUARD
+        assertTrue(routing.none { it.optString("outboundTag") == DirectXrayConfig.TAG_WIREGUARD })
+        // General UDP goes straight out; only QUIC/UDP-443 stay blocked.
+        val generalUdp = routing.single {
+            it.optString("network") == "udp" && !it.has("port") && !it.has("protocol") && !it.has("domain") && !it.has("ip")
         }
-        assertEquals("udp", routing[exit - 1].getString("network"))
-        assertEquals("block", routing[exit - 1].getString("outboundTag"))
+        assertEquals(DirectXrayConfig.TAG_UDP, generalUdp.getString("outboundTag"))
     }
 
-    @Test fun chainedRouteKeepsYoutubeAndItsDnsInsideTheTunnel() {
+    @Test fun directRouteKeepsYoutubeAndItsDnsOnThePlainClientHelloPath() {
         val config = JSONObject(DirectXrayConfig.build(
             DirectEngineSettings.DEFAULT, "127.0.0.1", 10808, 1280,
-            nativeTun = true, wireGuardSocksPort = 18432,
+            nativeTun = true,
         ))
         val rules = config.getJSONObject("routing").getJSONArray("rules")
         val routing = (0 until rules.length()).map(rules::getJSONObject)
-        val video = routing.indexOfFirst { it.optJSONArray("domain")?.toString()?.contains("domain:googlevideo.com") == true }
-        val domestic = routing.indexOfFirst { it.optJSONArray("ip")?.optString(0) == "geoip:ir" }
-        assertTrue(video in 0 until domestic)
-        assertEquals(DirectXrayConfig.TAG_WIREGUARD, routing[video].getString("outboundTag"))
+        // No chained tunnel: no special video domain rule, and public DNS
+        // leaves through the plain Direct outbound, not a carrier.
+        assertTrue(routing.none {
+            it.optJSONArray("domain")?.toString()?.contains("domain:googlevideo.com") == true
+        })
         val publicDns = routing.single { it.optJSONArray("inboundTag")?.optString(0) == "dns-unfiltered" }
-        assertEquals(DirectXrayConfig.TAG_WIREGUARD, publicDns.getString("outboundTag"))
+        assertEquals(DirectXrayConfig.TAG_PLAIN, publicDns.getString("outboundTag"))
         val servers = config.getJSONObject("dns").getJSONArray("servers")
-        assertTrue(servers.getJSONObject(0).getJSONArray("domains").toString().contains("domain:googlevideo.com"))
-        assertFalse(servers.toString().contains("https+local://"))
-        assertFalse(config.has("burstObservatory"))
+        assertFalse(servers.toString().contains("domain:googlevideo.com"))
+        // The adaptive ClientHello observer still runs on the direct path.
+        assertTrue(config.has("burstObservatory"))
     }
 }

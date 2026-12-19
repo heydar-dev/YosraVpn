@@ -96,21 +96,23 @@ data class DirectStatus(
     val relayAttempt: Int = 0,
     val relayTotal: Int = 0,
 ) {
-    val exitLookupKey: String
-        get() = if (openRung) "openrung/$exitCountryCode" else if (usingWireGuard) exitCountryCode.lowercase().ifBlank { "warp" } else "direct"
+    /** Direct never changes the public IP, so the exit lookup is always the direct one. */
+    val exitLookupKey: String get() = "direct"
 }
 
 object DirectStatusStore {
     private val mutable = MutableStateFlow(DirectStatus())
     val status: StateFlow<DirectStatus> = mutable.asStateFlow()
 
+    // The carrier/exit parameters are legacy (kept for source compatibility) and always
+    // recorded as off: Direct is a plain SNI/ClientHello connection with no carrier.
     fun update(
         phase: DirectPhase,
         percent: Int,
         detail: String,
-        usingWireGuard: Boolean = false,
-        exitCountryCode: String = "",
-        openRung: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") usingWireGuard: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") exitCountryCode: String = "",
+        @Suppress("UNUSED_PARAMETER") openRung: Boolean = false,
     ) {
         mutable.update { previous ->
             previous.copy(
@@ -118,14 +120,18 @@ object DirectStatusStore {
                 progressPercent = percent.coerceIn(0, 100),
                 detail = detail,
                 startedAt = previous.startedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
-                openRung = openRung || (phase == DirectPhase.FAILED && previous.openRung),
-                usingWireGuard = usingWireGuard,
-                exitCountryCode = exitCountryCode,
+                openRung = false,
+                usingWireGuard = false,
+                exitCountryCode = "",
+                openDirectStep = null,
+                relayAttempt = 0,
+                relayTotal = 0,
                 lastActivePhase = if (phase == DirectPhase.FAILED) previous.lastActivePhase else phase,
             )
         }
     }
 
+    // Legacy OpenRung step reporting, retained for EoW; Direct never calls this.
     internal fun setOpenDirectStep(step: OpenDirectStep, attempt: Int = 0, total: Int = 0) {
         mutable.update {
             it.copy(

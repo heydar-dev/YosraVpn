@@ -12,6 +12,8 @@ internal data class PowLastConnect(
     val transport: String = "",
     val ip: String = "",
     val peer: String = "",
+    /** chain / riseup / vpngate / warp / psiphon; blank on records from before EoW exits. */
+    val exitMode: String = "",
     val throughPsiphon: Boolean = true,
 ) {
     fun describe(): String {
@@ -36,7 +38,14 @@ internal data class PowLastConnect(
             else -> ""
         }
         val head = listOf(name, transportLabel, ipLabel, peer).filter { it.isNotBlank() }.joinToString(" · ")
-        return head + if (throughPsiphon) " · Psiphon" else " · WARP"
+        val exit = when (exitMode) {
+            PowEngineSettings.EXIT_RISEUP -> "RiseupVPN"
+            PowEngineSettings.EXIT_VPNGATE -> "VPN Gate"
+            PowEngineSettings.EXIT_WARP -> "WARP"
+            PowEngineSettings.EXIT_CHAIN, PowEngineSettings.EXIT_PSIPHON -> "Psiphon"
+            else -> if (throughPsiphon) "Psiphon" else "WARP"
+        }
+        return "$head · $exit"
     }
 }
 
@@ -108,6 +117,33 @@ class PowEngineStore private constructor(context: Context) {
         }
     }
 
+    init {
+        if (!prefs.getBoolean(KEY_DIRECT_EXIT_MIGRATION, false)) {
+            // EoW takes over the Riseup / VPN Gate exits: carry the choice
+            // and countries the user already made in Direct across, once.
+            // Direct's own prefs are left untouched, so downgrading or
+            // switching back to Direct keeps its exit exactly as it was.
+            val direct = appContext.getSharedPreferences(DIRECT_PREFS, Context.MODE_PRIVATE)
+            val migrated = read().withLegacyDirectExit(
+                providerId = direct.getString("exitProvider", null),
+                legacyRiseupCountry = direct.getString("riseupCountry", "").orEmpty(),
+                legacyGateCountry = direct.getString("gateCountry", "").orEmpty(),
+                legacyGateCacheHours = direct.getInt(
+                    "gateCacheHours",
+                    PowEngineSettings.GATE_CACHE_DEFAULT_HOURS,
+                ),
+            )
+            prefs.edit()
+                .putString(KEY_EXIT_MODE, migrated.exitMode)
+                .putBoolean(KEY_CHAIN_PSIPHON, migrated.chainPsiphon)
+                .putString(KEY_RISEUP_COUNTRY, migrated.riseupCountry)
+                .putString(KEY_GATE_COUNTRY, migrated.gateCountry)
+                .putInt(KEY_GATE_CACHE_HOURS, migrated.gateCacheHours)
+                .putBoolean(KEY_DIRECT_EXIT_MIGRATION, true)
+                .apply()
+        }
+    }
+
     private val mutableSettings = MutableStateFlow(read())
     val settings: StateFlow<PowEngineSettings> = mutableSettings.asStateFlow()
 
@@ -134,6 +170,9 @@ class PowEngineStore private constructor(context: Context) {
             .putBoolean(KEY_SAVED_IPS_ONLY, validated.savedIpsOnly)
             .putBoolean(KEY_CHAIN_PSIPHON, validated.chainPsiphon)
             .putString(KEY_EXIT_MODE, validated.exitMode)
+            .putString(KEY_RISEUP_COUNTRY, validated.riseupCountry)
+            .putString(KEY_GATE_COUNTRY, validated.gateCountry)
+            .putInt(KEY_GATE_CACHE_HOURS, validated.gateCacheHours)
             .putString(KEY_FETCH, validated.keyFetch)
             .putBoolean(KEY_PSIPHON_POOL, validated.psiphonTunnelPool)
             .putBoolean(KEY_QUIC_TUNED, validated.quicTuned)
@@ -229,7 +268,13 @@ class PowEngineStore private constructor(context: Context) {
         prefs.edit().putString(KEY_AVAILABLE_REGIONS, clean.joinToString(",")).apply()
     }
 
-    internal fun saveLastConnect(protocol: String, transport: String, ip: String, throughPsiphon: Boolean) {
+    internal fun saveLastConnect(
+        protocol: String,
+        transport: String,
+        ip: String,
+        throughPsiphon: Boolean,
+        exitMode: String = "",
+    ) {
         val clean = protocol.trim().lowercase()
         if (clean.isEmpty()) return
         val paths = learnedPaths()
@@ -243,9 +288,17 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_LAST_TRANSPORT, transport.trim().lowercase())
             .putString(KEY_LAST_IP, ip.trim().lowercase())
             .putBoolean(KEY_LAST_PSIPHON, throughPsiphon)
+            .putString(KEY_LAST_EXIT_MODE, exitMode.trim().lowercase())
             .putString(KEY_LAST_PEER, peer)
             .apply()
-        mutableLastConnect.value = PowLastConnect(clean, transport.trim().lowercase(), ip.trim().lowercase(), peer, throughPsiphon)
+        mutableLastConnect.value = PowLastConnect(
+            clean,
+            transport.trim().lowercase(),
+            ip.trim().lowercase(),
+            peer,
+            exitMode.trim().lowercase(),
+            throughPsiphon,
+        )
     }
 
     internal fun learnedPaths(): PowLearnedPathSnapshot = PowPathMemory.snapshot(appContext, prefs)
@@ -266,6 +319,9 @@ class PowEngineStore private constructor(context: Context) {
         // Migration: no exit_mode yet -> derive from the old chain/WARP boolean.
         exitMode = prefs.getString(KEY_EXIT_MODE, null)
             ?: if (prefs.getBoolean(KEY_CHAIN_PSIPHON, true)) PowEngineSettings.EXIT_CHAIN else PowEngineSettings.EXIT_WARP,
+        riseupCountry = prefs.getString(KEY_RISEUP_COUNTRY, "").orEmpty(),
+        gateCountry = prefs.getString(KEY_GATE_COUNTRY, "").orEmpty(),
+        gateCacheHours = prefs.getInt(KEY_GATE_CACHE_HOURS, PowEngineSettings.GATE_CACHE_DEFAULT_HOURS),
         keyFetch = prefs.getString(KEY_FETCH, PowCoreConfig.KEY_AUTO).orEmpty(),
         psiphonTunnelPool = prefs.getBoolean(KEY_PSIPHON_POOL, false),
         quicTuned = prefs.getBoolean(KEY_QUIC_TUNED, false),
@@ -308,6 +364,7 @@ class PowEngineStore private constructor(context: Context) {
                 transport = prefs.getString(KEY_LAST_TRANSPORT, "").orEmpty(),
                 ip = prefs.getString(KEY_LAST_IP, "").orEmpty(),
                 peer = prefs.getString(KEY_LAST_PEER, "").orEmpty(),
+                exitMode = prefs.getString(KEY_LAST_EXIT_MODE, "").orEmpty(),
                 throughPsiphon = prefs.getBoolean(KEY_LAST_PSIPHON, true),
             )
         }
@@ -332,6 +389,12 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_SAVED_IPS_ONLY = "saved_ips_only"
         private const val KEY_CHAIN_PSIPHON = "chain_psiphon"
         private const val KEY_EXIT_MODE = "exit_mode"
+        private const val KEY_RISEUP_COUNTRY = "riseup_country"
+        private const val KEY_GATE_COUNTRY = "gate_country"
+        private const val KEY_GATE_CACHE_HOURS = "gate_cache_hours"
+        private const val KEY_DIRECT_EXIT_MIGRATION = "direct_exit_to_eow_v1"
+        /** Direct's prefs file, read once for the exit migration above. */
+        private const val DIRECT_PREFS = "engine_direct_v2"
         private const val KEY_FETCH = "key_fetch"
         private const val KEY_PSIPHON_POOL = "psiphon_tunnel_pool"
         private const val KEY_QUIC_TUNED = "quic_tuned"
@@ -366,6 +429,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"
         private const val KEY_LAST_PSIPHON = "last_connect_psiphon"
+        private const val KEY_LAST_EXIT_MODE = "last_connect_exit_mode"
         private const val KEY_LAST_PEER = "last_connect_peer"
         private const val KEY_H2_QUALITY_MIGRATION = "h2_fragment_off_for_quality"
         private const val KEY_CONNECT_FIRST_MIGRATION = "connect_first_outer_v1"

@@ -309,7 +309,7 @@ internal fun ConnectProgressOverlay(
         }
         val engineName = when (engine) {
             ConnectOverlayEngine.TOR -> "Tor"
-            ConnectOverlayEngine.POW -> "Yosra PoW"
+            ConnectOverlayEngine.POW -> "Yosra EoW"
             ConnectOverlayEngine.DIRECT -> "Yosra Direct"
             ConnectOverlayEngine.GENERIC -> if (data.bootstrapping) "Auto" else ""
         }

@@ -31,13 +31,24 @@ class RiseupDirectoryTest {
         }
     }
 
-    @Test fun countriesAreIndependentAcrossProviders() {
-        val settings = DirectEngineSettings.DEFAULT.copy(openRung = false, exitProvider = DirectExitProvider.RISEUP, riseupCountry = "FR",
-            exitCountryCode = "fi", gateCountry = "jp", wireGuardOverDirect = false).validated()
-        assertEquals("fr", settings.requestedCountry)
-        assertTrue(settings.wireGuardOverDirect)
-        assertEquals("jp", settings.copy(exitProvider = DirectExitProvider.VPN_GATE).requestedCountry)
-        assertEquals("fi", settings.copy(exitProvider = DirectExitProvider.PSIPHON).requestedCountry)
-        assertEquals("", settings.copy(exitProvider = DirectExitProvider.AUTOMATIC).requestedCountry)
+    @Test fun legacyProviderCountriesAreNeutralisedInDirectButKeptForEowMigration() {
+        // Riseup/VPN Gate/Psiphon exits live in EoW now: Direct neutralises
+        // the provider and carrier flags and never requests a country, while
+        // each provider's country stays normalised for the EoW migration.
+        val settings = DirectEngineSettings.DEFAULT.copy(openRung = true, exitProvider = DirectExitProvider.RISEUP, riseupCountry = "FR",
+            exitCountryCode = "fi", gateCountry = "jp", wireGuardOverDirect = true).validated()
+        assertFalse(settings.wireGuardOverDirect)
+        assertFalse(settings.openRung)
+        assertEquals(DirectExitProvider.AUTOMATIC, settings.exitProvider)
+        assertEquals("", settings.requestedCountry)
+        assertEquals("fr", settings.riseupCountry)
+        assertEquals("jp", settings.gateCountry)
+        assertEquals("fi", settings.exitCountryCode)
+        for (provider in DirectExitProvider.entries) {
+            val copy = settings.copy(exitProvider = provider, wireGuardOverDirect = true).validated()
+            assertEquals(provider.name, DirectExitProvider.AUTOMATIC, copy.exitProvider)
+            assertFalse(copy.wireGuardOverDirect)
+            assertEquals("", copy.requestedCountry)
+        }
     }
 }

@@ -646,42 +646,28 @@ fun MainScreen(
                 },
                 onDismissRequest = { homeTorCountriesVisible = false },
             )
-            val directStore = remember(context) { DirectEngineStore.get(context) }
-            val directSettings by directStore.settings.collectAsStateWithLifecycle()
-            val directStatus by com.yosra.vpn.engine.direct.DirectStatusStore.status.collectAsStateWithLifecycle()
-            val directExitActive = if (directSettings.openRung) {
-                directStatus.openRung && (directSettings.openRungCountry.isEmpty() ||
-                    directStatus.exitCountryCode.equals(directSettings.openRungCountry, ignoreCase = true))
-            } else directStatus.usingWireGuard &&
-                directStatus.exitCountryCode.equals(directSettings.requestedCountry, ignoreCase = true)
             HomePowCountryDialog(
-                visible = homePowCountriesVisible && (engineMode.isPow || engineMode.isDirect),
-                selectedCode = if (engineMode.isDirect) directSettings.requestedCountry else powSettings.exitCountryCode,
-                connected = state == ConnectionState.CONNECTED && (!engineMode.isDirect || directExitActive),
+                visible = homePowCountriesVisible && engineMode.isPow,
+                selectedCode = powSettings.requestedExitCountry,
+                connected = state == ConnectionState.CONNECTED,
                 onSelect = { code ->
-                    if (engineMode.isDirect) {
-                        VpnController.selectDirectExit(context, code)
-                    } else {
-                        val next = powEngineStore.snapshot().copy(exitCountryCode = code)
-                        if (next.exitCountryCode != powSettings.exitCountryCode) {
-                            powEngineStore.save(next)
-                            VpnController.applyPowExit(context)
-                        }
+                    val cur = powEngineStore.snapshot()
+                    val next = when (cur.exitMode) {
+                        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP -> cur.copy(riseupCountry = code)
+                        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_VPNGATE -> cur.copy(gateCountry = code)
+                        else -> cur.copy(exitCountryCode = code)
+                    }
+                    if (next != cur) {
+                        powEngineStore.save(next)
+                        VpnController.applyPowExit(context)
                     }
                     homePowCountriesVisible = false
                 },
-                onManage = if (engineMode.isDirect) {
-                    { homePowCountriesVisible = false; selectedDestination = DrawerDestination.DIRECT_SETTINGS }
-                } else {
-                    {
-                        homePowCountriesVisible = false
-                        selectedDestination = DrawerDestination.CONFIGS
-                    }
+                onManage = {
+                    homePowCountriesVisible = false
+                    selectedDestination = DrawerDestination.CONFIGS
                 },
                 onDismissRequest = { homePowCountriesVisible = false },
-                direct = engineMode.isDirect,
-                directProvider = directSettings.exitProvider,
-                openRung = engineMode.isDirect && directSettings.openRung,
             )
             if (updateDialogVisible) {
                 AppUpdateDialog(

@@ -158,7 +158,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.BATTERY, "Battery Management", Icons.Outlined.BatteryChargingFull))
     add(DrawerItem(DrawerDestination.SETTINGS, "General settings", Icons.Outlined.Settings))
     when {
-        mode.isPow -> add(DrawerItem(DrawerDestination.POW_SETTINGS, "PoW settings", Icons.Outlined.Tune))
+        mode.isPow -> add(DrawerItem(DrawerDestination.POW_SETTINGS, "EoW settings", Icons.Outlined.Tune))
         mode.isTor -> add(DrawerItem(DrawerDestination.TOR_SETTINGS, "Tor settings", Icons.Outlined.Tune))
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
@@ -498,7 +498,7 @@ private fun DrawerNavItem(
                         DrawerDestination.BATTERY -> "مدیریت مصرف باتری"
                         DrawerDestination.SETTINGS -> "تنظیمات کلی"
                         DrawerDestination.ADVANCED_SETTINGS -> "تنظیمات Xray"
-                        DrawerDestination.POW_SETTINGS -> "تنظیمات PoW"
+                        DrawerDestination.POW_SETTINGS -> "تنظیمات EoW"
                         DrawerDestination.TOR_SETTINGS -> "تنظیمات Tor"
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
                         DrawerDestination.SUPPORT -> "پشتیبانی"

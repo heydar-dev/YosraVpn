@@ -147,7 +147,7 @@
                         android:layout_height="match_parent"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
-                        android:text="PoW"
+                        android:text="EoW"
                         android:textColor="#FF8A99AD"
                         android:textSize="10sp" />
                 </FrameLayout>
