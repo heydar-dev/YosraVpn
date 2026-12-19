@@ -49,7 +49,14 @@ internal fun homeLocalizedTextStyle(base: TextStyle = LocalTextStyle.current): T
     )
 }
 
-internal fun homeLtr(value: String): String = "$LRI$value$PDI"
+/**
+ * Isolate an LTR value (IP, port, English term) inside Persian text.
+ * If the value itself contains Persian it is a Persian sentence, not an LTR
+ * island: localizing it keeps its English terms in place instead of forcing
+ * the whole sentence into an LTR isolate, which scrambled word order.
+ */
+internal fun homeLtr(value: String): String =
+    if (value.any { it in '\u0600'..'\u06FF' }) localizePersian(value) else "$LRI$value$PDI"
 
 /**
  * The Persian UI font draws Persian digits. Inside left-to-right isolated runs
@@ -106,7 +113,13 @@ internal fun isolateUnwrappedLtrRuns(text: String): String {
                 index++
             }
             else -> {
-                if (explicitIsolationDepth == 0 && char.isAsciiLetterOrDigit()) {
+                // A leading + or - belongs to the number after it (+98, -5 dB);
+                // left outside the isolate it flips to the wrong side in RTL.
+                val signedStart = explicitIsolationDepth == 0 &&
+                    (char == '+' || char == '-') &&
+                    index + 1 < text.length && text[index + 1].isAsciiLetterOrDigit() &&
+                    (index == 0 || text[index - 1] == ' ' || text[index - 1] == '(')
+                if (explicitIsolationDepth == 0 && (char.isAsciiLetterOrDigit() || signedStart)) {
                     val start = index
                     index++
                     while (index < text.length) {
@@ -115,9 +128,37 @@ internal fun isolateUnwrappedLtrRuns(text: String): String {
                             index++
                             continue
                         }
+                        // Internal separators keep one value one island:
+                        // 162.159.198.1:1701, example.com, 12.4, 1,000, 10:30.
+                        // Splitting at '.' or ':' let RTL reorder the pieces.
+                        if ((next == '.' || next == ':' || next == ',') &&
+                            index + 1 < text.length && text[index + 1].isAsciiLetterOrDigit()
+                        ) {
+                            index++
+                            continue
+                        }
+                        // IPv6 literal port: [2606:4700::1]:443
+                        if (next == ']' && index + 2 < text.length &&
+                            text[index + 1] == ':' && text[index + 2].isAsciiLetterOrDigit()
+                        ) {
+                            index += 2
+                            continue
+                        }
                         if (next == ' ') {
                             var lookAhead = index + 1
                             while (lookAhead < text.length && text[lookAhead] == ' ') lookAhead++
+                            // "GitHub / jsDelivr" is one LTR phrase, not two
+                            // islands with a loose slash between them.
+                            if (lookAhead + 1 < text.length && text[lookAhead] == '/' &&
+                                text[lookAhead + 1] == ' '
+                            ) {
+                                var afterSlash = lookAhead + 2
+                                while (afterSlash < text.length && text[afterSlash] == ' ') afterSlash++
+                                if (afterSlash < text.length && text[afterSlash].isAsciiLetterOrDigit()) {
+                                    index = afterSlash
+                                    continue
+                                }
+                            }
                             if (lookAhead < text.length && text[lookAhead].isAsciiLetterOrDigit()) {
                                 index = lookAhead
                                 continue
@@ -125,7 +166,13 @@ internal fun isolateUnwrappedLtrRuns(text: String): String {
                         }
                         break
                     }
-                    output.append(LRI).append(text, start, index).append(PDI)
+                    // Trailing technical punctuation is sentence punctuation,
+                    // not part of the value (e.g. the % in "50%." stays, a
+                    // final '-' or '/' does not).
+                    var end = index
+                    while (end > start + 1 && text[end - 1] in "-/+'\"") end--
+                    output.append(LRI).append(text, start, end).append(PDI)
+                    if (end < index) output.append(text, end, index)
                 } else {
                     output.append(char)
                     index++

@@ -322,7 +322,7 @@ class PowConnectionCoordinator(
                         "Dropped $expired stale WARP endpoint cache(s) so the next hop can be measured again",
                     )
                 }
-                PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra EoW (Exit over WARP) · شروع خروجی روی وارپ")
+                PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra EoW")
                 val ipv6State = NetworkIpv6.state(appContext)
                 PowStatusStore.note(
                     "Network IPv6 " + when (ipv6State) {
@@ -1391,16 +1391,14 @@ class PowConnectionCoordinator(
     private fun gateExitLabel(): String =
         if (currentSettings.exitMode == PowEngineSettings.EXIT_RISEUP) "RiseupVPN" else "VPN Gate"
 
-    private fun gateExitLabelFa(): String =
-        if (currentSettings.exitMode == PowEngineSettings.EXIT_RISEUP) "رایزآپ" else "VPN Gate"
-
-    /** " (Netherlands / هلند)" for a country code, or the automatic wording. */
+    /** " (Netherlands)" for a country code, or the automatic wording.
+     *  Canonical English only; the UI renders it in the chosen language. */
     private fun gateCountrySuffix(code: String): String {
         val clean = PowRegions.normalize(code)
         return if (clean.isEmpty()) {
-            " (automatic country / کشور خودکار)"
+            " (automatic country)"
         } else {
-            " (${PowRegions.name(clean)} / ${PowRegions.name(clean, Locale("fa"))})"
+            " (${PowRegions.name(clean)})"
         }
     }
 
@@ -1431,8 +1429,7 @@ class PowConnectionCoordinator(
         PowStatusStore.update(
             PowPhase.INNER,
             55,
-            "Starting ${gateExitLabel()} exit over WARP${gateCountrySuffix(country)}" +
-                " · شروع خروجی ${gateExitLabelFa()} روی وارپ",
+            "Starting ${gateExitLabel()} exit over WARP${gateCountrySuffix(country)}",
         )
         AppLogRepository.info(
             LogSource.POW,
@@ -1456,8 +1453,7 @@ class PowConnectionCoordinator(
                 PowPhase.INNER,
                 80,
                 "${gateExitLabel()} exit verified: requested" +
-                    gateCountrySuffix(country) + ", actual" + gateCountrySuffix(observed) +
-                    " · خروجی ${gateExitLabelFa()} تأیید شد",
+                    gateCountrySuffix(country) + ", actual" + gateCountrySuffix(observed),
                 exitRegion = observed.uppercase(Locale.US),
             )
             PowStatusStore.note(
@@ -1560,7 +1556,7 @@ class PowConnectionCoordinator(
             measure = {
                 coroutineContext.ensureActive()
                 if (stopRequested.get()) throw CancellationException("Session stopped")
-                PowStatusStore.update(PowPhase.INNER, 75, "سنجش سرعت دانلود پیش از اتصال")
+                PowStatusStore.update(PowPhase.INNER, 75, "Measuring download speed before connecting")
                 PowStartupDownloadProbe.measure(socksPort, diagnostic = {
                     AppLogRepository.debug(LogSource.POW, "Startup download probe: $it")
                 })
@@ -1798,7 +1794,7 @@ class PowConnectionCoordinator(
             )
             PowStatusStore.note(
                 "Psiphon country ${PowRegions.name(regionPhaseTried)} not connected yet; " +
-                    "retrying same country · تلاش دوباره در همان کشور انتخابی",
+                    "retrying same country",
                 true,
             )
             if (!retuning.get()) {

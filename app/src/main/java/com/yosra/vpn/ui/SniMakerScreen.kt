@@ -1450,4 +1450,4 @@ private fun makerCheckboxColors() = CheckboxDefaults.colors(
     checkmarkColor = Color.White,
 )
 
-private fun makerLtr(value: String): String = "\u2066$value\u2069"
+private fun makerLtr(value: String): String = homeLtr(value)

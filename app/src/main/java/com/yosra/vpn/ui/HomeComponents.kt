@@ -1605,7 +1605,7 @@ private fun PowStepLine(row: PowStepRow, persian: Boolean, font: androidx.compos
             )
             if (row.detail.isNotBlank()) {
                 Text(
-                    text = homeLtr(row.detail),
+                    text = homeLatinDigits(if (persian) localizePersian(row.detail) else row.detail),
                     color = if (row.state == PowStepState.FAILED) {
                         YosraColors.ErrorRed.copy(alpha = 0.8f)
                     } else {
@@ -1717,6 +1717,14 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("Network handover") -> PowStepCopy("Network handover", "path carries nothing")
             text.startsWith("Chained exit: raising") -> PowStepCopy("Chained exit", "raising WARP entry")
             text.startsWith("Chained exit: WARP entry up") -> PowStepCopy("Chained exit", "testing exit inside tunnel")
+            text.startsWith("Starting RiseupVPN exit") || text.startsWith("Starting VPN Gate exit") ->
+                PowStepCopy(text.substringBefore(" over WARP") + " over WARP", text.substringAfter("over WARP").trim().trim('(', ')'))
+            text.contains("exit verified:") ->
+                PowStepCopy(text.substringBefore(" exit verified") + " exit verified", text.substringAfter("exit verified:").trim())
+            text.startsWith("Exit country requested") -> PowStepCopy("Exit country", text.removePrefix("Exit country ").trim())
+            text.startsWith("Psiphon country") && "retrying same country" in text ->
+                PowStepCopy("Psiphon country not connected yet", "retrying same country")
+            text.startsWith("Measuring download speed") -> PowStepCopy("Measuring download speed")
             else -> PowStepCopy(text)
         }
     }
@@ -1809,6 +1817,25 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Network handover") -> PowStepCopy("جابه‌جایی شبکه", "مسیر داده رد نمی‌کند؛ بررسی چرخش حامل")
         text.startsWith("Chained exit: raising") -> PowStepCopy("خروجی زنجیره‌ای", "بالا آوردن ورودی WARP")
         text.startsWith("Chained exit: WARP entry up") -> PowStepCopy("خروجی زنجیره‌ای", "تست خروجی از داخل تونل")
+        text.startsWith("Starting RiseupVPN exit") ->
+            PowStepCopy("شروع خروجی RiseupVPN روی وارپ", text.substringAfter("over WARP").trim().trim('(', ')'))
+        text.startsWith("Starting VPN Gate exit") ->
+            PowStepCopy("شروع خروجی VPN Gate روی وارپ", text.substringAfter("over WARP").trim().trim('(', ')'))
+        text.contains("exit verified:") -> PowStepCopy(
+            "خروجی " + text.substringBefore(" exit verified") + " تأیید شد",
+            text.substringAfter("exit verified:").trim()
+                .replace("requested", "درخواستی").replace("actual", "واقعی")
+                .replace("automatic country", "کشور خودکار"),
+        )
+        text.startsWith("Exit country requested") -> PowStepCopy(
+            "کشور خروجی",
+            text.removePrefix("Exit country ").trim()
+                .replace("requested", "درخواستی").replace("actual", "واقعی")
+                .replace("automatic country", "کشور خودکار"),
+        )
+        text.startsWith("Psiphon country") && "retrying same country" in text ->
+            PowStepCopy("سایفون هنوز در کشور انتخابی وصل نشده", "تلاش دوباره در همان کشور")
+        text.startsWith("Measuring download speed") -> PowStepCopy("سنجش سرعت دانلود پیش از اتصال")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
     }
 }

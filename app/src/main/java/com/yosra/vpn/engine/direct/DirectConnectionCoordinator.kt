@@ -84,7 +84,6 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         AppLogRepository.info(
             LogSource.XRAY,
             "Direct session: direct SNI/ClientHello, no carrier " +
-                "(اتصال مستقیم · دست‌کاری SNI/ClientHello · بدون حامل) " +
                 "scan=${settings.scanMode.id} auto_dns=${settings.autoSelectDns} " +
                 "mode=${if (proxyMode) "proxy" else "vpn"} mtu=${s.tunMtu}",
         )

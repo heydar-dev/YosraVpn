@@ -485,7 +485,7 @@ private fun localizedUpdateMessage(message: String): String {
     }
 }
 
-private fun supportLtr(value: String): String = "\u2066$value\u2069"
+private fun supportLtr(value: String): String = homeLtr(value)
 
 internal fun openExternalLink(context: Context, url: String) {
     runCatching {

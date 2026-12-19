@@ -73,7 +73,7 @@ import com.yosra.vpn.vpn.InstalledVpnApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private fun bypassLtr(value: String): String = "\u2066$value\u2069"
+private fun bypassLtr(value: String): String = homeLtr(value)
 
 private data class RoutingModeUi(
     val mode: AppRoutingMode,

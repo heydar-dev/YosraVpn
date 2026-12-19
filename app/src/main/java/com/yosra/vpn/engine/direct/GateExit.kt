@@ -97,8 +97,8 @@ internal fun filterGateRelays(rows: List<GateRelay>, country: String, label: Str
     if (country.isBlank()) return rows
     val matched = rows.filter { it.country.equals(country, true) }
     check(matched.isNotEmpty()) {
-        "$label: no server in requested country ${country.uppercase()} " +
-            "(سروری در کشور انتخابی نیست); not connecting via another country"
+        "$label: no server in requested country ${country.uppercase()}; " +
+            "not connecting via another country"
     }
     return matched
 }

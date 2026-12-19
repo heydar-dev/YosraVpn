@@ -117,7 +117,7 @@ private const val LTR_ISOLATE = '\u2066'
 private const val POP_DIRECTIONAL_ISOLATE = '\u2069'
 private const val WORD_JOINER = '\u2060'
 
-private fun ltr(value: String): String = "$LTR_ISOLATE$value$POP_DIRECTIONAL_ISOLATE"
+private fun ltr(value: String): String = homeLtr(value)
 private fun String.withNonBreakingHalfSpaces(): String =
     replace("\u200C", "$WORD_JOINER\u200C$WORD_JOINER")
 

@@ -125,7 +125,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private fun configLtr(value: String): String = "\u2066$value\u2069"
+private fun configLtr(value: String): String = homeLtr(value)
 
 internal fun showConfigsPhoneImport(wideShell: Boolean): Boolean = wideShell
 

@@ -51,6 +51,27 @@ class HomeLocalizationTest {
     }
 
     @Test
+    fun ipPortAndVersionStayOneIsland() {
+        // Splitting at '.' or ':' let RTL reorder the pieces of an address.
+        assertTrue(localizePersian("آدرس 162.159.198.1:1701 جواب نداد")
+            .contains("\u2068162.159.198.1:1701\u2069"))
+        assertTrue(localizePersian("نسخه 2.1.5 آماده است").contains("\u20682.1.5\u2069"))
+        assertTrue(localizePersian("سرعت 12.4 MB/s بود").contains("\u206812.4 MB/s\u2069"))
+        assertTrue(localizePersian("دامنه example.com باز نشد").contains("\u2068example.com\u2069"))
+        assertTrue(localizePersian("از GitHub / jsDelivr گرفته شد")
+            .contains("\u2068GitHub / jsDelivr\u2069"))
+        assertTrue(localizePersian("کد +98 است").contains("\u2068+98\u2069"))
+    }
+
+    @Test
+    fun homeLtrLocalizesPersianSentenceInsteadOfForcingLtr() {
+        val mixed = homeLtr("خروجی RiseupVPN تأیید شد")
+        assertFalse(mixed.startsWith("\u2068"))
+        assertTrue(mixed.contains("\u2068RiseupVPN\u2069"))
+        assertEquals("\u2068127.0.0.1:1820\u2069", homeLtr("127.0.0.1:1820"))
+    }
+
+    @Test
     fun preservesPersianSuffixAndExplicitTechnicalGroup() {
         assertEquals("\u200F\u2068HEV\u2069 (پایدار)", localizePersian("HEV (پایدار)"))
         assertEquals("\u200Fحالت \u2068TUN (VPN)\u2069", localizePersian("حالت ${homeLtr("TUN (VPN)")}"))
