@@ -34,13 +34,14 @@ jobs:
         # Text sources live in the repository as normal files. Large binary
         # dependencies (native .so libraries and .aar files, ~320 MB) are
         # carried in the split archive under source-parts/ and restored here;
-        # see BINARIES.md.
+        # see BINARIES.md. -n: never overwrite files already in the repo,
+        # so newer text resources/assets in Git win over the old archive.
         run: |
           echo "SRC_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           if [ -d source-parts ]; then
             cat source-parts/YosraVpn-source.zip.part* > YosraVpn-source.zip
             sha256sum -c source-parts/YosraVpn-source.zip.sha256
-            unzip -q -o YosraVpn-source.zip \
+            unzip -q -n YosraVpn-source.zip \
               'app/src/main/jniLibs/*' 'app/libs/*' 'core/android-libs/*' 'icon.png' \
               'app/src/main/res/*' 'app/src/main/assets/*'
             rm YosraVpn-source.zip
@@ -91,18 +92,6 @@ jobs:
             done
             exit "$status"
           fi
-
-      - name: Build Yosra Pow native core (libyosra.so)
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo install cargo-ndk --locked
-          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            rm -f "app/src/main/jniLibs/$abi/libyosra.so"
-            ANDROID_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}" bash core/build-android.sh -Abi "$abi" -Core Pow
-            test -s "app/src/main/jniLibs/$abi/libyosra.so"
-          done
 
       - name: Free disk/memory before Gradle
         # PT sources + Go build cache + source-parts are no longer needed;
