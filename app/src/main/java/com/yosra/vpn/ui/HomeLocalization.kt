@@ -34,6 +34,10 @@ private const val PDI = '\u2069'
 internal fun homeText(english: String, persian: String): String =
     if (LocalHomePersian.current) localizePersian(persian) else english
 
+/** Non-composable variant for use inside coroutines, with the language captured beforehand. */
+internal fun homeTextFor(persian: Boolean, english: String, persianText: String): String =
+    if (persian) localizePersian(persianText) else english
+
 @Composable
 internal fun homeLocalizedFont(): FontFamily? =
     if (LocalHomePersian.current) VazirmatnUiFd else null

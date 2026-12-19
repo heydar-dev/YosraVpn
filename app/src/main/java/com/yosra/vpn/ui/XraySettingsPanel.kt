@@ -99,6 +99,7 @@ private fun XraySettingsPanel() {
     var refreshingCountries by remember { mutableStateOf(false) }
     var countryRefreshResult by remember { mutableStateOf<String?>(null) }
     val countryScope = rememberCoroutineScope()
+    val persian = LocalHomePersian.current
     val powSettings by powStore.settings.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { store.snapshot() }
     val accent = YosraColors.DisconnectedBlue
@@ -320,11 +321,11 @@ PowSwitchRow(
                             }
                             countryCounts = autoStore.countryCounts()
                             countryRefreshResult = result.fold(
-                                onSuccess = { r -> homeText(
+                                onSuccess = { r -> homeTextFor(persian,
                                     "Updated · ${countryCounts.size} countries · ${r.newUris.size} new servers queued for testing",
                                     "به‌روز شد · ${countryCounts.size} کشور · ${r.newUris.size} سرور جدید وارد صف تست شد",
                                 ) },
-                                onFailure = { homeText("Update failed; keeping the current list.", "به‌روزرسانی نشد؛ لیست فعلی می‌ماند.") },
+                                onFailure = { homeTextFor(persian, "Update failed; keeping the current list.", "به‌روزرسانی نشد؛ لیست فعلی می‌ماند.") },
                             )
                             refreshingCountries = false
                         }

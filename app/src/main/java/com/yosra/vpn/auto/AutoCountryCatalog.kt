@@ -122,7 +122,7 @@ object AutoCountryCatalog {
         // Longest country name first so "United States" wins over a shorter overlap.
         namesByLength.firstOrNull { (name, _) ->
             name.length >= 3 && lower.contains(name)
-        }?.let { return it.value }
+        }?.let { return it.second }
         // Explicit delimited code, e.g. [DE], -NL-, |FR|, DE-1. Uppercase only, to avoid
         // matching ordinary two-letter words in labels.
         Regex("""(?<![A-Za-z])([A-Z]{2})(?![A-Za-z])""").findAll(label).forEach { m ->

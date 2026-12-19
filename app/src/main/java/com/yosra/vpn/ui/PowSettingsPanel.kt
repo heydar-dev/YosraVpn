@@ -460,10 +460,10 @@ private fun PowSettingsPanel() {
                         countryScope.launch {
                             val riseupOk = RiseupDirectory.refreshCountries(context)
                             val gateOk = GateDirectory.refreshCountries(context)
-                            countryRefreshResult = if (riseupOk || gateOk) homeText(
+                            countryRefreshResult = if (riseupOk || gateOk) homeTextFor(persian,
                                 "Updated · Riseup ${RiseupDirectory.countries.value.size} countries · VPN Gate ${GateDirectory.countries.value.size} countries",
                                 "به‌روز شد · Riseup ${RiseupDirectory.countries.value.size} کشور · VPN Gate ${GateDirectory.countries.value.size} کشور",
-                            ) else homeText(
+                            ) else homeTextFor(persian,
                                 "Update failed; keeping the bundled list.",
                                 "به‌روزرسانی نشد؛ لیست داخل اپ می‌ماند.",
                             )
