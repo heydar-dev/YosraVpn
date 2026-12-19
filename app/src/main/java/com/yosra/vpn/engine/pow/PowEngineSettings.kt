@@ -104,6 +104,14 @@ data class PowEngineSettings(
         else -> ""
     }
 
+    /** Set the country of the currently chosen exit (never another exit's). */
+    fun withRequestedExitCountry(code: String): PowEngineSettings = when (exitMode) {
+        EXIT_RISEUP -> copy(riseupCountry = code)
+        EXIT_VPNGATE -> copy(gateCountry = code)
+        EXIT_CHAIN, EXIT_PSIPHON -> copy(exitCountryCode = code)
+        else -> this
+    }.validated()
+
     fun validated(): PowEngineSettings = validatedRaw().let {
         it.copy(chainPsiphon = it.exitMode == EXIT_CHAIN || it.exitMode == EXIT_PSIPHON)
     }

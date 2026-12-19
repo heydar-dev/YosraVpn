@@ -33,7 +33,7 @@ internal object GpsSpoofTarget {
             engine = engine,
             profileCountry = ProfileStore(app).selectedProfile().country.countryCode,
             torExit = TorEngineStore.get(app).snapshot().exitCountryCode,
-            powExit = PowEngineStore.get(app).snapshot().exitCountryCode,
+            powExit = PowEngineStore.get(app).snapshot().requestedExitCountry,
             exitIpCountry = ExitIpInfoRepository.get(app).state.value.info?.countryCode,
         )
     }

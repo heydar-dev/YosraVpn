@@ -174,9 +174,9 @@ object PowCoreConfig {
         }
         val scan = normalizeScanMode(scanMode)
         val (masque, wireguard, gool) = when (scan) {
-            SCAN_TURBO -> Triple(90_000L, 24_000L, 34_000L)
-            SCAN_THOROUGH -> Triple(180_000L, 55_000L, 70_000L)
-            else -> Triple(120_000L, 36_000L, 48_000L)
+            SCAN_TURBO -> Triple(90_000L, 16_000L, 34_000L)
+            SCAN_THOROUGH -> Triple(180_000L, 40_000L, 70_000L)
+            else -> Triple(120_000L, 22_000L, 48_000L)
         }
         return when (protocol) {
             "masque" -> masque

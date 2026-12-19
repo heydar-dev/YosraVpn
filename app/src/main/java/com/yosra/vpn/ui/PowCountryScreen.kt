@@ -83,9 +83,23 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
     val listStartFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val selectedCode = settings.exitCountryCode
+    val selectedCode = settings.requestedExitCountry
     val recommendedSet = remember { PowRegions.RECOMMENDED.toSet() }
-    val allCodes = remember(settings) { PowRegions.options(store.availableRegions()) }
+    val gateProvider = when (settings.exitMode) {
+        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP ->
+            com.yosra.vpn.engine.direct.DirectExitProvider.RISEUP
+        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_VPNGATE ->
+            com.yosra.vpn.engine.direct.DirectExitProvider.VPN_GATE
+        else -> com.yosra.vpn.engine.direct.DirectExitProvider.AUTOMATIC
+    }
+    val gateCodes = directCountries(gateProvider)
+    val allCodes = remember(settings, gateCodes) {
+        if (settings.usesGateExit) {
+            (gateCodes + listOfNotNull(selectedCode.takeIf { it.isNotEmpty() })).distinct()
+        } else {
+            PowRegions.options(store.availableRegions())
+        }
+    }
     val recommended = remember(query, allCodes) {
         PowRegions.RECOMMENDED.filter { it in allCodes && PowRegions.matches(it, query) }
     }
@@ -110,13 +124,13 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
     fun persistCountry(code: String) {
         val live = connectionState == ConnectionState.CONNECTED ||
             connectionState == ConnectionState.CONNECTING
-        val next = settings.copy(exitCountryCode = code).validated()
-        if (next.exitCountryCode == settings.exitCountryCode) return
+        val next = settings.withRequestedExitCountry(code)
+        if (next.requestedExitCountry == settings.requestedExitCountry) return
         store.save(next)
-        val name = if (next.exitCountryCode.isEmpty()) {
+        val name = if (next.requestedExitCountry.isEmpty()) {
             if (isPersian) "خودکار" else "Automatic"
         } else {
-            PowRegions.name(next.exitCountryCode, nameLocale)
+            PowRegions.name(next.requestedExitCountry, nameLocale)
         }
         if (live) {
             applying = true

@@ -27,8 +27,10 @@ internal class GateExit(private val context: Context, private val provider: Dire
         private set
 
     suspend fun start(base: Int, port: Int, country: String, hours: Int, previous: String?, preferred: String?): String = withContext(Dispatchers.IO) {
-        val rows = if (provider == DirectExitProvider.RISEUP) RiseupDirectory.candidates(context, base, country, previous, preferred)
+        val found = if (provider == DirectExitProvider.RISEUP) RiseupDirectory.candidates(context, base, country, previous, preferred)
         else orderExitRelays(GateDirectory.candidates(context, base, country, hours), previous, preferred)
+        // A picked country is strict: never dial another country's relay.
+        val rows = filterGateRelays(found, country, label)
         val baseIp = trace(base).first
         var last: Exception? = null
         for ((index, relay) in rows.take(3).withIndex()) {
@@ -38,7 +40,11 @@ internal class GateExit(private val context: Context, private val provider: Dire
             try {
                 candidate.start(relay, base, port)
                 val (ip, observed) = trace(port)
-                check(ip != baseIp && observed.equals(relay.country, true)) { "Exit IP or country did not match " + relay.country }
+                check(ip != baseIp && observed.equals(relay.country, true) &&
+                    (country.isBlank() || observed.equals(country, true))) {
+                    "Exit country $observed does not match requested " +
+                        country.ifBlank { relay.country }
+                }
                 val began = SystemClock.elapsedRealtime()
                 val bytes = withDirectHttps(URL("https://speed.cloudflare.com/__down?bytes=16384"), proxy(port)) { c ->
                     c.connectTimeout = 5000; c.readTimeout = 6000; c.useCaches = false
@@ -85,6 +91,16 @@ internal class GateExit(private val context: Context, private val provider: Dire
 
     fun isRunning() = connection?.isRunning() == true
     fun stop() { connection?.stop(); connection = null }
+}
+
+internal fun filterGateRelays(rows: List<GateRelay>, country: String, label: String): List<GateRelay> {
+    if (country.isBlank()) return rows
+    val matched = rows.filter { it.country.equals(country, true) }
+    check(matched.isNotEmpty()) {
+        "$label: no server in requested country ${country.uppercase()} " +
+            "(سروری در کشور انتخابی نیست); not connecting via another country"
+    }
+    return matched
 }
 
 internal fun orderExitRelays(rows: List<GateRelay>, previous: String?, preferred: String?): List<GateRelay> =

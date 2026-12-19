@@ -398,7 +398,35 @@ class PowConnectionCoordinator(
                         )
                     }
                 }
-                if (outer == null && !psiphonOnly && PowCarrierFlip.autoCarrier(effectiveStoreSettings())) {
+                if (outer == null && chainEntryMode && !psiphonOnly &&
+                    !PowCarrierFlip.autoCarrier(effectiveStoreSettings())
+                ) {
+                    // Chain entry only: the user's manual carrier (e.g.
+                    // WireGuard on a UDP-blocking network) must not kill
+                    // Xray before config testing. Fall back to the auto
+                    // H2/H3 equal test for the entry leg only; direct EoW
+                    // still respects the manual choice.
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "Chain entry carrier $carrierLabel did not come up; " +
+                            "falling back to auto MASQUE H2/H3 for the WARP entry",
+                    )
+                    PowStatusStore.note(
+                        "Chain entry fallback: $carrierLabel failed, trying auto MASQUE H2/H3",
+                        true,
+                    )
+                    flippedCarrier = null
+                    currentSettings = effectiveStoreSettings()
+                        .copy(carrierChoice = PowCoreConfig.CHOICE_AUTO)
+                        .validated()
+                    outer = raiseOuterLeg(
+                        scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
+                    )
+                    if (outer != null) {
+                        PowStatusStore.note("Chain entry fallback result: WARP entry up via auto carrier")
+                    }
+                }
+                if (outer == null && !psiphonOnly && PowCarrierFlip.autoCarrier(currentSettings)) {
                     // Equal carrier test: the first MASQUE carrier greeted but carried
                     // nothing (or never came up) — give the other carrier
                     // the same scan and data-pass check before giving up.
@@ -417,7 +445,7 @@ class PowConnectionCoordinator(
                         noteIpv6HintIfNeeded("carrier carried nothing")
                         flippedCarrier = other
                         currentSettings = PowCarrierFlip.effectiveSettings(
-                            effectiveStoreSettings(),
+                            currentSettings,
                             flippedCarrier,
                         )
                         outer = raiseOuterLeg(
@@ -1154,6 +1182,11 @@ class PowConnectionCoordinator(
                 "Outer attempt ${offset + 1}/${ordered.size}: $label ($timeBudget, $attemptScan)" +
                     if (retune) " fresh" else "",
             )
+            if (protocol == "wireguard" && !silent) {
+                PowStatusStore.note(
+                    "WireGuard endpoint scan IPv4+IPv6, handshake + data check ($timeBudget)",
+                )
+            }
             val baseConfig = if (chainPort == PowCoreConfig.CHAIN_SOCKS_PORT) {
                 PowCoreConfig.chainOuterJson(
                     appContext,
@@ -1229,6 +1262,12 @@ class PowConnectionCoordinator(
             if (stopRequested.get()) return null
             val waitedMs = SystemClock.elapsedRealtime() - scanStartedAtMs
             AppLogRepository.warning(LogSource.POW, "$label did not come up after ${waitedMs}ms ($timeBudget)")
+            if (protocol == "wireguard" && !silent) {
+                PowStatusStore.note(
+                    "WireGuard: no endpoint answered - UDP likely blocked on this network",
+                    true,
+                )
+            }
             if (!stopOuterLeg()) return null
             if (protocol == "masque") {
                 AppLogRepository.warning(
@@ -1416,9 +1455,14 @@ class PowConnectionCoordinator(
             PowStatusStore.update(
                 PowPhase.INNER,
                 80,
-                "${gateExitLabel()} exit verified${gateCountrySuffix(observed)}" +
+                "${gateExitLabel()} exit verified: requested" +
+                    gateCountrySuffix(country) + ", actual" + gateCountrySuffix(observed) +
                     " · خروجی ${gateExitLabelFa()} تأیید شد",
                 exitRegion = observed.uppercase(Locale.US),
+            )
+            PowStatusStore.note(
+                "Exit country requested" + gateCountrySuffix(country) +
+                    " · actual" + gateCountrySuffix(observed),
             )
             AppLogRepository.success(
                 LogSource.POW,
@@ -1433,6 +1477,12 @@ class PowConnectionCoordinator(
                 LogSource.POW,
                 "EoW gate exit failed: ${gateExitLabel()}" + gateCountrySuffix(country) +
                     ": ${error.message}",
+            )
+            PowStatusStore.note(
+                "${gateExitLabel()} exit failed for requested country" +
+                    gateCountrySuffix(country) + ": ${error.message}" +
+                    " · اتصال از کشور دیگری انجام نشد",
+                true,
             )
             throw error
         }
@@ -1716,15 +1766,44 @@ class PowConnectionCoordinator(
 
     private fun advancePsiphonLadder() {
         val ladder = activeLadder()
-        if (regionPhase) {
+        if (regionPhase && regionPhaseBias) {
+            // Automatic nearby head start only: then any country may win.
             regionPhase = false
-            val nearby = regionPhaseBias
             regionPhaseBias = false
             AppLogRepository.info(
                 LogSource.POW,
-                (if (nearby) "Nearby country " else "Preferred country ") +
-                    "${PowRegions.name(regionPhaseTried)} did not connect — trying all countries",
+                "Nearby country ${PowRegions.name(regionPhaseTried)} did not connect — trying all countries",
             )
+            return
+        }
+        if (regionPhase) {
+            // A country the user picked is strict: keep EgressRegion pinned
+            // across strategies and fail clearly instead of silently
+            // exiting from another country.
+            ladderAttempts += 1
+            if (ladderAttempts >= ladder.size) {
+                error(
+                    "Psiphon: no server connected in requested country " +
+                        "${PowRegions.name(regionPhaseTried)} ($regionPhaseTried); " +
+                        "not connecting via another country " +
+                        "(سروری در کشور انتخابی وصل نشد)",
+                )
+            }
+            ladderIndex = (ladderIndex + 1) % ladder.size
+            val next = ladder[ladderIndex]
+            AppLogRepository.info(
+                LogSource.POW,
+                "Psiphon requested country ${PowRegions.name(regionPhaseTried)} " +
+                    "did not connect yet; trying strategy ${next.name} in the same country",
+            )
+            PowStatusStore.note(
+                "Psiphon country ${PowRegions.name(regionPhaseTried)} not connected yet; " +
+                    "retrying same country · تلاش دوباره در همان کشور انتخابی",
+                true,
+            )
+            if (!retuning.get()) {
+                PowStatusStore.update(PowPhase.INNER, 60, "Trying ${next.label}")
+            }
             return
         }
         ladderAttempts += 1
@@ -1848,7 +1927,7 @@ class PowConnectionCoordinator(
     private fun armRegionPhase(retune: Boolean = false) {
         val explicit = PowRegions.egressRegion(currentSettings.exitCountryCode)
         if (explicit != null) {
-            regionPhase = !retune
+            regionPhase = true
             regionPhaseBias = false
             regionPhaseTried = currentSettings.exitCountryCode
             return
@@ -2103,6 +2182,11 @@ class PowConnectionCoordinator(
                 exitRegion = region.uppercase(),
             )
             AppLogRepository.info(LogSource.POW, "Exit country ${PowRegions.name(region)} ($region)")
+            PowStatusStore.note(
+                "Psiphon exit country requested" +
+                    gateCountrySuffix(currentSettings.exitCountryCode) +
+                    " · actual" + gateCountrySuffix(region),
+            )
             recordLadderWinner()
             val code = region.trim().uppercase()
             if (!directPsiphon &&

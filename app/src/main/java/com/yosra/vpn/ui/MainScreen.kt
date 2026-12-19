@@ -650,13 +650,17 @@ fun MainScreen(
                 visible = homePowCountriesVisible && engineMode.isPow,
                 selectedCode = powSettings.requestedExitCountry,
                 connected = state == ConnectionState.CONNECTED,
+                direct = powSettings.usesGateExit,
+                directProvider = if (powSettings.exitMode ==
+                    com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP
+                ) {
+                    com.yosra.vpn.engine.direct.DirectExitProvider.RISEUP
+                } else {
+                    com.yosra.vpn.engine.direct.DirectExitProvider.VPN_GATE
+                },
                 onSelect = { code ->
                     val cur = powEngineStore.snapshot()
-                    val next = when (cur.exitMode) {
-                        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP -> cur.copy(riseupCountry = code)
-                        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_VPNGATE -> cur.copy(gateCountry = code)
-                        else -> cur.copy(exitCountryCode = code)
-                    }
+                    val next = cur.withRequestedExitCountry(code)
                     if (next != cur) {
                         powEngineStore.save(next)
                         VpnController.applyPowExit(context)
@@ -1123,10 +1127,10 @@ private fun SelectedProfileRow(
         } else {
             TorExitCountry.displayName(torSettings.exitCountryCode, nameLocale)
         }
-        engineMode.isPow -> if (powSettings.exitCountryCode.isEmpty()) {
+        engineMode.isPow -> if (powSettings.requestedExitCountry.isEmpty()) {
             homeText("Automatic", "خودکار")
         } else {
-            PowRegions.name(powSettings.exitCountryCode, nameLocale)
+            PowRegions.name(powSettings.requestedExitCountry, nameLocale)
         }
         engineMode.isDirect -> when {
             directSettings.openRung -> if (directSettings.openRungCountry.isEmpty()) {
@@ -1140,7 +1144,7 @@ private fun SelectedProfileRow(
     }
     val selectionKey = when {
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
-        engineMode.isPow -> "pow:${powSettings.exitCountryCode}"
+        engineMode.isPow -> "pow:${powSettings.exitMode}:${powSettings.requestedExitCountry}"
         engineMode.isDirect -> "direct:${directSettings.openRung}:${directSettings.wireGuardOverDirect}:${directSettings.requestedCountry}"
         else -> profile.id
     }

@@ -108,7 +108,7 @@ internal fun ConnectionAwareFeatureCard(
         exitCountryCode = when {
             engineMode.isTor -> torSettings.exitCountryCode
             engineMode.isPow && powWarpOnly -> ""
-            engineMode.isPow -> powSettings.exitCountryCode
+            engineMode.isPow -> powSettings.requestedExitCountry
             else -> ""
         },
         powEngine = engineMode.isPow,

@@ -158,6 +158,10 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
     }
     let candidates = build_wg_candidates(&st, &probe.ports, effective_ip, &probe.excluded);
 
+    crate::ffi::record_log(format!(
+        "WireGuard endpoint scan: ip={} candidates={} (IPv4+IPv6 when both) budget={:?}",
+        effective_ip.label(), candidates.len(), st.overall_deadline
+    ));
     log::info!(
         "[*] wireguard scan mode={} ip={} candidates={} ports={:?} concurrency={} per_probe={:?} budget={:?}",
         mode.label(),
@@ -182,6 +186,7 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
     let deadline = Instant::now() + st.overall_deadline;
     let mut best: Option<WgProbeResult> = None;
     let mut found = 0usize;
+    let mut tried = 0usize;
     let mut quiet_until: Option<Instant> = None;
 
     loop {
@@ -207,8 +212,22 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
             item = stream.next() => {
                 match item {
                     None => break,
-                    Some(None) => continue,
+                    Some(None) => {
+                        tried += 1;
+                        // UDP almost certainly blocked/filtered: many
+                        // handshakes, zero replies. Fail fast with a
+                        // clear message instead of silent waiting.
+                        if found == 0 && tried >= 80 {
+                            crate::ffi::record_log(format!(
+                                "WireGuard: {tried} endpoints tried, no handshake reply - UDP likely blocked on this network"
+                            ));
+                            break;
+                        }
+                        continue;
+                    }
                     Some(Some(pr)) => {
+                        tried += 1;
+                        crate::ffi::record_log(format!("WireGuard handshake OK {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt));
                         log::info!("[+] wg candidate ok {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
                         if st.early_exit_first {
                             return Ok(pr);
@@ -261,7 +280,12 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
             );
             Ok(pr)
         }
-        None => Err(AetherError::NoCleanEndpoint),
+        None => {
+            crate::ffi::record_log(format!(
+                "WireGuard scan finished: {tried} endpoints tried, none answered (UDP likely blocked)"
+            ));
+            Err(AetherError::NoCleanEndpoint)
+        }
     }
 }
 

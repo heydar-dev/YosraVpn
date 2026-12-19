@@ -1141,7 +1141,7 @@ private fun GpsSpoofSettingsRow(showDivider: Boolean) {
         engine = engineMode,
         profileCountry = profileCountry,
         torExit = torSettings.exitCountryCode,
-        powExit = powSettings.exitCountryCode,
+        powExit = powSettings.requestedExitCountry,
         exitIpCountry = exitState.info?.countryCode,
     )
     val countryName = GpsSpoofTarget.displayName(countryCode, isPersian)

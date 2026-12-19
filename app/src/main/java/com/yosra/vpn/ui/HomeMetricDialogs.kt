@@ -668,7 +668,7 @@ internal fun HomePowCountryDialog(
     val loading by OpenRungDirectory.loading.collectAsStateWithLifecycle()
     val failed by OpenRungDirectory.failed.collectAsStateWithLifecycle()
     val codes = remember(current, direct, available) {
-        val extra = current.takeIf { !direct && it.isNotEmpty() && it !in available }
+        val extra = current.takeIf { it.isNotEmpty() && it !in available }
         listOf(PowRegions.AUTOMATIC) + available + listOfNotNull(extra)
     }
     val firstRowFocus = remember { FocusRequester() }
