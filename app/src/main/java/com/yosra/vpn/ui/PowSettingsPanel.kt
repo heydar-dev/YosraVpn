@@ -235,6 +235,7 @@ private fun PowSettingsPanel() {
         PowCoreConfig.cleanH2Peers(context)
     }
     val accent = YosraColors.DisconnectedBlue
+    val persian = LocalHomePersian.current
     var refreshingCountries by remember { mutableStateOf(false) }
     var countryRefreshResult by remember { mutableStateOf<String?>(null) }
     val countryScope = rememberCoroutineScope()
