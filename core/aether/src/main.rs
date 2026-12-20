@@ -1646,18 +1646,18 @@ fn masque_gateway_peers() -> Vec<SocketAddr> {
     let mut out: Vec<SocketAddr> = Vec::new();
     let mut seen: HashSet<SocketAddr> = HashSet::new();
 
+    for peer in masque_v6_seed_peers(&[1701, 8095, consts::QUIC_PORT]) {
+        if seen.insert(peer) {
+            out.push(peer);
+        }
+    }
+
     let mut push = |out: &mut Vec<SocketAddr>, ip: Ipv4Addr, port: u16| {
         let peer = SocketAddr::new(IpAddr::V4(ip), port);
         if seen.insert(peer) {
             out.push(peer);
         }
     };
-
-    for peer in masque_v6_seed_peers(&[1701, 8095, consts::QUIC_PORT]) {
-        if seen.insert(peer) {
-            out.push(peer);
-        }
-    }
 
     let verified: Vec<Ipv4Addr> = prober::MASQUE_VERIFIED_GATEWAYS
         .iter()
@@ -1729,7 +1729,7 @@ pub fn certificate_retry_peers() -> Vec<(SocketAddr, &'static str)> {
             "162.159.198.2:443",
         ]
         .into_iter()
-        .filter_map(|raw| raw.parse().ok()),
+        .filter_map(|raw| raw.parse::<SocketAddr>().ok()),
     );
     peers
         .into_iter()
@@ -2055,7 +2055,7 @@ async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> 
             "188.114.97.6:443",
         ]
         .into_iter()
-        .filter_map(|raw| raw.parse().ok()),
+        .filter_map(|raw| raw.parse::<SocketAddr>().ok()),
     );
     peers.retain(masque_ip_ok);
     for peer in peers {
@@ -3526,6 +3526,7 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
                 *inner_attempt_counts.entry(peer).or_default() += 1;
                 total_inner_attempts += 1;
                 let carrier_stack = carriers[index].1.stack.clone();
+                let identity = identity.clone();
                 in_flight.push(async move {
                     (
                         index,
