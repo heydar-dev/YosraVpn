@@ -126,12 +126,19 @@ object PowCoreConfig {
         put("gateway", false)
     }.toString()
 
-    /** MASQUE uses the user's IP setting when it is not "auto"; other protocols keep the recipe's. */
+    /**
+     * The user's IP setting applies to every carrier whose plan takes it
+     * (MASQUE, WireGuard, WARP-in-WARP). WoW/WireGuard plans already put the
+     * chosen family in ipMode; marking it strict lets the core log the
+     * requested family and apply the documented no-IPv6-route IPv4 fallback
+     * instead of instant-failing a v6-only scan.
+     */
     fun ipScanFor(settings: PowEngineSettings, plan: PowOuterPlan, protocol: String): String =
         if (ipScanStrict(settings, protocol)) settings.validated().masqueIpVersion else plan.ipFor(protocol)
 
     fun ipScanStrict(settings: PowEngineSettings, protocol: String): Boolean =
-        protocol == "masque" && settings.validated().masqueIpVersion != PowEngineSettings.MASQUE_IP_AUTO
+        protocol in setOf("masque", "wireguard", "gool") &&
+            settings.validated().masqueIpVersion != PowEngineSettings.MASQUE_IP_AUTO
 
     /** H2 fragment: On/Off are the user's; Auto = recipe default OR the adaptive DPI flag. MASQUE h2 only. */
     fun h2FragmentEffective(context: Context, settings: PowEngineSettings, protocol: String, plan: PowOuterPlan): Boolean {

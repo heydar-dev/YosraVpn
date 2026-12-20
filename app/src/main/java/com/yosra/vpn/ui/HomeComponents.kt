@@ -1681,6 +1681,18 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("Network IPv6") -> PowStepCopy(
                 "Network IPv6: " + text.removePrefix("Network IPv6 ").trim(),
             )
+            text.startsWith("WireGuard endpoint scan") -> PowStepCopy(
+                "WireGuard endpoint scan",
+                text.removePrefix("WireGuard endpoint scan").trim().trimStart(':').trim(),
+            )
+            text.startsWith("WireGuard IPv6 fallback") -> PowStepCopy(
+                "WireGuard IPv6 fallback",
+                text.removePrefix("WireGuard IPv6 fallback").trim().trimStart(':').trim(),
+            )
+            text.startsWith("WireGuard scan failed") -> PowStepCopy(
+                "WireGuard scan failed",
+                text.removePrefix("WireGuard scan failed").trim().trimStart(':').trim(),
+            )
             text.startsWith("IPv6 hint") -> PowStepCopy(
                 "Suggestion: IPv6 is off on this network",
                 "Turning IPv6 on in the APN (protocol IPv4/IPv6) may help",
@@ -1775,11 +1787,24 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 if ("keepalive" in text) " · نگه‌داری " + text.substringAfter("keepalive ").trim() else "",
         )
         text.startsWith("Network IPv6") -> PowStepCopy(
-            "IPv6 شبکه: " + when (text.removePrefix("Network IPv6 ").trim()) {
+            "IPv6 شبکه: " + when (text.removePrefix("Network IPv6 ").trim().substringBefore(" ")) {
                 "on" -> "روشن"
                 "off" -> "خاموش"
                 else -> "نامشخص"
             },
+            text.substringAfter("·", "").trim(),
+        )
+        text.startsWith("WireGuard endpoint scan") -> PowStepCopy(
+            "اسکن سرورهای WireGuard",
+            text.removePrefix("WireGuard endpoint scan").trim().trimStart(':').trim(),
+        )
+        text.startsWith("WireGuard IPv6 fallback") -> PowStepCopy(
+            "IPv6 مسیر ندارد؛ اسکن WireGuard روی IPv4",
+            text.removePrefix("WireGuard IPv6 fallback").trim().trimStart(':').trim(),
+        )
+        text.startsWith("WireGuard scan failed") -> PowStepCopy(
+            "اسکن WireGuard جواب نداد",
+            text.removePrefix("WireGuard scan failed").trim().trimStart(':').trim(),
         )
         text.startsWith("IPv6 hint") -> PowStepCopy(
             "پیشنهاد: IPv6 روی این شبکه خاموش است",

@@ -322,15 +322,19 @@ class PowConnectionCoordinator(
                     )
                 }
                 PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra EoW")
-                val ipv6State = NetworkIpv6.state(appContext)
+                val ipv6Snapshot = NetworkIpv6.snapshot(appContext)
+                val ipv6State = ipv6Snapshot.state
                 PowStatusStore.note(
                     "Network IPv6 " + when (ipv6State) {
                         NetworkIpv6.State.ON -> "on"
                         NetworkIpv6.State.OFF -> "off"
                         NetworkIpv6.State.UNKNOWN -> "unknown"
-                    },
+                    } + " · " + ipv6Snapshot.detail(),
                 )
-                AppLogRepository.info(LogSource.POW, "Network IPv6 state=$ipv6State")
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Network IPv6 state=$ipv6State " + ipv6Snapshot.detail(),
+                )
                 val carrierLabel = when (effectiveStoreSettings().validated().carrierChoice) {
                     PowCoreConfig.CHOICE_AUTO -> "auto (H3 first, H2 fallback)"
                     PowCoreConfig.CHOICE_MASQUE_H2 -> "MASQUE HTTP/2"
@@ -826,11 +830,10 @@ class PowConnectionCoordinator(
         )
         AppLogRepository.warning(
             LogSource.POW,
-            "IPv6 is off on this network and MASQUE carried no data ($where). " +
-                "Suggestion: turning IPv6 on in the APN (protocol IPv4/IPv6) may help; " +
-                "it is not guaranteed to fix the connection. " +
-                "پیشنهاد: روشن‌کردن IPv6 در APN (پروتکل IPv4/IPv6) ممکن است کمک کند؛ " +
-                "تضمینی برای وصل‌شدن نیست.",
+            "IPv6 hint: IPv6 is off on the selected underlying network and the " +
+                "carrier carried no data ($where). Suggestion: turning IPv6 on " +
+                "in the APN (protocol IPv4/IPv6) may help; it is not guaranteed " +
+                "to fix the connection. " + NetworkIpv6.snapshot(appContext).detail(),
         )
     }
 
@@ -1190,9 +1193,12 @@ class PowConnectionCoordinator(
                 "Outer attempt ${offset + 1}/${ordered.size}: $label ($timeBudget, $attemptScan)" +
                     if (retune) " fresh" else "",
             )
-            if (protocol == "wireguard" && !silent) {
+            if ((protocol == "wireguard" || protocol == "gool") && !silent) {
+                val requestedIp = PowCoreConfig.ipScanFor(currentSettings, plan, protocol)
                 PowStatusStore.note(
-                    "WireGuard endpoint scan IPv4+IPv6, handshake + data check ($timeBudget)",
+                    "WireGuard endpoint scan requested=$requestedIp " +
+                        "profile=${if (protocol == "gool") "balanced" else "user"} " +
+                        "handshake + data check ($timeBudget)",
                 )
             }
             val baseConfig = if (chainPort == PowCoreConfig.CHAIN_SOCKS_PORT) {
@@ -1267,9 +1273,10 @@ class PowConnectionCoordinator(
             if (stopRequested.get()) return null
             val waitedMs = SystemClock.elapsedRealtime() - scanStartedAtMs
             AppLogRepository.warning(LogSource.POW, "$label did not come up after ${waitedMs}ms ($timeBudget)")
-            if (protocol == "wireguard" && !silent) {
+            if ((protocol == "wireguard" || protocol == "gool") && !silent) {
                 PowStatusStore.note(
-                    "WireGuard: no endpoint answered - UDP likely blocked on this network",
+                    "WireGuard scan failed at stage outer endpoint scan: " +
+                        "no endpoint answered; UDP may be blocked on this network",
                     true,
                 )
             }

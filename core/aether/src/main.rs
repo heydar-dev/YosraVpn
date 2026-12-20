@@ -1015,6 +1015,17 @@ fn apply_masque_enrollment(
     }
 }
 
+/// Obfuscation profile a WireGuard endpoint scan must use. WoW's outer
+/// tunnel always runs GOOL_OUTER_PROFILE (establish_wg obfuscate=true), so
+/// its scan must prove endpoints under that profile, not the user's
+/// WireGuard profile; plain WireGuard scans with the user's profile.
+fn wg_scan_profile(protocol: Protocol, options: &StartOptions) -> &str {
+    match protocol {
+        Protocol::WarpInWarp => GOOL_OUTER_PROFILE,
+        _ => options.wireguard_profile(),
+    }
+}
+
 async fn select_peer(
     identity: &account::Identity,
     protocol: Protocol,
@@ -1125,7 +1136,8 @@ async fn select_peer(
                     .ipv4
                     .parse()
                     .map_err(|_| AetherError::Other("invalid ipv4".into()))?,
-                aethernoize: aethernoize_config(options.wireguard_profile()),
+                aethernoize: aethernoize_config(wg_scan_profile(protocol, options)),
+                profile_name: wg_scan_profile(protocol, options).to_string(),
                 data_check: options.wireguard_data_check,
                 ports: wireguard::WG_PORTS.to_vec(),
                 ip: options.ip_scan,
@@ -3837,6 +3849,7 @@ async fn hunt_wg_peer_with_profile(
     identity: &account::Identity,
     mode_str: &str,
     ip: prober::IpScan,
+    profile_name: &str,
     profile: aethernoize::AetherNoizeConfig,
     data_check: bool,
     excluded: &HashSet<SocketAddr>,
@@ -3854,6 +3867,7 @@ async fn hunt_wg_peer_with_profile(
             .parse()
             .map_err(|_| AetherError::Other("invalid ipv4".into()))?,
         aethernoize: profile,
+        profile_name: profile_name.to_string(),
         data_check,
         ports: wireguard::WG_PORTS.to_vec(),
         ip,
@@ -3881,6 +3895,7 @@ async fn hunt_wg_peer(
             identity,
             mode_str,
             ip,
+            name,
             profile.clone(),
             data_check,
             excluded,
@@ -4525,7 +4540,7 @@ async fn run_gool(
         let peer = match peer {
             Some(p) => p,
             None => {
-                let p = match select_peer(&primary, Protocol::WireGuard, options).await {
+                let p = match select_peer(&primary, Protocol::WarpInWarp, options).await {
                     Ok(p) => p,
                     Err(e) => {
                         log::warn!(
@@ -5218,6 +5233,14 @@ mod tests {
     /// is silently disable obfuscation if it were ever set to `off` or `none`,
     /// which on an Iranian carrier is the difference between a tunnel and a
     /// blocked handshake. That is the case worth pinning.
+    #[test]
+    fn wow_scan_profile_matches_outer_tunnel_not_user_profile() {
+        let mut options = StartOptions::new(Protocol::WarpInWarp, "aether.toml");
+        options.obfuscation_profile = Some("aggressive".to_string());
+        assert_eq!(wg_scan_profile(Protocol::WarpInWarp, &options), GOOL_OUTER_PROFILE);
+        assert_eq!(wg_scan_profile(Protocol::WireGuard, &options), "aggressive");
+    }
+
     #[test]
     fn the_gool_outer_tunnel_stays_obfuscated() {
         assert!(aethernoize::from_profile(GOOL_OUTER_PROFILE).is_enabled());

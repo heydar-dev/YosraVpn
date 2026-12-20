@@ -51,20 +51,20 @@ impl WgScanMode {
     fn strategy(&self) -> WgStrategy {
         match self {
             WgScanMode::Turbo => WgStrategy {
-                concurrency: 12,
-                per_probe_timeout: Duration::from_millis(5000),
+                concurrency: 24,
+                per_probe_timeout: Duration::from_millis(1800),
                 overall_deadline: Duration::from_secs(12),
                 quiet_after_first: Duration::from_secs(0),
                 target_successes: 1,
                 early_exit_first: true,
                 full_subnet: false,
                 sample_per_cidr: 40,
-                anchor_port_count: 4,
+                anchor_port_count: 5,
                 pool_port_waves: 2,
             },
             WgScanMode::Balanced => WgStrategy {
-                concurrency: 10,
-                per_probe_timeout: Duration::from_millis(6000),
+                concurrency: 20,
+                per_probe_timeout: Duration::from_millis(2500),
                 overall_deadline: Duration::from_secs(18),
                 quiet_after_first: Duration::from_secs(2),
                 target_successes: 3,
@@ -75,8 +75,8 @@ impl WgScanMode {
                 pool_port_waves: 3,
             },
             WgScanMode::Thorough => WgStrategy {
-                concurrency: 12,
-                per_probe_timeout: Duration::from_millis(8000),
+                concurrency: 24,
+                per_probe_timeout: Duration::from_millis(3500),
                 overall_deadline: Duration::from_secs(32),
                 quiet_after_first: Duration::from_secs(6),
                 target_successes: 5,
@@ -136,31 +136,59 @@ pub struct WgProbe {
     pub client_id: [u8; 3],
     pub local_ipv4: Ipv4Addr,
     pub aethernoize: AetherNoizeConfig,
+    /// Profile name actually used for this scan; WoW outer scan must match
+    /// the outer tunnel profile, not the user's WireGuard profile.
+    pub profile_name: String,
     pub data_check: bool,
     pub ports: Vec<u16>,
     pub ip: IpScan,
     pub excluded: HashSet<SocketAddr>,
 }
 
+/// Family actually scanned. Strict IPv6 on a network with no IPv6 route
+/// falls back to IPv4 (same documented fallback as MASQUE) instead of
+/// instant-failing with no scan at all; the caller logs the fallback.
+pub fn effective_wg_family(requested: IpScan, host_v6: bool) -> IpScan {
+    if requested.want_v6() && !host_v6 {
+        IpScan::V4
+    } else {
+        requested
+    }
+}
+
 pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<WgProbeResult> {
     let mut st = mode.strategy();
     st.concurrency = crate::sysprofile::cap_concurrency(st.concurrency);
     let timeout = st.per_probe_timeout;
-    let mut effective_ip = probe.ip;
-    if probe.ip.want_v6() && !crate::prober::host_has_ipv6().await {
-        if probe.ip.want_v4() {
-            log::warn!("[-] host has no IPv6 route; falling back to IPv4-only scan");
-            effective_ip = IpScan::V4;
-        } else {
-            log::warn!("[-] host has no IPv6 route; IPv6 scan needs native IPv6 connectivity");
-            return Err(AetherError::NoCleanEndpoint);
-        }
+    let host_v6 = if probe.ip.want_v6() {
+        crate::prober::host_has_ipv6().await
+    } else {
+        true
+    };
+    let effective_ip = effective_wg_family(probe.ip, host_v6);
+    if effective_ip != probe.ip {
+        log::warn!(
+            "[-] host has no IPv6 route; WireGuard scan requested {} but falling back to IPv4",
+            probe.ip.label()
+        );
+        crate::ffi::record_log(format!(
+            "WireGuard IPv6 fallback: requested {} but this network has no IPv6 route; scanning IPv4 instead",
+            probe.ip.label()
+        ));
     }
     let candidates = build_wg_candidates(&st, &probe.ports, effective_ip, &probe.excluded);
+    let first_ports: Vec<String> = probe.ports.iter().take(8).map(|p| p.to_string()).collect();
 
     crate::ffi::record_log(format!(
-        "WireGuard endpoint scan: ip={} candidates={} (IPv4+IPv6 when both) budget={:?}",
-        effective_ip.label(), candidates.len(), st.overall_deadline
+        "WireGuard endpoint scan: requested={} used={} profile={} candidates={} ports={} concurrency={} per-probe={:?} budget={:?}",
+        probe.ip.label(),
+        effective_ip.label(),
+        probe.profile_name,
+        candidates.len(),
+        first_ports.join("/"),
+        st.concurrency,
+        st.per_probe_timeout,
+        st.overall_deadline
     ));
     log::info!(
         "[*] wireguard scan mode={} ip={} candidates={} ports={:?} concurrency={} per_probe={:?} budget={:?}",
@@ -175,11 +203,9 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
 
     let ironclad = mode == WgScanMode::Ironclad;
 
-    let stream = futures::stream::iter(
-        candidates
-            .into_iter()
-            .map(|(ip, port)| verify_one_wg(probe, ip, port, timeout, ironclad)),
-    )
+    let stream = futures::stream::iter(candidates.into_iter().map(|(ip, port)| async move {
+        (port, verify_one_wg(probe, ip, port, timeout, ironclad).await)
+    }))
     .buffer_unordered(st.concurrency);
     tokio::pin!(stream);
 
@@ -187,6 +213,7 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
     let mut best: Option<WgProbeResult> = None;
     let mut found = 0usize;
     let mut tried = 0usize;
+    let mut tried_ports: HashSet<u16> = HashSet::new();
     let mut quiet_until: Option<Instant> = None;
 
     loop {
@@ -212,8 +239,9 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
             item = stream.next() => {
                 match item {
                     None => break,
-                    Some(None) => {
+                    Some((port, None)) => {
                         tried += 1;
+                        tried_ports.insert(port);
                         // UDP almost certainly blocked/filtered: many
                         // handshakes, zero replies. Fail fast with a
                         // clear message instead of silent waiting.
@@ -225,8 +253,9 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
                         }
                         continue;
                     }
-                    Some(Some(pr)) => {
+                    Some((port, Some(pr))) => {
                         tried += 1;
+                        tried_ports.insert(port);
                         crate::ffi::record_log(format!("WireGuard handshake OK {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt));
                         log::info!("[+] wg candidate ok {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
                         if st.early_exit_first {
@@ -281,8 +310,12 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
             Ok(pr)
         }
         None => {
+            let mut ports: Vec<u16> = tried_ports.into_iter().collect();
+            ports.sort_unstable();
             crate::ffi::record_log(format!(
-                "WireGuard scan finished: {tried} endpoints tried, none answered (UDP likely blocked)"
+                "WireGuard scan failed at stage outer endpoint scan: {tried} endpoints tried on {} ports ({}), none answered; UDP may be blocked on this network",
+                ports.len(),
+                ports.iter().take(12).map(|p| p.to_string()).collect::<Vec<_>>().join("/")
             ));
             Err(AetherError::NoCleanEndpoint)
         }
@@ -617,6 +650,26 @@ mod tests {
             ports_per_ip.values().any(|ports| ports.len() >= 3),
             "sampled IPs should be tried across multiple port waves"
         );
+    }
+
+    #[test]
+    fn strict_ipv6_without_route_falls_back_to_ipv4_scan() {
+        assert_eq!(effective_wg_family(IpScan::V6, false), IpScan::V4);
+        assert_eq!(effective_wg_family(IpScan::Both, false), IpScan::V4);
+        assert_eq!(effective_wg_family(IpScan::V6, true), IpScan::V6);
+        assert_eq!(effective_wg_family(IpScan::V4, false), IpScan::V4);
+    }
+
+    #[test]
+    fn turbo_scan_tries_materially_more_than_27_endpoints() {
+        // Field log: 5s probes at the medium-tier cap of 10 tried only 27
+        // endpoints in the 12s turbo budget. Shorter probes must at least
+        // double that even under the same concurrency cap.
+        let turbo = WgScanMode::Turbo.strategy();
+        let cap = 10usize;
+        let waves = turbo.overall_deadline.as_millis() / turbo.per_probe_timeout.as_millis();
+        assert!(waves as usize * cap >= 60, "turbo should try >=60, got {}", waves as usize * cap);
+        assert!(turbo.anchor_port_count >= 5);
     }
 
     #[test]

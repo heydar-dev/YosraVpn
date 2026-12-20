@@ -461,16 +461,23 @@ pub struct MasqueProbe {
     pub local_ipv4: Ipv4Addr,
 }
 
+/// Protected-socket IPv6 route probe: bind [::] and connect a UDP socket
+/// to a Cloudflare IPv6 literal. This is the path carrier sockets take, so
+/// it is the verdict scans trust; the app logs its LinkProperties view
+/// separately and any disagreement is visible in the same log.
 pub async fn host_has_ipv6() -> bool {
-    match tokio::net::UdpSocket::bind("[::]:0").await {
+    let ok = match tokio::net::UdpSocket::bind("[::]:0").await {
         Ok(sock) => {
             if crate::platform::protect_socket(&sock).is_err() {
-                return false;
+                false
+            } else {
+                sock.connect("[2606:4700:d0::a29f:c001]:443").await.is_ok()
             }
-            sock.connect("[2606:4700:d0::a29f:c001]:443").await.is_ok()
         }
         Err(_) => false,
-    }
+    };
+    log::info!("[*] IPv6 route probe (protected UDP connect): {}", if ok { "route present" } else { "no route" });
+    ok
 }
 
 static PROBE_IDENTITY_REJECTIONS: AtomicU32 = AtomicU32::new(0);

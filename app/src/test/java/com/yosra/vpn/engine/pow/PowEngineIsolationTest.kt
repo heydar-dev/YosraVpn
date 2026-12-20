@@ -76,6 +76,24 @@ class PowEngineIsolationTest {
     }
 
     @Test
+    fun wowAndWireGuardCarryStrictIpSettingToCore() {
+        val settings = PowEngineSettings(
+            carrierChoice = PowCoreConfig.CHOICE_WOW,
+            masqueIpVersion = "v6",
+        ).validated()
+        val plan = PowCoreConfig.outerPlan(settings)
+        assertEquals(listOf("gool"), plan.protocols)
+        assertTrue(PowCoreConfig.ipScanStrict(settings, "gool"))
+        assertEquals("v6", PowCoreConfig.ipScanFor(settings, plan, "gool"))
+        assertTrue(PowCoreConfig.ipScanStrict(settings, "wireguard"))
+        val auto = PowEngineSettings(
+            carrierChoice = PowCoreConfig.CHOICE_WOW,
+            masqueIpVersion = PowEngineSettings.MASQUE_IP_AUTO,
+        ).validated()
+        assertFalse(PowCoreConfig.ipScanStrict(auto, "gool"))
+    }
+
+    @Test
     fun powNeverSharesFlagsWithXrayOrTor() {
         val pow = EngineMode.Yosra_POW
         assertTrue(pow.isPow)
