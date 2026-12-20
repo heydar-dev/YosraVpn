@@ -172,6 +172,12 @@ struct NativeStartOptions {
     /// `ip_scan` is the user's IP setting rather than the recipe's choice.
     #[serde(default)]
     ip_scan_strict: bool,
+    /// Missing = on (connect attempts continue into wider scan waves).
+    #[serde(default = "default_true")]
+    deep_scan_continuation: bool,
+    /// Missing = manual pin (no Auto H2 fallback stages).
+    #[serde(default)]
+    masque_auto_carrier: bool,
     /// MASQUE H2 data-plane check. Missing = on (the old behaviour).
     #[serde(default = "default_true")]
     masque_data_check: bool,
@@ -248,6 +254,8 @@ impl Default for NativeStartOptions {
             h2_speed_pick: true,
             h2_fingerprint: None,
             ip_scan_strict: false,
+            deep_scan_continuation: true,
+            masque_auto_carrier: false,
             masque_data_check: true,
             masque_validate_secs: default_validate_secs(),
             h2_keepalive_secs: default_keepalive_secs(),
@@ -330,6 +338,8 @@ impl TryFrom<NativeStartOptions> for StartOptions {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "default".into());
         options.ip_scan_strict = value.ip_scan_strict;
+        options.deep_scan_continuation = value.deep_scan_continuation;
+        options.masque_auto_carrier = value.masque_auto_carrier;
         options.masque_data_check = value.masque_data_check;
         options.masque_validate_secs = value.masque_validate_secs.clamp(3, 60);
         options.h2_keepalive_secs = value.h2_keepalive_secs.clamp(3, 120);
@@ -922,6 +932,9 @@ mod tests {
         assert_eq!(options.listen, "127.0.0.1:1819".parse().unwrap());
         assert_eq!(options.scan_mode, ScanMode::Balanced);
         assert!(options.scan_once);
+        // Missing keys: continuation on, manual pin (not Auto).
+        assert!(options.deep_scan_continuation);
+        assert!(!options.masque_auto_carrier);
         assert_eq!(options.tls_curve_preset, TlsCurvePreset::Chrome);
         assert!(options.wireguard_data_check);
     }
@@ -929,11 +942,13 @@ mod tests {
     #[test]
     fn parses_advanced_android_start_options() {
         let native: NativeStartOptions = serde_json::from_str(
-            r#"{"config_path":"aether.toml","tls_curve_preset":"compatibility","wireguard_data_check":false,"log_level":"debug","perf_profile":"high","h2_fragmentation":true,"dns_servers":"9.9.9.9","route_block":"ads.example","team":"acme","gateway":true}"#,
+            r#"{"config_path":"aether.toml","deep_scan_continuation":false,"masque_auto_carrier":true,"tls_curve_preset":"compatibility","wireguard_data_check":false,"log_level":"debug","perf_profile":"high","h2_fragmentation":true,"dns_servers":"9.9.9.9","route_block":"ads.example","team":"acme","gateway":true}"#,
         )
         .unwrap();
         let options = StartOptions::try_from(native).unwrap();
 
+        assert!(!options.deep_scan_continuation);
+        assert!(options.masque_auto_carrier);
         assert_eq!(options.tls_curve_preset, TlsCurvePreset::Compatibility);
         assert!(!options.wireguard_data_check);
         assert_eq!(options.log_level.as_deref(), Some("debug"));

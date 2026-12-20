@@ -182,6 +182,19 @@ jobs:
           find "$SRC_DIR/app/build/outputs/apk" -name '*.apk' -exec cp -v {} dist/ \;
           ls -la dist
 
+      # Small artifact for test-build delivery: only the unsigned release
+      # arm64-v8a APK (YosraVpn-<version>-arm64-v8a.apk). The debug APK is
+      # named app-arm64-v8a-debug.apk, so this glob cannot match it.
+      # Downloading this instead of YosraVpn-apks avoids pulling every
+      # ABI/debug/universal APK just to sign and send arm64.
+      - name: Upload arm64 release APK (test delivery)
+        uses: actions/upload-artifact@v4
+        with:
+          name: YosraVpn-arm64
+          path: dist/YosraVpn-*-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:

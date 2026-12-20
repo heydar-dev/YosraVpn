@@ -80,11 +80,17 @@ object PowCoreConfig {
         settings: PowEngineSettings,
         discovery: String = DISCOVERY_CACHE,
         scanMode: String = PowCoreConfig.SCAN_BALANCED,
+        deepScanContinuation: Boolean = true,
     ): String = JSONObject().apply {
         put("config_path", identityPath(context).absolutePath)
         put("protocol", protocol)
         put("listen", "127.0.0.1:$CHAIN_SOCKS_PORT")
         put("scan_mode", scanMode)
+        // Every carrier mode continues into wider scan waves in the same
+        // attempt; only short retune/ghost probes turn this off. Auto
+        // (H3 first, H2 fallback) is marked so a manual H3 pin stays H3.
+        put("deep_scan_continuation", deepScanContinuation)
+        put("masque_auto_carrier", outerPlan(settings).autoCarrier)
         val plan = outerPlan(settings)
         put("ip_scan", ipScanFor(settings, plan, protocol))
         put("ip_scan_strict", ipScanStrict(settings, protocol))
@@ -187,10 +193,15 @@ object PowCoreConfig {
             }
         }
         val scan = normalizeScanMode(scanMode)
+        // Generous finite budgets: known/cached/clean failures continue
+        // into wider scan waves in the same attempt for every carrier.
+        // Turbo stays shortest, thorough longest. MASQUE covers quick
+        // stages + wave 1 + wave 2 + tunnel startup; WireGuard covers
+        // two obfuscation profiles; WoW covers outer scan + inner raise.
         val (masque, wireguard, gool) = when (scan) {
-            SCAN_TURBO -> Triple(90_000L, 16_000L, 34_000L)
-            SCAN_THOROUGH -> Triple(180_000L, 40_000L, 70_000L)
-            else -> Triple(120_000L, 22_000L, 48_000L)
+            SCAN_TURBO -> Triple(150_000L, 90_000L, 75_000L)
+            SCAN_THOROUGH -> Triple(300_000L, 270_000L, 225_000L)
+            else -> Triple(210_000L, 150_000L, 135_000L)
         }
         return when (protocol) {
             "masque" -> masque

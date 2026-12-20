@@ -18,7 +18,16 @@ const ATYP_V6: u8 = 0x04;
 const REP_OK: u8 = 0x00;
 const REP_GENERAL: u8 = 0x01;
 const REP_NOT_ALLOWED: u8 = 0x02;
+const REP_HOST_UNREACHABLE: u8 = 0x04;
 const REP_NOT_SUPPORTED: u8 = 0x07;
+/// One DNS family exchange, all resolvers raced in parallel. The old serial
+/// 5 s-per-resolver walk could burn 15-20 s (past the exit-lookup client's
+/// own timeout) before the other family was even tried.
+const DNS_FAMILY_BUDGET: Duration = Duration::from_secs(3);
+/// One TCP candidate through the stack. `open_tcp` alone has no deadline: a
+/// SYN into a family the session does not carry hung the SOCKS client until
+/// its own timeout, with no chance to fall back to the other family.
+const TCP_CANDIDATE_BUDGET: Duration = Duration::from_secs(6);
 
 #[derive(Debug)]
 enum Target {
@@ -268,27 +277,88 @@ async fn reply_bound(sock: &mut TcpStream, bound: SocketAddr) -> Result<()> {
     Ok(())
 }
 
-async fn resolve(stack: &StackHandle, target: Target) -> Result<IpAddr> {
-    match target {
-        Target::Ip(ip) => Ok(ip),
-        Target::Domain(name) => {
-            if let Ok(ip) = name.parse::<IpAddr>() {
-                return Ok(ip);
-            }
-            dns_resolve(stack, &name).await
-        }
+/// Families to try for a domain, payload-proven (preferred) first.
+///
+/// The preferred family only leads while the stack still carries it: a late
+/// ADDRESS_ASSIGN can strip the proven family (assigned ipv4=false/ipv6=false
+/// at validation, one family assigned afterwards), and resolving AAAA into a
+/// stack with no IPv6 address just times out. When both families are present
+/// (the common no-assignment case, identity addresses for both) the other
+/// family stays as a fallback: a name with no AAAA, a dead AAAA path, or a
+/// refused IPv6 TCP must not fail a lookup the IPv4 path would have served.
+/// With no family known at all, try preferred-then-other rather than guess.
+pub(crate) fn dns_family_order(
+    preferred_ipv6: Option<bool>,
+    has_v4: bool,
+    has_v6: bool,
+) -> Vec<bool> {
+    let preferred = preferred_ipv6.unwrap_or(!has_v4 && has_v6);
+    match (has_v4, has_v6) {
+        (true, false) => vec![false],
+        (false, true) => vec![true],
+        _ => vec![preferred, !preferred],
     }
 }
 
+/// Candidate addresses for an IP-literal target on this stack.
+///
+/// A literal in the family the stack does not carry can never source a
+/// packet. An IPv4 literal on an IPv6-only stack is retried through the
+/// well-known NAT64 prefix (the only translation that can exist); an IPv6
+/// literal on an IPv4-only stack has no translation and yields no candidate,
+/// so the caller fails fast with host-unreachable instead of hanging.
+pub(crate) fn literal_candidates(ip: IpAddr, has_v4: bool, has_v6: bool) -> Vec<IpAddr> {
+    let ip = normalize_ip(ip);
+    match ip {
+        IpAddr::V4(v4) if has_v6 && !has_v4 => {
+            let o = v4.octets();
+            vec![IpAddr::V6(Ipv6Addr::new(
+                0x0064,
+                0xff9b,
+                0,
+                0,
+                0,
+                0,
+                u16::from_be_bytes([o[0], o[1]]),
+                u16::from_be_bytes([o[2], o[3]]),
+            ))]
+        }
+        IpAddr::V6(_) if has_v4 && !has_v6 => Vec::new(),
+        _ => vec![ip],
+    }
+}
+
+fn literal_target(name: &str) -> Option<IpAddr> {
+    let trimmed = name
+        .trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(name.trim());
+    trimmed.parse::<IpAddr>().ok()
+}
+
 pub(crate) async fn dns_resolve(stack: &StackHandle, name: &str) -> Result<IpAddr> {
-    // Domain traffic must use the payload-proven family when H3 validation
-    // set one; otherwise an IPv6-only assigned stack resolves AAAA over
-    // IPv6 instead of sending IPv4 DNS into a family it does not carry.
+    if let Some(ip) = literal_target(name) {
+        let (has_v4, has_v6) = stack.address_families();
+        return literal_candidates(ip, has_v4, has_v6)
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                AetherError::Other(format!("{ip} is not reachable on this stack's family"))
+            });
+    }
     let (has_v4, has_v6) = stack.address_families();
-    let ipv6 = match stack.preferred_ipv6() {
-        Some(ipv6) => ipv6,
-        None => !has_v4 && has_v6,
-    };
+    let mut last = AetherError::Other(format!("dns: no family available for {name}"));
+    for ipv6 in dns_family_order(stack.preferred_ipv6(), has_v4, has_v6) {
+        match dns_resolve_family(stack, name, ipv6).await {
+            Ok(ip) => return Ok(ip),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+async fn dns_resolve_family(stack: &StackHandle, name: &str, ipv6: bool) -> Result<IpAddr> {
     let servers = if ipv6 {
         vec![
             "[2606:4700:4700::1111]:53".parse().unwrap(),
@@ -300,7 +370,15 @@ pub(crate) async fn dns_resolve(stack: &StackHandle, name: &str) -> Result<IpAdd
     };
     let udp = stack.open_udp().await?;
     let (sender, mut from_stack) = udp.into_split();
-    let outcome = dns_exchange(&sender, &mut from_stack, name, &servers, ipv6).await;
+    let outcome = dns_exchange(
+        &sender,
+        &mut from_stack,
+        name,
+        &servers,
+        ipv6,
+        DNS_FAMILY_BUDGET,
+    )
+    .await;
     sender.close().await;
     outcome
 }
@@ -316,7 +394,15 @@ pub(crate) async fn dns_probe(
 ) -> Result<IpAddr> {
     let udp = stack.open_udp().await?;
     let (sender, mut from_stack) = udp.into_split();
-    let outcome = dns_exchange(&sender, &mut from_stack, name, &[server], ipv6).await;
+    let outcome = dns_exchange(
+        &sender,
+        &mut from_stack,
+        name,
+        &[server],
+        ipv6,
+        DNS_FAMILY_BUDGET,
+    )
+    .await;
     sender.close().await;
     outcome
 }
@@ -358,43 +444,54 @@ async fn dns_exchange(
     name: &str,
     servers: &[SocketAddr],
     ipv6: bool,
+    budget: Duration,
 ) -> Result<IpAddr> {
     let qtype = if ipv6 { QTYPE_AAAA } else { QTYPE_A };
-    let mut last = AetherError::Other("dns timeout".into());
-
+    // Race every resolver at once under one budget. Serially waiting out a
+    // dead first resolver (5 s each) is what pushed domain SOCKS past the
+    // client's timeout while IP-literal TUN traffic flowed fine.
+    let mut pending: Vec<(SocketAddr, u16)> = Vec::new();
+    let mut last = AetherError::Other("dns: no resolver".into());
     for &server in servers {
         let (query, id) = build_dns_query(name, qtype);
-        if let Err(error) = sender.send_to(server, query).await {
-            last = error;
-            continue;
-        }
-
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-
-        loop {
-            let resp = match tokio::time::timeout_at(deadline, from_stack.recv()).await {
-                Ok(Some(resp)) => resp,
-                Ok(None) => return Err(AetherError::Other("dns channel closed".into())),
-                Err(_) => {
-                    last = AetherError::Other(format!("dns timeout from {server}"));
-                    break;
-                }
-            };
-
-            if resp.0 != server || !dns_response_matches(&resp.1, id, name, qtype) {
-                continue;
-            }
-            if let Some(ip) = parse_dns_record(&resp.1, qtype) {
-                return Ok(ip);
-            }
-            return Err(AetherError::Other(format!(
-                "no {} record for {name}",
-                if ipv6 { "AAAA" } else { "A" }
-            )));
+        match sender.send_to(server, query).await {
+            Ok(()) => pending.push((server, id)),
+            Err(error) => last = error,
         }
     }
+    if pending.is_empty() {
+        return Err(last);
+    }
 
-    Err(last)
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        let resp = match tokio::time::timeout_at(deadline, from_stack.recv()).await {
+            Ok(Some(resp)) => resp,
+            Ok(None) => return Err(AetherError::Other("dns channel closed".into())),
+            Err(_) => {
+                return Err(AetherError::Other(format!(
+                    "dns {} timeout for {name}",
+                    if ipv6 { "AAAA" } else { "A" }
+                )));
+            }
+        };
+
+        let Some(&(_, id)) = pending.iter().find(|(server, _)| *server == resp.0) else {
+            continue;
+        };
+        if !dns_response_matches(&resp.1, id, name, qtype) {
+            continue;
+        }
+        if let Some(ip) = parse_dns_record(&resp.1, qtype) {
+            return Ok(ip);
+        }
+        // A matched answer with no record of this type is definitive for
+        // the family; fail now so the other family gets its turn at once.
+        return Err(AetherError::Other(format!(
+            "no {} record for {name}",
+            if ipv6 { "AAAA" } else { "A" }
+        )));
+    }
 }
 
 const QTYPE_A: u16 = 1;
@@ -525,6 +622,85 @@ fn skip_name(buf: &[u8], mut pos: usize) -> Option<usize> {
     }
 }
 
+/// Open TCP through the stack, walking family candidates until one connects.
+///
+/// A domain is resolved and dialled one family at a time (proven family
+/// first): DNS success on the proven family is not enough, because that
+/// family's TCP path to this host can still be refused or blackholed while
+/// the other family works — the exit-IP lookup failing with SOCKS general
+/// failure over a tunnel that was carrying traffic. Each dial is bounded so
+/// a dead candidate falls through instead of hanging the client.
+async fn connect_via_stack(
+    stack: &StackHandle,
+    target: &Target,
+    port: u16,
+) -> std::result::Result<GatewayChannel, (u8, AetherError)> {
+    let (has_v4, has_v6) = stack.address_families();
+    let mut candidates: Vec<IpAddr> = Vec::new();
+    let mut families: Vec<bool> = Vec::new();
+    match target {
+        Target::Ip(ip) => candidates = literal_candidates(*ip, has_v4, has_v6),
+        Target::Domain(name) => match literal_target(name) {
+            Some(ip) => candidates = literal_candidates(ip, has_v4, has_v6),
+            None => families = dns_family_order(stack.preferred_ipv6(), has_v4, has_v6),
+        },
+    }
+    if candidates.is_empty() && families.is_empty() {
+        return Err((
+            REP_HOST_UNREACHABLE,
+            AetherError::Other(format!(
+                "{target}:{port} is not reachable on this stack's family"
+            )),
+        ));
+    }
+
+    let mut last = AetherError::Other(format!("connect {target}:{port}: no candidate"));
+    // Literal candidates first (usually one); domain families resolve lazily
+    // so the common case pays for one DNS exchange, not two.
+    let mut literal = candidates.into_iter();
+    let mut family = families.into_iter();
+    loop {
+        let ip = match literal.next() {
+            Some(ip) => ip,
+            None => match family.next() {
+                Some(ipv6) => {
+                    let Target::Domain(name) = target else {
+                        break;
+                    };
+                    match dns_resolve_family(stack, name, ipv6).await {
+                        Ok(ip) => ip,
+                        Err(error) => {
+                            log::debug!(
+                                "[socks] {target}:{port} {} resolution failed: {error}",
+                                if ipv6 { "AAAA" } else { "A" }
+                            );
+                            last = error;
+                            continue;
+                        }
+                    }
+                }
+                None => break,
+            },
+        };
+        let dst = SocketAddr::new(ip, port);
+        match tokio::time::timeout(TCP_CANDIDATE_BUDGET, stack.open_tcp(dst)).await {
+            Ok(Ok(conn)) => {
+                let (sender, from_stack) = conn.into_split();
+                return Ok((sender, from_stack, Vec::new()));
+            }
+            Ok(Err(error)) => {
+                log::debug!("[socks] {target}:{port} via {dst} failed: {error}");
+                last = error;
+            }
+            Err(_) => {
+                log::debug!("[socks] {target}:{port} via {dst} timed out");
+                last = AetherError::Other(format!("connect {dst} timed out"));
+            }
+        }
+    }
+    Err((REP_GENERAL, last))
+}
+
 async fn handle_connect(
     mut sock: TcpStream,
     stack: StackHandle,
@@ -557,48 +733,23 @@ async fn handle_connect(
                 Ok(conn) => conn,
                 Err(e) => {
                     retire_gateway(&e.to_string());
-                    let ip = match resolve(&stack, target).await {
-                        Ok(ip) => ip,
-                        Err(e) => {
-                            let _ = reply(&mut sock, REP_GENERAL).await;
-                            return Err(e);
-                        }
-                    };
-                    let dst = SocketAddr::new(ip, port);
-                    match stack.open_tcp(dst).await {
-                        Ok(c) => {
-                            let (sender, from_stack) = c.into_split();
-                            (sender, from_stack, Vec::new())
-                        }
-                        Err(e) => {
-                            let _ = reply(&mut sock, REP_GENERAL).await;
+                    match connect_via_stack(&stack, &target, port).await {
+                        Ok(conn) => conn,
+                        Err((code, e)) => {
+                            let _ = reply(&mut sock, code).await;
                             return Err(e);
                         }
                     }
                 }
             }
         }
-        None => {
-            let ip = match resolve(&stack, target).await {
-                Ok(ip) => ip,
-                Err(e) => {
-                    let _ = reply(&mut sock, REP_GENERAL).await;
-                    return Err(e);
-                }
-            };
-
-            let dst = SocketAddr::new(ip, port);
-            match stack.open_tcp(dst).await {
-                Ok(c) => {
-                    let (sender, from_stack) = c.into_split();
-                    (sender, from_stack, Vec::new())
-                }
-                Err(e) => {
-                    let _ = reply(&mut sock, REP_GENERAL).await;
-                    return Err(e);
-                }
+        None => match connect_via_stack(&stack, &target, port).await {
+            Ok(conn) => conn,
+            Err((code, e)) => {
+                let _ = reply(&mut sock, code).await;
+                return Err(e);
             }
-        }
+        },
     };
 
     reply_bound(&mut sock, "0.0.0.0:0".parse().unwrap()).await?;
@@ -840,7 +991,18 @@ async fn handle_udp_associate(
                     }
 
                     let dst = match dst {
-                        Target::Ip(ip) => SocketAddr::new(ip, dst_port),
+                        Target::Ip(ip) => {
+                            let (has_v4, has_v6) = stack.address_families();
+                            match literal_candidates(ip, has_v4, has_v6).into_iter().next() {
+                                Some(ip) => SocketAddr::new(ip, dst_port),
+                                None => {
+                                    log::debug!(
+                                        "[socks] udp {ip}:{dst_port} dropped: family not carried"
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
                         Target::Domain(name) => {
                             match dns_resolve(&stack, &name).await {
                                 Ok(ip) => SocketAddr::new(ip, dst_port),
@@ -1239,6 +1401,56 @@ mod tests {
     }
 
     #[test]
+    fn proven_family_leads_but_the_other_family_still_falls_back() {
+        // Assigned families false/false: identity addresses for both remain,
+        // IPv6 was payload-proven. AAAA first, A still available.
+        assert_eq!(dns_family_order(Some(true), true, true), vec![true, false]);
+        assert_eq!(dns_family_order(Some(false), true, true), vec![false, true]);
+        assert_eq!(dns_family_order(None, true, true), vec![false, true]);
+    }
+
+    #[test]
+    fn a_stripped_proven_family_is_not_resolved_into() {
+        // Late assignment left only one family; the proven one is gone.
+        assert_eq!(dns_family_order(Some(true), true, false), vec![false]);
+        assert_eq!(dns_family_order(Some(false), false, true), vec![true]);
+        assert_eq!(dns_family_order(None, false, true), vec![true]);
+        assert_eq!(dns_family_order(Some(true), false, false), vec![true, false]);
+    }
+
+    #[test]
+    fn literal_candidates_respect_the_carried_family() {
+        let v4: IpAddr = "104.20.44.133".parse().unwrap();
+        let v6: IpAddr = "2606:4700:10::6814:2c85".parse().unwrap();
+        assert_eq!(literal_candidates(v4, true, true), vec![v4]);
+        assert_eq!(literal_candidates(v6, true, true), vec![v6]);
+        assert_eq!(literal_candidates(v4, false, false), vec![v4]);
+        // IPv4 literal on an IPv6-only stack goes through NAT64.
+        assert_eq!(
+            literal_candidates(v4, false, true),
+            vec!["64:ff9b::6814:2c85".parse::<IpAddr>().unwrap()]
+        );
+        // IPv6 literal on an IPv4-only stack has no candidate: fail fast.
+        assert!(literal_candidates(v6, true, false).is_empty());
+        // v4-mapped literals normalize before the family check.
+        let mapped: IpAddr = "::ffff:104.20.44.133".parse().unwrap();
+        assert_eq!(literal_candidates(mapped, true, false), vec![v4]);
+    }
+
+    #[test]
+    fn bracketed_and_bare_literals_are_not_dns_names() {
+        assert_eq!(
+            literal_target("[2606:4700:4700::1111]"),
+            Some("2606:4700:4700::1111".parse().unwrap())
+        );
+        assert_eq!(
+            literal_target("1.1.1.1"),
+            Some("1.1.1.1".parse().unwrap())
+        );
+        assert_eq!(literal_target("ipwho.is"), None);
+    }
+
+    #[test]
     fn rejects_truncated_input_without_panicking() {
         let msg = reply(0x4242, "example.com", QTYPE_A, true);
         for cut in 0..msg.len() {
@@ -1409,10 +1621,9 @@ async fn open_tunneled(
         }
     }
 
-    let ip = resolve(stack, target).await?;
-    let conn = stack.open_tcp(SocketAddr::new(ip, port)).await?;
-    let (sender, from_stack) = conn.into_split();
-    Ok((sender, from_stack, Vec::new()))
+    connect_via_stack(stack, &target, port)
+        .await
+        .map_err(|(_, error)| error)
 }
 
 async fn handle_http_client(mut sock: TcpStream, stack: StackHandle) -> Result<()> {

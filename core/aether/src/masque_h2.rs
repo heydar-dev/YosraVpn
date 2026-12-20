@@ -476,7 +476,17 @@ pub async fn connect_tcp(peer: SocketAddr) -> Result<TcpStream> {
         "[::]:0".parse().unwrap()
     };
     socket.bind(bind).map_err(AetherError::Io)?;
-    socket.connect(peer).await.map_err(AetherError::Io)
+    // Bounded: the TLS handshake timeout in connect_tls_once only starts
+    // after this returns, so a blackholed SYN (route flapped away) used to
+    // hold a scan candidate for the OS connect timeout instead of failing
+    // into the next candidate / retry round.
+    match tokio::time::timeout(Duration::from_secs(4), socket.connect(peer)).await {
+        Ok(result) => result.map_err(AetherError::Io),
+        Err(_) => Err(AetherError::Io(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("tcp connect to {peer} timed out"),
+        ))),
+    }
 }
 
 pub struct H2TunnelConfig {

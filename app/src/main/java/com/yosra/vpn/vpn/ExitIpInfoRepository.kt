@@ -114,7 +114,14 @@ class ExitIpInfoRepository private constructor(context: Context) {
                     settings.socksAddress to settings.socksPort
                 }
             }
-            val timeoutMs = if (engine.isTor || engine.isPow) TOR_LOOKUP_TIMEOUT_MS else LOOKUP_TIMEOUT_MS
+            // PoW SOCKS may walk both address families (bounded DNS + TCP
+            // per family) before answering; the old 15 s cap could abort it
+            // mid-fallback and report a working tunnel as failed.
+            val timeoutMs = when {
+                engine.isPow -> POW_LOOKUP_TIMEOUT_MS
+                engine.isTor -> TOR_LOOKUP_TIMEOUT_MS
+                else -> LOOKUP_TIMEOUT_MS
+            }
             val via = when {
                 engine.isTor -> "Tor SOCKS"
                 powWarpOnly -> "Yosra EoW WARP SOCKS"
@@ -154,16 +161,68 @@ class ExitIpInfoRepository private constructor(context: Context) {
 
     private fun lookupThroughSocks(socksAddress: String, socksPort: Int, timeoutMs: Int): ExitIpInfo {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksAddress, socksPort))
-        val primary = runCatchingNonCancellation {
-            parseIpWhoIs(fetchJson("https://ipwho.is/", proxy, timeoutMs))
+        // ipwho.is/ipapi.co both answer HTTP 403 to some WARP egress
+        // addresses; the Cloudflare trace endpoint still reports the exit
+        // IP + country then, so a 403 is not a failed tunnel.
+        val providers: List<Pair<String, (String) -> ExitIpInfo>> = listOf(
+            "https://ipwho.is/" to ::parseIpWhoIs,
+            "https://ipapi.co/json/" to ::parseIpApi,
+            "https://www.cloudflare.com/cdn-cgi/trace" to ::parseCloudflareTrace,
+        )
+        var lastError: Throwable? = null
+        // One retry round for a fast SOCKS transport failure (general
+        // failure / malformed reply while the carrier was still settling
+        // or recovering). A slow failure already spent the budget walking
+        // families/providers, so it is reported as-is.
+        for (round in 0..1) {
+            if (round > 0) Thread.sleep(SOCKS_RETRY_DELAY_MS)
+            val roundStartedMs = System.currentTimeMillis()
+            for ((url, parse) in providers) {
+                val result = runCatchingNonCancellation { parse(fetchJson(url, proxy, timeoutMs)) }
+                if (result.isSuccess) return result.getOrThrow()
+                val error = result.exceptionOrNull() ?: continue
+                lastError?.let { error.addSuppressed(it) }
+                lastError = error
+            }
+            val elapsedMs = System.currentTimeMillis() - roundStartedMs
+            if (!isSocksTransportFailure(lastError) || elapsedMs > timeoutMs) break
         }
-        if (primary.isSuccess) return primary.getOrThrow()
-        return runCatchingNonCancellation {
-            parseIpApi(fetchJson("https://ipapi.co/json/", proxy, timeoutMs))
-        }.getOrElse { fallbackError ->
-            primary.exceptionOrNull()?.let { fallbackError.addSuppressed(it) }
-            throw fallbackError
+        throw lastError ?: IllegalStateException("Exit lookup failed")
+    }
+
+    private fun isSocksTransportFailure(error: Throwable?): Boolean {
+        var current = error
+        while (current != null) {
+            val message = current.message.orEmpty()
+            if (message.contains("SOCKS", ignoreCase = true) ||
+                message.contains("Malformed reply", ignoreCase = true)
+            ) {
+                return true
+            }
+            current = current.cause
         }
+        return error?.suppressed?.any { isSocksTransportFailure(it) } == true
+    }
+
+    private fun parseCloudflareTrace(payload: String): ExitIpInfo {
+        val fields = payload.lineSequence()
+            .mapNotNull { line ->
+                val at = line.indexOf('=')
+                if (at <= 0) null else line.substring(0, at).trim() to line.substring(at + 1).trim()
+            }
+            .toMap()
+        return requireUsable(
+            ExitIpInfo(
+                ipAddress = fields["ip"].orEmpty(),
+                isp = "",
+                city = "",
+                region = "",
+                country = fields["loc"].orEmpty().uppercase(),
+                countryCode = fields["loc"].orEmpty().uppercase(),
+                provider = "cloudflare-trace",
+                fetchedAtMs = System.currentTimeMillis(),
+            ),
+        )
     }
     private fun fetchJson(url: String, proxy: Proxy, timeoutMs: Int): String {
         val connection = URL(url).openConnection(proxy) as HttpsURLConnection
@@ -276,6 +335,8 @@ class ExitIpInfoRepository private constructor(context: Context) {
         private const val CACHE_PREFIX = "profile:"
         private const val LOOKUP_TIMEOUT_MS = 5_000
         private const val TOR_LOOKUP_TIMEOUT_MS = 15_000
+        private const val POW_LOOKUP_TIMEOUT_MS = 20_000
+        private const val SOCKS_RETRY_DELAY_MS = 1_500L
         private const val MAX_RESPONSE_BYTES = 128 * 1_024
         private const val CACHE_TTL_MS = 10L * 60L * 1_000L
         const val TOR_LOOKUP_ID = "engine:tor_webtunnel"

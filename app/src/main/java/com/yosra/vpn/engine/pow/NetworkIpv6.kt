@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import java.net.Inet6Address
 import java.net.InetAddress
+import kotlinx.coroutines.delay
 
 /**
  * Whether the underlying (non-VPN) network traffic will actually use
@@ -149,6 +150,105 @@ object NetworkIpv6 {
     }.getOrDefault(Snapshot(State.UNKNOWN, 0, null))
 
     fun state(context: Context): State = snapshot(context).state
+
+    /**
+     * Stabilised sampling for one connection attempt.
+     *
+     * Field log (Irancell mobile): consecutive attempts minutes apart
+     * reported ON, OFF, OFF, ON, ON, OFF… with candidates=1 and the
+     * global address + default route appearing and vanishing together.
+     * A single instantaneous sample taken right after the previous TUN
+     * teardown / PDP renegotiation can catch the prefix mid-withdrawal,
+     * so OFF is only believed once two consecutive samples both see a
+     * candidate network without IPv6. ON is positive evidence (a global
+     * address or default route is actually present) and is accepted at
+     * once, including when a recheck flips OFF/UNKNOWN -> ON. UNKNOWN
+     * (transiently no candidate network at all) is never turned into
+     * OFF: if the bounded rechecks never confirm OFF, the result stays
+     * UNKNOWN. Worst case adds (maxSamples - 1) * intervalMs before the
+     * attempt proceeds; the common ON case adds nothing.
+     */
+    data class Stabilised(
+        val snapshot: Snapshot,
+        val samples: List<Snapshot>,
+    ) {
+        val state: State get() = snapshot.state
+        val transitions: Int
+            get() = samples.zipWithNext().count { (a, b) -> a.state != b.state }
+    }
+
+    /** Pure decision: the state [samples] already proves, or null to keep sampling. */
+    fun stabilisedDecision(samples: List<State>): State? = when {
+        samples.any { it == State.ON } -> State.ON
+        samples.size >= 2 &&
+            samples[samples.lastIndex] == State.OFF &&
+            samples[samples.lastIndex - 1] == State.OFF -> State.OFF
+        else -> null
+    }
+
+    /** Pure final state once the bounded rechecks are exhausted. */
+    fun stabilisedFinal(samples: List<State>): State =
+        stabilisedDecision(samples) ?: State.UNKNOWN
+
+    // Last state reported to a connection attempt, for transition
+    // logging across attempts within this process.
+    @Volatile
+    private var lastReportedState: State? = null
+
+    suspend fun snapshotStable(
+        context: Context,
+        maxSamples: Int = 6,
+        intervalMs: Long = 400L,
+        log: (String) -> Unit = {},
+    ): Stabilised = snapshotStable(maxSamples, intervalMs, log) { snapshot(context) }
+
+    /** Sampler-injectable core, unit-testable without Android. */
+    suspend fun snapshotStable(
+        maxSamples: Int = 6,
+        intervalMs: Long = 400L,
+        log: (String) -> Unit = {},
+        sample: () -> Snapshot,
+    ): Stabilised {
+        require(maxSamples >= 1) { "maxSamples must be positive" }
+        val samples = mutableListOf<Snapshot>()
+        while (true) {
+            val current = sample()
+            val previous = samples.lastOrNull()
+            samples += current
+            if (previous != null && previous.state != current.state) {
+                log(
+                    "Network IPv6 transition ${previous.state} -> ${current.state} " +
+                        "on recheck ${samples.size}/$maxSamples " + current.detail(),
+                )
+            }
+            val decided = stabilisedDecision(samples.map { it.state })
+            if (decided != null || samples.size >= maxSamples) break
+            delay(intervalMs)
+        }
+        val finalState = stabilisedFinal(samples.map { it.state })
+        val chosen = when (finalState) {
+            State.ON -> samples.first { it.state == State.ON }
+            State.OFF -> samples.last { it.state == State.OFF }
+            // Unconfirmed: keep the last sample's facts, state UNKNOWN,
+            // so a transient no-network can never surface as OFF.
+            State.UNKNOWN -> samples.last().copy(state = State.UNKNOWN)
+        }
+        val earlier = lastReportedState
+        if (earlier != null && earlier != finalState) {
+            log(
+                "Network IPv6 changed since previous attempt: $earlier -> " +
+                    "$finalState (samples=${samples.joinToString(",") { it.state.name }})",
+            )
+        }
+        if (samples.size > 1) {
+            log(
+                "Network IPv6 stabilised as $finalState after ${samples.size} " +
+                    "sample(s): " + samples.joinToString(",") { it.state.name },
+            )
+        }
+        lastReportedState = finalState
+        return Stabilised(chosen, samples.toList())
+    }
 
     /**
      * Link addresses excluding deprecated/tentative/DAD-failed ones where

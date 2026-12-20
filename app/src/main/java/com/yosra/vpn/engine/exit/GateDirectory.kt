@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
 import com.yosra.vpn.engine.pow.CatalogState
 import com.yosra.vpn.engine.pow.CatalogStats
 import com.yosra.vpn.engine.pow.CatalogStep
+import com.yosra.vpn.logging.AppLogRepository
+import com.yosra.vpn.logging.LogSource
 
 internal data class GateRelay(val ip: String, val port: Int, val country: String, val score: Long, val config: String, val serverName: String = "opengw.net") {
     val id get() = "$ip:$port"
@@ -114,52 +116,144 @@ internal object GateDirectory {
     }
 
     suspend fun candidates(ctx: Context, basePort: Int, country: String, hours: Int): List<GateRelay> = withContext(Dispatchers.IO) {
+        val requested = normalizeGateCountry(country)
         val directory = AtomicFile(File(ctx.noBackupFilesDir, "direct-gate.csv"))
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
         val age = now - p.getLong("updated", 0)
         fun cached() = runCatching { directory.openRead().use { parse(it.readBytes()) } }.getOrDefault(emptyList())
+        fun seed() = runCatching {
+            ctx.assets.open("direct/gate-seed.csv.gz").use { src ->
+                GZIPInputStream(src).use { parse(it.readBytes()) }
+            }
+        }.getOrDefault(emptyList())
+
+        // A fresh cache is only usable when it actually holds a relay for
+        // the requested country. The old code short-circuited on any
+        // non-empty fresh cache, so a directory fetched while GB had no
+        // TCP relay (or after its relay rotated out) failed every retry
+        // with "No current VPN Gate TCP relay for gb" until the cache
+        // window expired, without ever re-checking the live directory.
         var rows = if (age in 0..hours * 3_600_000L) cached() else emptyList()
-        if (rows.isEmpty()) {
+        var source = "cached directory (age ${age / 60_000} min)"
+        if (gateRowsForCountry(rows, requested).isNotEmpty()) {
+            AppLogRepository.info(
+                LogSource.POW,
+                "VPN Gate directory: $source has " +
+                    "${gateRowsForCountry(rows, requested).size} TCP relay(s)" +
+                    (if (requested.isBlank()) "" else " for ${requested.uppercase()}"),
+            )
+        } else {
+            AppLogRepository.info(
+                LogSource.POW,
+                "VPN Gate directory: $source has no TCP relay" +
+                    (if (requested.isBlank()) "" else " for ${requested.uppercase()}") +
+                    " (${rows.size} relay(s) total); refreshing the live " +
+                    "directory through the WARP carrier before failing",
+            )
             try {
-                val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", basePort))
-                val bytes = withExitHttps(URL("https://www.vpngate.net/api/iphone/"), proxy) { conn ->
-                    conn.connectTimeout = 6_000
-                    conn.readTimeout = 10_000
-                    conn.instanceFollowRedirects = false
-                    check(conn.responseCode == 200) { "VPN Gate directory HTTP " + conn.responseCode }
-                    conn.inputStream.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(16_384)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            check(out.size() + n <= MAX_BYTES) { "VPN Gate directory too large" }
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    }
-                }
-                rows = parse(bytes)
-                check(rows.isNotEmpty()) { "VPN Gate directory contained no supported TCP relays" }
-                val file = directory.startWrite()
-                try { file.write(bytes); directory.finishWrite(file) } catch (e: Exception) { directory.failWrite(file); throw e }
-                val codes = rows.map { it.country }.toSet()
-                p.edit().putLong("updated", now).putStringSet("countries", codes).apply()
-                countries.value = codes.sorted()
+                rows = fetchLiveThroughCarrier(basePort, directory, p, now)
+                source = "live directory refreshed through the WARP carrier"
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "VPN Gate directory refreshed: ${rows.size} TCP relay(s), " +
+                        "${gateRowsForCountry(rows, requested).size} for " +
+                        requested.ifBlank { "automatic country" }.uppercase() +
+                        "; countries=" +
+                        rows.map { it.country }.distinct().sorted().joinToString(","),
+                )
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                rows = if (age in 0..WEEK) cached() else emptyList()
-                if (rows.isEmpty()) { // bundled seed as last resort, however old
-                    rows = ctx.assets.open("direct/gate-seed.csv.gz").use { src -> GZIPInputStream(src).use { parse(it.readBytes()) } }
+                // Live refresh failed: fall back to a week-old cache, then
+                // the bundled seed, but only a fallback that actually
+                // holds the requested country may be used. The seed has
+                // no GB relay at all, so it must never mask the refresh
+                // failure behind a bare "no relay for gb".
+                val stale = if (age in 0..WEEK) cached() else emptyList()
+                val bundled = seed()
+                rows = when {
+                    gateRowsForCountry(stale, requested).isNotEmpty() -> {
+                        source = "stale cached directory (age ${age / 60_000} min)"
+                        stale
+                    }
+                    gateRowsForCountry(bundled, requested).isNotEmpty() -> {
+                        source = "bundled seed directory"
+                        bundled
+                    }
+                    else -> emptyList()
                 }
-                if (rows.isEmpty()) throw IllegalStateException("VPN Gate directory unavailable: " + e.message, e)
+                if (rows.isEmpty()) {
+                    throw IllegalStateException(
+                        gateNoRelayMessage(
+                            requested,
+                            "live refresh through the WARP carrier failed (" +
+                                e.message + "); stale cache holds " +
+                                "${gateRowsForCountry(stale, requested).size} and " +
+                                "the bundled seed holds " +
+                                "${gateRowsForCountry(bundled, requested).size} " +
+                                "TCP relay(s) for it",
+                        ),
+                        e,
+                    )
+                }
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "VPN Gate directory: live refresh failed (${e.message}); " +
+                        "using $source with " +
+                        "${gateRowsForCountry(rows, requested).size} TCP relay(s)" +
+                        (if (requested.isBlank()) "" else " for ${requested.uppercase()}"),
+                )
             }
         }
-        if (rows.isNotEmpty()) countries.value = rows.map { it.country }.distinct().sorted()
-        val candidates = rows.filter { country.isBlank() || it.country.equals(country, true) }
-        check(candidates.isNotEmpty()) { "No current VPN Gate TCP relay for $country" }
+        // The seed must not shrink the picker to its own countries.
+        if (rows.isNotEmpty() && source != "bundled seed directory") {
+            countries.value = rows.map { it.country }.distinct().sorted()
+        }
+        val candidates = gateRowsForCountry(rows, requested)
+        check(candidates.isNotEmpty()) {
+            gateNoRelayMessage(
+                requested,
+                "$source lists ${rows.size} TCP relay(s) in " +
+                    rows.map { it.country }.distinct().sorted().joinToString(",") +
+                    " and none in the requested country",
+            )
+        }
         ranked(candidates, p, now)
+    }
+
+    /** One bounded live-directory fetch through the carrier SOCKS; persists on success. */
+    private suspend fun fetchLiveThroughCarrier(
+        basePort: Int,
+        directory: AtomicFile,
+        p: android.content.SharedPreferences,
+        now: Long,
+    ): List<GateRelay> {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", basePort))
+        val bytes = withExitHttps(URL("https://www.vpngate.net/api/iphone/"), proxy) { conn ->
+            conn.connectTimeout = 6_000
+            conn.readTimeout = 10_000
+            conn.instanceFollowRedirects = false
+            check(conn.responseCode == 200) { "VPN Gate directory HTTP " + conn.responseCode }
+            conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16_384)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    check(out.size() + n <= MAX_BYTES) { "VPN Gate directory too large" }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        }
+        val rows = parse(bytes)
+        check(rows.isNotEmpty()) { "VPN Gate directory contained no supported TCP relays" }
+        val file = directory.startWrite()
+        try { file.write(bytes); directory.finishWrite(file) } catch (e: Exception) { directory.failWrite(file); throw e }
+        val codes = rows.map { it.country }.toSet()
+        p.edit().putLong("updated", now).putStringSet("countries", codes).apply()
+        countries.value = codes.sorted()
+        return rows
     }
 
     internal fun ranked(candidates: List<GateRelay>, p: android.content.SharedPreferences, now: Long) =
@@ -187,7 +281,11 @@ internal object GateDirectory {
 
     private val ipv4 = Regex("""(?:[0-9]{1,3}\.){3}[0-9]{1,3}""")
     private val whitespace = Regex("\\s+")
-    private val countryCode = Regex("[A-Z]{2}")
+    private val countryCode = Regex("[A-Za-z]{2}")
+    // Every OpenVPN spelling of a TCP client; the generated profile below
+    // is always rewritten to proto tcp-client. UDP spellings stay out:
+    // the exit dials through the carrier SOCKS, which carries TCP only.
+    private val tcpProtos = setOf("tcp", "tcp-client", "tcp4", "tcp4-client", "tcp6", "tcp6-client")
     private val blocks = listOf("ca", "cert", "key").associateWith { name ->
         Regex("(?ms)^<$name>\\s*(-----BEGIN [A-Z ]+-----[A-Za-z0-9+/=\\s-]+-----END [A-Z ]+-----)\\s*</$name>")
     }
@@ -208,10 +306,16 @@ internal object GateDirectory {
                 (octets[0] == 192 && octets[1] == 168) || (octets[0] == 100 && octets[1] in 64..127)) return@mapNotNull null
             val config = runCatching { kotlin.io.encoding.Base64.decode(line.substringAfterLast(',').trim()).toString(Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
             val fields = config.lineSequence().map { it.trim() }.filter { it.startsWith("proto ") || it.startsWith("remote ") }.map { it.split(whitespace) }.toList()
-            if (fields.singleOrNull { it.first() == "proto" }?.getOrNull(1) !in listOf("tcp", "tcp-client", "tcp4-client")) return@mapNotNull null
-            val remote = fields.singleOrNull { it.first() == "remote" } ?: return@mapNotNull null
+            val protos = fields.filter { it.first() == "proto" }
+                .mapNotNull { it.getOrNull(1)?.lowercase(java.util.Locale.US) }.distinct()
+            if (protos.singleOrNull() !in tcpProtos) return@mapNotNull null
+            // First remote wins; its host may be a name (…opengw.net)
+            // rather than the row IP. The profile below always dials the
+            // directory row's IP, which is what the country claim and
+            // the strict-country check rest on, so only the port is
+            // taken from the config.
+            val remote = fields.firstOrNull { it.first() == "remote" } ?: return@mapNotNull null
             val port = remote.getOrNull(2)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return@mapNotNull null
-            if (remote.getOrNull(1) != ip) return@mapNotNull null
             val profile = StringBuilder("client\ndev tun\nproto tcp-client\nremote $ip $port\nremote-cert-tls server\nverify-x509-name opengw.net name\ntls-version-min 1.2\ndata-ciphers AES-256-GCM:AES-128-GCM:AES-128-CBC\ndata-ciphers-fallback AES-128-CBC\nauth SHA1\nnobind\nauth-nocache\nconnect-retry-max 1\nconnect-timeout 7\nverb 3\n")
             for ((name, pattern) in blocks) {
                 val pem = pattern.find(config)?.groupValues?.get(1) ?: return@mapNotNull null
@@ -222,6 +326,33 @@ internal object GateDirectory {
     }
 
     private val SEED_COUNTRIES = listOf("in", "jp", "kr", "ro", "ru", "th", "us", "vn")
+}
+
+/**
+ * Canonical exit-country code: trimmed, lowercase, and the reserved
+ * "uk" alias folded to the ISO code the directory and the exit-IP
+ * lookup both report ("gb"), so a stored UK choice can match a GB
+ * relay instead of failing strict-country filtering forever.
+ */
+internal fun normalizeGateCountry(country: String): String =
+    country.trim().lowercase(java.util.Locale.US).let { if (it == "uk") "gb" else it }
+
+/** Strict-country filter: blank means automatic, anything else matches only itself. */
+internal fun gateRowsForCountry(rows: List<GateRelay>, country: String): List<GateRelay> {
+    val requested = normalizeGateCountry(country)
+    return if (requested.isBlank()) rows
+    else rows.filter { normalizeGateCountry(it.country) == requested }
+}
+
+/** Exact failure step: what was checked, and that no other country was used. */
+internal fun gateNoRelayMessage(country: String, detail: String): String {
+    val requested = normalizeGateCountry(country)
+    return if (requested.isBlank()) {
+        "No current VPN Gate TCP relay available: $detail"
+    } else {
+        "No current VPN Gate TCP relay for $requested: $detail; " +
+            "not connecting via another country"
+    }
 }
 
 /** EoW exit country lists shipped inside the APK (assets/eow-countries.txt). */

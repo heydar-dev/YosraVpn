@@ -388,6 +388,7 @@ impl ScanMode {
                 early_exit_first: true,
                 full_subnet: false,
                 sample_per_cidr: 64,
+                interleave_families: false,
             },
             ScanMode::Balanced => Strategy {
                 concurrency: 16,
@@ -398,6 +399,7 @@ impl ScanMode {
                 early_exit_first: false,
                 full_subnet: false,
                 sample_per_cidr: 80,
+                interleave_families: false,
             },
             ScanMode::Thorough => Strategy {
                 concurrency: 18,
@@ -408,6 +410,7 @@ impl ScanMode {
                 early_exit_first: false,
                 full_subnet: false,
                 sample_per_cidr: 180,
+                interleave_families: false,
             },
             ScanMode::Stealth => Strategy {
                 concurrency: 3,
@@ -418,6 +421,7 @@ impl ScanMode {
                 early_exit_first: false,
                 full_subnet: false,
                 sample_per_cidr: 64,
+                interleave_families: false,
             },
             ScanMode::Ironclad => Strategy {
                 concurrency: 4,
@@ -428,6 +432,7 @@ impl ScanMode {
                 early_exit_first: false,
                 full_subnet: false,
                 sample_per_cidr: 140,
+                interleave_families: false,
             },
         }
     }
@@ -444,6 +449,75 @@ struct Strategy {
     early_exit_first: bool,
     full_subnet: bool,
     sample_per_cidr: usize,
+    /// Wave-2 continuation only: alternate IPv4/IPv6 sweep candidates so a
+    /// dual-stack scan actually reaches IPv6 before its deadline.
+    interleave_families: bool,
+}
+
+/// Second, wider scan wave for a connect attempt whose first wave found no
+/// healthy gateway. Opt-in from connect paths only: the background cache
+/// top-up must never inherit the long continuation budget.
+#[derive(Debug, Clone, Default)]
+pub struct ScanContinuation {
+    /// Known/account/cached peers to try at the head of the scan.
+    pub extra_head: Vec<SocketAddr>,
+    /// Endpoints already rejected in this attempt (same transport); never
+    /// relaunched in either wave where feasible.
+    pub excluded: HashSet<SocketAddr>,
+    /// Ports for the wider second wave; empty reuses the probe ports.
+    pub wave2_ports: Vec<u16>,
+}
+
+/// Exact counts from the most recent hunt, for steps and final failures.
+#[derive(Debug, Clone, Default)]
+pub struct ScanStats {
+    pub waves: usize,
+    pub candidates: usize,
+    pub tried: usize,
+    pub found: usize,
+    pub budget_secs: u64,
+    pub elapsed_secs: u64,
+    pub stop_stage: &'static str,
+}
+
+static LAST_SCAN_STATS: std::sync::Mutex<Option<ScanStats>> = std::sync::Mutex::new(None);
+
+pub fn last_scan_stats() -> ScanStats {
+    LAST_SCAN_STATS.lock().unwrap().clone().unwrap_or_default()
+}
+
+fn store_scan_stats(stats: ScanStats) {
+    *LAST_SCAN_STATS.lock().unwrap() = Some(stats);
+}
+
+/// Wider/longer second wave per scan mode. Turbo stays shortest;
+/// thorough/stealth/ironclad get the generous finite budgets.
+fn wave2_strategy(mode: ScanMode, base: &Strategy) -> Strategy {
+    let (deadline, per_probe, concurrency) = match mode {
+        ScanMode::Turbo => (30, Duration::from_secs(5), 24),
+        ScanMode::Balanced => (60, Duration::from_secs(6), 24),
+        ScanMode::Thorough => (105, Duration::from_secs(6), 24),
+        ScanMode::Stealth => (120, Duration::from_secs(10), 6),
+        ScanMode::Ironclad => (120, Duration::from_secs(12), 6),
+    };
+    Strategy {
+        concurrency,
+        per_probe_timeout: per_probe,
+        overall_deadline: Duration::from_secs(deadline),
+        quiet_after_first: base.quiet_after_first,
+        target_successes: base.target_successes.max(1),
+        early_exit_first: false,
+        full_subnet: false,
+        // Every usable host of each /24, not a sample.
+        sample_per_cidr: 254,
+        interleave_families: true,
+    }
+}
+
+/// Total hunt budget (wave 1 + wave 2) when continuation is on.
+pub fn continuation_budget_secs(mode: ScanMode) -> u64 {
+    let base = mode.strategy();
+    base.overall_deadline.as_secs() + wave2_strategy(mode, &base).overall_deadline.as_secs()
 }
 
 #[derive(Clone)]
@@ -517,9 +591,31 @@ pub(crate) async fn hunt_best_gateway_excluding(
     excluded: &HashSet<SocketAddr>,
     pool: GatewayPool,
 ) -> Result<ProbeResult> {
-    hunt_gateway(probe, mode, excluded, pool, &[], &HashMap::new())
+    hunt_gateway(probe, mode, excluded, pool, &[], &HashMap::new(), None)
         .await
         .map(|(result, _)| result)
+}
+
+/// Connect-path hunt: known/cached failures flow into a second, wider wave
+/// in the same attempt instead of ending the scan.
+pub(crate) async fn hunt_best_gateway_continuing(
+    probe: &MasqueProbe,
+    mode: ScanMode,
+    excluded: &HashSet<SocketAddr>,
+    pool: GatewayPool,
+    continuation: &ScanContinuation,
+) -> Result<ProbeResult> {
+    hunt_gateway(
+        probe,
+        mode,
+        excluded,
+        pool,
+        &[],
+        &HashMap::new(),
+        Some(continuation),
+    )
+    .await
+    .map(|(result, _)| result)
 }
 
 pub(crate) async fn hunt_pow_h2_gateway(
@@ -528,10 +624,18 @@ pub(crate) async fn hunt_pow_h2_gateway(
     assigned: Option<SocketAddr>,
     names: &[String],
     excluded: &HashMap<SocketAddr, HashSet<String>>,
+    continuation: Option<&ScanContinuation>,
 ) -> Result<(ProbeResult, String)> {
     let (result, sni) = hunt_gateway(
-        probe, mode, &HashSet::new(), GatewayPool::AetherConsumerH2(assigned), names, excluded,
-    ).await?;
+        probe,
+        mode,
+        &HashSet::new(),
+        GatewayPool::AetherConsumerH2(assigned),
+        names,
+        excluded,
+        continuation,
+    )
+    .await?;
     Ok((result, sni.ok_or(AetherError::NoCleanEndpoint)?))
 }
 
@@ -542,11 +646,10 @@ async fn hunt_gateway(
     pool: GatewayPool,
     h2_names: &[String],
     rejected_routes: &HashMap<SocketAddr, HashSet<String>>,
+    continuation: Option<&ScanContinuation>,
 ) -> Result<(ProbeResult, Option<String>)> {
     reset_identity_rejections();
-    let mut st = mode.strategy();
-    st.concurrency = crate::sysprofile::cap_concurrency(st.concurrency);
-    let timeout = st.per_probe_timeout;
+    let hunt_started = Instant::now();
     let mut effective_ip = probe.ip;
     if probe.ip.want_v6() && !host_has_ipv6().await {
         if probe.ip.want_v4() {
@@ -558,138 +661,295 @@ async fn hunt_gateway(
         }
         effective_ip = IpScan::V4;
     }
-    let mut candidates = match pool {
-        GatewayPool::Legacy => build_candidates(&st, &probe.ports, effective_ip),
-        GatewayPool::AetherConsumerH2(assigned) => {
-            consumer_h2_candidates(effective_ip, st.sample_per_cidr, assigned)
-        }
+    let assigned = match &pool {
+        GatewayPool::AetherConsumerH2(assigned) => *assigned,
+        GatewayPool::Legacy => None,
     };
-    candidates.retain(|&(ip, port)| !excluded.contains(&SocketAddr::new(ip, port)));
-    if !h2_names.is_empty() && effective_ip == IpScan::Both {
-        // Give IPv6 a turn in the first batch on IPv4-filtered networks.
-        let (v6, v4): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|(ip, _)| ip.is_ipv6());
-        candidates = v6.iter().take(3).copied().chain(v4).chain(v6.iter().skip(3).copied()).collect();
-    }
-
-    log::info!(
-        "[*] scan mode={} ip={} candidates={} ports={:?} concurrency={} per_probe={:?} budget={:?}",
-        mode.label(),
-        effective_ip.label(),
-        candidates.len(),
-        probe.ports,
-        st.concurrency,
-        st.per_probe_timeout,
-        st.overall_deadline,
-    );
-
+    let consumer_pool = matches!(pool, GatewayPool::AetherConsumerH2(_));
     let ironclad = mode == ScanMode::Ironclad && h2_names.is_empty();
-    let names = if h2_names.is_empty() {
+    let names: Vec<Option<String>> = if h2_names.is_empty() {
         vec![None]
     } else {
         h2_names.iter().cloned().map(Some).collect()
     };
+    let waves = if continuation.is_some() { 2 } else { 1 };
+    let total_budget = if continuation.is_some() {
+        continuation_budget_secs(mode)
+    } else {
+        mode.strategy().overall_deadline.as_secs()
+    };
+    // Endpoints (with SNI route) already launched in this hunt; wave 2 never
+    // relaunches them.
+    let mut launched_routes: HashSet<(SocketAddr, Option<String>)> = HashSet::new();
+    let mut stats = ScanStats {
+        waves: 0,
+        candidates: 0,
+        tried: 0,
+        found: 0,
+        budget_secs: total_budget,
+        elapsed_secs: 0,
+        stop_stage: "exhausted",
+    };
 
-    let mut routes = Vec::new();
-    for (ip, port) in candidates {
-        let failed = rejected_routes.get(&SocketAddr::new(ip, port));
-        routes.extend(names.iter()
-            .filter(|sni| !sni.as_ref().is_some_and(|sni| failed.is_some_and(|names| names.contains(sni))))
-            .cloned()
-            .map(|sni| (ip, port, sni)));
-    }
-    let stream = futures::stream::iter(routes.into_iter().map(|(ip, port, sni)| async move {
-        verify_one(probe, ip, port, timeout, ironclad, sni.as_deref()).await.map(|result| (result, sni))
-    }))
-    .buffer_unordered(st.concurrency);
-    tokio::pin!(stream);
-
-    let deadline = Instant::now() + st.overall_deadline;
-    let mut best: Option<(ProbeResult, Option<String>)> = None;
-    let mut found = 0usize;
-    let mut quiet_until: Option<Instant> = None;
-
-    loop {
-        let effective = match quiet_until {
-            Some(q) => q.min(deadline),
-            None => deadline,
+    for wave in 1..=waves {
+        let mut st = if wave == 1 {
+            mode.strategy()
+        } else {
+            wave2_strategy(mode, &mode.strategy())
         };
-        let remaining = effective.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            if best.is_some() {
-                if quiet_until.is_some() {
-                    log::info!("[+] no new gateways recently, finalizing selection");
-                } else {
-                    log::warn!("[-] scan deadline reached");
-                }
-            } else {
-                log::warn!("[-] scan deadline reached with no gateway");
+        st.concurrency = crate::sysprofile::cap_concurrency(st.concurrency).max(1);
+        let timeout = st.per_probe_timeout;
+        let wave_ports: Vec<u16> = if wave == 2 {
+            match continuation {
+                Some(c) if !c.wave2_ports.is_empty() => c.wave2_ports.clone(),
+                _ => probe.ports.clone(),
             }
-            break;
+        } else {
+            probe.ports.clone()
+        };
+        let mut candidates: Vec<(IpAddr, u16)> = if wave == 1 && consumer_pool {
+            consumer_h2_candidates(effective_ip, st.sample_per_cidr, assigned)
+        } else {
+            // Wave 2 of the consumer H2 pool widens beyond the personal
+            // gateway list to the full MASQUE ranges on every H2 port.
+            build_candidates(&st, &wave_ports, effective_ip)
+        };
+        if wave == 1 && !consumer_pool {
+            // build_candidates above already used probe ports for wave 1.
+        }
+        // Extra head (known/account/cached) leads each wave until launched.
+        if let Some(c) = continuation {
+            let head: Vec<(IpAddr, u16)> = c
+                .extra_head
+                .iter()
+                .map(|peer| (peer.ip(), peer.port()))
+                .filter(|(ip, _)| {
+                    if ip.is_ipv4() {
+                        effective_ip.want_v4()
+                    } else {
+                        effective_ip.want_v6()
+                    }
+                })
+                .collect();
+            let head_set: HashSet<(IpAddr, u16)> = head.iter().copied().collect();
+            candidates.retain(|candidate| !head_set.contains(candidate));
+            candidates = head.into_iter().chain(candidates).collect();
+        }
+        candidates.retain(|&(ip, port)| {
+            let peer = SocketAddr::new(ip, port);
+            !excluded.contains(&peer)
+                && continuation.is_none_or(|c| !c.excluded.contains(&peer))
+        });
+        if wave == 1 && !h2_names.is_empty() && effective_ip == IpScan::Both {
+            // Give IPv6 a turn in the first batch on IPv4-filtered networks.
+            let (v6, v4): (Vec<_>, Vec<_>) =
+                candidates.into_iter().partition(|(ip, _)| ip.is_ipv6());
+            candidates = v6
+                .iter()
+                .take(3)
+                .copied()
+                .chain(v4)
+                .chain(v6.iter().skip(3).copied())
+                .collect();
         }
 
-        tokio::select! {
-            item = stream.next() => {
-                match item {
-                    None => break,
-                    Some(None) => {
-                        if best.is_none() && identity_rejections() >= 2 && h2_names.len() <= 1 {
-                            crate::ffi::record_log(
-                                "Certificate refused during the scan. Stopping this sweep to request a new certificate.",
-                            );
-                            break;
-                        }
-                        continue;
-                    }
-                    Some(Some((pr, sni))) => {
-                        log::info!("[+] candidate ok {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
-                        if st.early_exit_first {
-                            return Ok((pr, sni));
-                        }
-                        best = Some(match best {
-                            Some(cur) if cur.0.rtt <= pr.rtt => cur,
-                            _ => (pr, sni),
-                        });
-                        found += 1;
-                        if quiet_until.is_none() && !st.quiet_after_first.is_zero() {
-                            quiet_until = Some(Instant::now() + st.quiet_after_first);
-                            log::info!(
-                                "[+] first gateway in {:?}; ranking for {:?}",
-                                pr.rtt,
-                                st.quiet_after_first
-                            );
-                        }
-                        if st.target_successes > 0 && found >= st.target_successes {
-                            log::info!(
-                                "[+] reached target of {} gateways, selecting best",
-                                st.target_successes
-                            );
-                            break;
-                        }
-                    }
+        let mut routes: Vec<(IpAddr, u16, Option<String>)> = Vec::new();
+        for (ip, port) in candidates {
+            let peer = SocketAddr::new(ip, port);
+            let failed = rejected_routes.get(&peer);
+            for sni in &names {
+                if sni
+                    .as_ref()
+                    .is_some_and(|sni| failed.is_some_and(|names| names.contains(sni)))
+                {
+                    continue;
                 }
+                if launched_routes.contains(&(peer, sni.clone())) {
+                    continue;
+                }
+                routes.push((ip, port, sni.clone()));
             }
-            _ = tokio::time::sleep(remaining) => {
-                if best.is_some() {
-                    if quiet_until.is_some() {
-                        log::info!("[+] no new gateways recently, finalizing selection");
-                    } else {
-                        log::warn!("[-] scan deadline reached");
-                    }
+        }
+        stats.waves = wave;
+        stats.candidates += routes.len();
+        crate::ffi::record_log(format!(
+            "MASQUE scan wave {wave}/{waves}: candidates={} ports={} family={} budget={}s concurrency={} per-probe={}s",
+            routes.len(),
+            wave_ports
+                .iter()
+                .map(|port| port.to_string())
+                .collect::<Vec<_>>()
+                .join("/"),
+            effective_ip.label(),
+            st.overall_deadline.as_secs(),
+            st.concurrency,
+            timeout.as_secs(),
+        ));
+        log::info!(
+            "[*] scan wave {wave}/{waves} mode={} ip={} candidates={} ports={:?} concurrency={} per_probe={:?} budget={:?}",
+            mode.label(),
+            effective_ip.label(),
+            routes.len(),
+            wave_ports,
+            st.concurrency,
+            st.per_probe_timeout,
+            st.overall_deadline,
+        );
+
+        let wave_started = Instant::now();
+        let deadline = wave_started + st.overall_deadline;
+        let mut pending = routes.into_iter();
+        let mut in_flight = futures::stream::FuturesUnordered::new();
+        let mut best: Option<(ProbeResult, Option<String>)> = None;
+        let mut found = 0usize;
+        let mut wave_tried = 0usize;
+        let mut quiet_until: Option<Instant> = None;
+        let mut stop_stage = "exhausted";
+
+        loop {
+            while in_flight.len() < st.concurrency {
+                let Some((ip, port, sni)) = pending.next() else {
+                    break;
+                };
+                launched_routes.insert((SocketAddr::new(ip, port), sni.clone()));
+                stats.tried += 1;
+                wave_tried += 1;
+                in_flight.push(async move {
+                    (
+                        verify_one(probe, ip, port, timeout, ironclad, sni.as_deref()).await,
+                        sni,
+                    )
+                });
+            }
+            if in_flight.is_empty() {
+                stop_stage = if best.is_some() && quiet_until.is_some() {
+                    "quiet"
                 } else {
-                    log::warn!("[-] scan deadline reached with no gateway");
-                }
+                    "exhausted"
+                };
                 break;
             }
+            let effective = match quiet_until {
+                Some(q) => q.min(deadline),
+                None => deadline,
+            };
+            let remaining = effective.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                stop_stage = if best.is_some() && quiet_until.is_some() {
+                    "quiet"
+                } else {
+                    "deadline"
+                };
+                break;
+            }
+            tokio::select! {
+                item = in_flight.next() => {
+                    match item {
+                        None => break,
+                        Some((None, _)) => {
+                            if best.is_none() && identity_rejections() >= 2 && h2_names.len() <= 1 {
+                                crate::ffi::record_log(
+                                    "Certificate refused during the scan. Stopping this sweep to request a new certificate.",
+                                );
+                                stop_stage = "identity";
+                                break;
+                            }
+                            continue;
+                        }
+                        Some((Some(pr), sni)) => {
+                            log::info!("[+] candidate ok {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
+                            found += 1;
+                            stats.found += 1;
+                            if st.early_exit_first && wave == 1 && continuation.is_none() {
+                                stats.stop_stage = "first";
+                                stats.elapsed_secs = hunt_started.elapsed().as_secs();
+                                store_scan_stats(stats);
+                                return Ok((pr, sni));
+                            }
+                            best = Some(match best {
+                                Some(cur) if cur.0.rtt <= pr.rtt => cur,
+                                _ => (pr, sni),
+                            });
+                            if quiet_until.is_none() && !st.quiet_after_first.is_zero() {
+                                quiet_until = Some(Instant::now() + st.quiet_after_first);
+                                log::info!(
+                                    "[+] first gateway in {:?}; ranking for {:?}",
+                                    pr.rtt,
+                                    st.quiet_after_first
+                                );
+                            }
+                            if st.target_successes > 0 && found >= st.target_successes {
+                                stop_stage = "target";
+                                break;
+                            }
+                            if st.early_exit_first {
+                                // Turbo with continuation: first healthy
+                                // gateway still wins immediately.
+                                stop_stage = "first";
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(remaining) => {
+                    stop_stage = if best.is_some() && quiet_until.is_some() {
+                        "quiet"
+                    } else {
+                        "deadline"
+                    };
+                    break;
+                }
+            }
+        }
+        stats.stop_stage = stop_stage;
+        crate::ffi::record_log(format!(
+            "MASQUE scan wave {wave} result: tried={} total-tried={} found={} elapsed={}s stop={}",
+            wave_tried,
+            stats.tried,
+            found,
+            wave_started.elapsed().as_secs(),
+            stop_stage,
+        ));
+
+        if let Some((pr, sni)) = best {
+            log::info!("[+] best gateway {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
+            stats.elapsed_secs = hunt_started.elapsed().as_secs();
+            crate::ffi::record_log(format!(
+                "MASQUE scan result: waves={} candidates={} tried={} found={} elapsed={}s budget={}s stop={}",
+                stats.waves,
+                stats.candidates,
+                stats.tried,
+                stats.found,
+                stats.elapsed_secs,
+                stats.budget_secs,
+                stats.stop_stage,
+            ));
+            store_scan_stats(stats);
+            return Ok((pr, sni));
+        }
+        if stop_stage == "identity" {
+            break;
+        }
+        if wave < waves {
+            crate::ffi::record_log(format!(
+                "MASQUE scan continuing: wave 1 found no healthy gateway after {} tried; starting wider wave 2",
+                stats.tried
+            ));
         }
     }
 
-    match best {
-        Some((pr, sni)) => {
-            log::info!("[+] best gateway {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
-            Ok((pr, sni))
-        }
-        None => Err(AetherError::NoCleanEndpoint),
-    }
+    stats.elapsed_secs = hunt_started.elapsed().as_secs();
+    crate::ffi::record_log(format!(
+        "MASQUE scan result: waves={} candidates={} tried={} found=0 elapsed={}s budget={}s stop={}",
+        stats.waves,
+        stats.candidates,
+        stats.tried,
+        stats.elapsed_secs,
+        stats.budget_secs,
+        stats.stop_stage,
+    ));
+    store_scan_stats(stats);
+    Err(AetherError::NoCleanEndpoint)
 }
 
 pub async fn verify_cached_gateways(
@@ -928,6 +1188,10 @@ fn build_candidates(st: &Strategy, ports: &[u16], ip: IpScan) -> Vec<(IpAddr, u1
         }
     }
 
+    // CIDR sweep on the primary port. Wave-2 continuation interleaves the
+    // families; otherwise IPv6 sweep candidates sit behind thousands of
+    // IPv4 ones and the deadline ends the scan before they are reached.
+    let mut sweep_v4: Vec<(IpAddr, u16)> = Vec::new();
     if ip.want_v4() {
         let cidr_hosts: Vec<Vec<Ipv4Addr>> = masque_cidrs_v4()
             .iter()
@@ -944,13 +1208,13 @@ fn build_candidates(st: &Strategy, ports: &[u16], ip: IpScan) -> Vec<(IpAddr, u1
             for hosts in &cidr_hosts {
                 if let Some(a) = hosts.get(i) {
                     if seen.insert((IpAddr::V4(*a), primary)) {
-                        out.push((IpAddr::V4(*a), primary));
+                        sweep_v4.push((IpAddr::V4(*a), primary));
                     }
                 }
             }
         }
     }
-
+    let mut sweep_v6: Vec<(IpAddr, u16)> = Vec::new();
     if ip.want_v6() {
         let per = if st.sample_per_cidr == 0 {
             96
@@ -966,11 +1230,32 @@ fn build_candidates(st: &Strategy, ports: &[u16], ip: IpScan) -> Vec<(IpAddr, u1
             for hosts in &cidr6 {
                 if let Some(a) = hosts.get(i) {
                     if seen.insert((IpAddr::V6(*a), primary)) {
-                        out.push((IpAddr::V6(*a), primary));
+                        sweep_v6.push((IpAddr::V6(*a), primary));
                     }
                 }
             }
         }
+    }
+    if st.interleave_families {
+        let mut v4 = sweep_v4.into_iter();
+        let mut v6 = sweep_v6.into_iter();
+        loop {
+            let mut progressed = false;
+            if let Some(candidate) = v4.next() {
+                out.push(candidate);
+                progressed = true;
+            }
+            if let Some(candidate) = v6.next() {
+                out.push(candidate);
+                progressed = true;
+            }
+            if !progressed {
+                break;
+            }
+        }
+    } else {
+        out.extend(sweep_v4);
+        out.extend(sweep_v6);
     }
 
     // Last fallback: upstream's measured gateways on every port, after
@@ -1155,6 +1440,50 @@ mod tests {
         assert!(balanced.overall_deadline <= thorough.overall_deadline);
         assert!(balanced.target_successes >= 1 && balanced.target_successes <= 3);
         assert!(thorough.sample_per_cidr > balanced.sample_per_cidr);
+    }
+
+    #[test]
+    fn continuation_waves_are_wider_and_longer_per_scan_mode() {
+        // Turbo shortest, thorough/stealth/ironclad longest, all finite.
+        assert_eq!(continuation_budget_secs(ScanMode::Turbo), 48);
+        assert_eq!(continuation_budget_secs(ScanMode::Balanced), 85);
+        assert_eq!(continuation_budget_secs(ScanMode::Thorough), 150);
+        assert_eq!(continuation_budget_secs(ScanMode::Stealth), 300);
+        assert_eq!(continuation_budget_secs(ScanMode::Ironclad), 300);
+        for mode in [
+            ScanMode::Turbo,
+            ScanMode::Balanced,
+            ScanMode::Thorough,
+            ScanMode::Stealth,
+            ScanMode::Ironclad,
+        ] {
+            let wave2 = wave2_strategy(mode, &mode.strategy());
+            assert_eq!(wave2.sample_per_cidr, 254);
+            assert!(wave2.interleave_families);
+            assert!(wave2.overall_deadline > mode.strategy().overall_deadline
+                || mode == ScanMode::Stealth || mode == ScanMode::Ironclad);
+        }
+        // Wave 2 queues materially more candidates than wave 1.
+        let wave1 = build_candidates(&ScanMode::Thorough.strategy(), MASQUE_PORTS, IpScan::V4);
+        let wave2 = build_candidates(
+            &wave2_strategy(ScanMode::Thorough, &ScanMode::Thorough.strategy()),
+            MASQUE_PORTS,
+            IpScan::V4,
+        );
+        assert!(wave2.len() > wave1.len(), "{} vs {}", wave2.len(), wave1.len());
+        let unique: HashSet<_> = wave2.iter().collect();
+        assert_eq!(unique.len(), wave2.len(), "wave 2 must not duplicate endpoints");
+    }
+
+    #[test]
+    fn wave2_interleaves_ipv4_and_ipv6_sweep_candidates() {
+        let st = wave2_strategy(ScanMode::Balanced, &ScanMode::Balanced.strategy());
+        let candidates = build_candidates(&st, MASQUE_PORTS, IpScan::Both);
+        // Seeds lead; the sweep right after them must alternate families
+        // instead of burying IPv6 behind thousands of IPv4 candidates.
+        let sweep = &candidates[80..140];
+        assert!(sweep.iter().any(|(ip, _)| ip.is_ipv4()));
+        assert!(sweep.iter().any(|(ip, _)| ip.is_ipv6()));
     }
 
     #[test]

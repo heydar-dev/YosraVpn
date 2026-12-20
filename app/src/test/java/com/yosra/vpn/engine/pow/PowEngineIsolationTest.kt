@@ -152,7 +152,7 @@ class PowEngineIsolationTest {
         assertEquals("turbo", PowCoreConfig.SCAN_TURBO)
         assertEquals("balanced", PowCoreConfig.SCAN_BALANCED)
         assertEquals("thorough", PowCoreConfig.SCAN_THOROUGH)
-        assertTrue(PowCoreConfig.outerBudgetMs("wireguard", scanMode = "balanced") >= 36_000L)
+        assertTrue(PowCoreConfig.outerBudgetMs("wireguard", scanMode = "balanced") >= 150_000L)
         assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "thorough") > PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
         assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "turbo") < PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
         assertTrue(PowCoreConfig.outerBudgetMs("wireguard", retune = true) < PowCoreConfig.outerBudgetMs("wireguard", scanMode = "turbo"))
@@ -186,10 +186,16 @@ class PowEngineIsolationTest {
         )
         assertEquals("abc", parsed["device_id"])
         assertEquals("10", parsed["cert_issued_at"])
-        assertEquals(36_000L, PowCoreConfig.outerBudgetMs("wireguard"))
-        assertEquals(120_000L, PowCoreConfig.outerBudgetMs("masque"))
-        assertEquals(55_000L, PowCoreConfig.outerBudgetMs("wireguard", scanMode = "thorough"))
-        assertEquals(180_000L, PowCoreConfig.outerBudgetMs("masque", scanMode = "thorough"))
+        assertEquals(150_000L, PowCoreConfig.outerBudgetMs("wireguard"))
+        assertEquals(210_000L, PowCoreConfig.outerBudgetMs("masque"))
+        assertEquals(270_000L, PowCoreConfig.outerBudgetMs("wireguard", scanMode = "thorough"))
+        assertEquals(300_000L, PowCoreConfig.outerBudgetMs("masque", scanMode = "thorough"))
+        // Continuation budgets: turbo shortest, thorough longest, every carrier.
+        assertEquals(150_000L, PowCoreConfig.outerBudgetMs("masque", scanMode = "turbo"))
+        assertEquals(90_000L, PowCoreConfig.outerBudgetMs("wireguard", scanMode = "turbo"))
+        assertEquals(75_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "turbo"))
+        assertEquals(135_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "balanced"))
+        assertEquals(225_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "thorough"))
     }
 
     @Test

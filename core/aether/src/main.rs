@@ -119,6 +119,13 @@ pub struct StartOptions {
     /// `ip_scan` came from the user's IP setting (not the recipe): saved and
     /// cached MASQUE peers of the other family are skipped too.
     pub ip_scan_strict: bool,
+    /// Connect attempt: known/cached/clean failures continue into wider
+    /// scan waves in the same attempt, for every carrier mode. Off only
+    /// for retune/ghost/forced-peer probes with a short budget.
+    pub deep_scan_continuation: bool,
+    /// Auto carrier (H3 first, H2 fallback). A manual H3 pin keeps the
+    /// scan on H3; Auto may use the clean-edge/H2 fallback stages.
+    pub masque_auto_carrier: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +256,8 @@ impl StartOptions {
             h2_keepalive_timeout_secs: 20,
             h2_tls_fingerprint: "default".into(),
             ip_scan_strict: false,
+            deep_scan_continuation: true,
+            masque_auto_carrier: false,
         }
     }
 
@@ -1078,9 +1087,31 @@ async fn select_peer(
                 }
             }
 
-            let best = match prober::hunt_best_gateway(&probe, options.scan_mode).await {
+            let continuation = options.deep_scan_continuation.then(|| {
+                prober::ScanContinuation {
+                    extra_head: Vec::new(),
+                    excluded: HashSet::new(),
+                    wave2_ports: prober::MASQUE_PORTS.to_vec(),
+                }
+            });
+            let hunted = match &continuation {
+                Some(c) => {
+                    prober::hunt_best_gateway_continuing(
+                        &probe,
+                        options.scan_mode,
+                        &HashSet::new(),
+                        prober::GatewayPool::Legacy,
+                        c,
+                    )
+                    .await
+                }
+                None => prober::hunt_best_gateway(&probe, options.scan_mode).await,
+            };
+            let best = match hunted {
                 Ok(best) => best,
-                Err(error) if !masque_h2::enabled() => {
+                Err(error)
+                    if !masque_h2::enabled() && masque_h2_fallback_allowed(options) =>
+                {
                     log::warn!(
                         "[-] HTTP/3 found no MASQUE gateway ({error}); retrying HTTP/2 with TLS fragmentation"
                     );
@@ -1142,6 +1173,7 @@ async fn select_peer(
                 ports: wireguard::WG_PORTS.to_vec(),
                 ip: options.ip_scan,
                 excluded: HashSet::new(),
+                deadline_override: None,
             };
 
             let best = wg_prober::hunt_best_wg_endpoint(
@@ -1905,7 +1937,7 @@ async fn accept_with_fresh_certificates(
                     "New certificate saved. The known gateways did not answer, so the scan continues with this certificate.",
                 );
                 prober::reset_identity_rejections();
-                match hunt_masque_peer(identity, options.scan_mode, options.ip_scan, options, excluded_h2).await
+                match hunt_masque_peer(identity, options.scan_mode, options.ip_scan, options, excluded_h2, &HashSet::new(), &[]).await
                 {
                     Ok(peer) => return Ok(peer),
                     Err(error) => {
@@ -2044,7 +2076,11 @@ async fn dial_saved_h2(
     None
 }
 
-async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> {
+/// Returns (accepted peer, peers tried, dials made). Each peer gets an
+/// extended-CONNECT dial and then a plain HTTP/2 dial.
+async fn dial_clean_edge_h2(
+    identity: &account::Identity,
+) -> (Option<SocketAddr>, usize, usize) {
     let mut peers: Vec<SocketAddr> = masque_v6_seed_peers(&[443]);
     peers.extend(
         [
@@ -2058,7 +2094,10 @@ async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> 
         .filter_map(|raw| raw.parse::<SocketAddr>().ok()),
     );
     peers.retain(masque_ip_ok);
+    let mut peers_tried = 0usize;
+    let mut dials = 0usize;
     for peer in peers {
+        peers_tried += 1;
         crate::ffi::record_log(format!("Trying clean edge {peer} via HTTP/2"));
         let cfg = masque_h2::H2TunnelConfig {
             peer,
@@ -2073,26 +2112,28 @@ async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> 
             expected_pins: Vec::new(),
         };
         crate::ffi::record_log(format!("Trying clean edge {peer} via extended CONNECT"));
+        dials += 1;
         match masque_h2::verify_h2_extended(&cfg, std::time::Duration::from_secs(6)).await {
             Ok(_) => {
                 masque_h2::use_extended_connect(true);
-                return Some(peer);
+                return (Some(peer), peers_tried, dials);
             }
             Err(error) => {
                 crate::ffi::record_log(format!("Rejected {peer} via extended CONNECT: {error}"));
             }
         }
+        dials += 1;
         match masque_h2::verify_h2(&cfg, std::time::Duration::from_secs(6)).await {
             Ok(_) => {
                 masque_h2::use_extended_connect(false);
-                return Some(peer);
+                return (Some(peer), peers_tried, dials);
             }
             Err(error) => {
                 crate::ffi::record_log(format!("Rejected {peer} via HTTP/2: {error}"));
             }
         }
     }
-    None
+    (None, peers_tried, dials)
 }
 
 async fn dial_masque_pass(
@@ -2179,12 +2220,25 @@ async fn try_known_masque_peer(
     )
 }
 
+/// Exact launched count for the quick known-gateway passes (concurrent
+/// dialling can accept before every candidate has started).
+static QUICK_TRIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn reset_quick_tried() {
+    QUICK_TRIED.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn quick_tried() -> usize {
+    QUICK_TRIED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 async fn try_masque_peer(
     identity: &account::Identity,
     peer: SocketAddr,
     source: &str,
     options: &StartOptions,
 ) -> PeerOutcome {
+    QUICK_TRIED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let label = masque_transport_label();
     crate::ffi::record_log(format!("Trying {source} {peer} via {label}"));
     match quick_verify_masque_peer(identity, peer, options).await {
@@ -2304,15 +2358,25 @@ fn masque_startup_timeout() -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
+/// A manual HTTP/3 pin stays on HTTP/3: no clean-edge or anycast HTTP/2
+/// stage inside its scan. Auto (H3 first, H2 fallback) keeps them. Short
+/// retune probes (continuation off) keep the legacy behaviour.
+fn masque_h2_fallback_allowed(options: &StartOptions) -> bool {
+    options.masque_auto_carrier || !options.deep_scan_continuation
+}
+
 async fn hunt_masque_peer(
     identity: &account::Identity,
     mode: prober::ScanMode,
     ip: prober::IpScan,
     options: &StartOptions,
     excluded_h2: &HashSet<SocketAddr>,
+    rejected: &HashSet<SocketAddr>,
+    extra_head: &[SocketAddr],
 ) -> Result<SocketAddr> {
     log::info!("[*] hunting for a working MASQUE gateway (CONNECT-IP verification)");
-    let ports = if masque_h2::enabled() {
+    let h2 = masque_h2::enabled();
+    let ports = if h2 {
         vec![consts::QUIC_PORT]
     } else {
         prober::MASQUE_PORTS.to_vec()
@@ -2335,21 +2399,57 @@ async fn hunt_masque_peer(
         ip,
         local_ipv4: parse_local_v4(&identity.ipv4),
     };
+    let continuation = options.deep_scan_continuation.then(|| {
+        let mut excluded = rejected.clone();
+        excluded.extend(excluded_h2.iter().copied());
+        prober::ScanContinuation {
+            // HTTP/2 dials TCP; never head its scan with UDP-only ports.
+            extra_head: extra_head
+                .iter()
+                .copied()
+                .filter(|peer| !h2 || peer.port() == consts::QUIC_PORT)
+                .collect(),
+            excluded,
+            wave2_ports: if h2 {
+                masque_h2_ports(&[consts::QUIC_PORT])
+            } else {
+                prober::MASQUE_PORTS.to_vec()
+            },
+        }
+    });
+    let allow_h2_fallback = masque_h2_fallback_allowed(options);
 
-    let result = if masque_h2::enabled() {
+    let result = if h2 {
         let pool = if use_aether_consumer_h2_pool(options) {
             crate::ffi::record_log("MASQUE H2: scanning Aether v2.4.0 personal WARP gateway pool");
             prober::GatewayPool::AetherConsumerH2(assigned_masque_peer(identity))
         } else {
             prober::GatewayPool::Legacy
         };
-        prober::hunt_best_gateway_excluding(&probe, mode, excluded_h2, pool).await
+        match &continuation {
+            Some(c) => {
+                prober::hunt_best_gateway_continuing(&probe, mode, excluded_h2, pool, c).await
+            }
+            None => prober::hunt_best_gateway_excluding(&probe, mode, excluded_h2, pool).await,
+        }
     } else {
-        prober::hunt_best_gateway(&probe, mode).await
+        match &continuation {
+            Some(c) => {
+                prober::hunt_best_gateway_continuing(
+                    &probe,
+                    mode,
+                    &HashSet::new(),
+                    prober::GatewayPool::Legacy,
+                    c,
+                )
+                .await
+            }
+            None => prober::hunt_best_gateway(&probe, mode).await,
+        }
     };
     let best = match result {
         Ok(best) => best,
-        Err(error) if !masque_h2::enabled() => {
+        Err(error) if !masque_h2::enabled() && allow_h2_fallback => {
             log::warn!(
                 "[-] HTTP/3 found no MASQUE gateway ({error}); retrying HTTP/2 with TLS fragmentation"
             );
@@ -2359,37 +2459,38 @@ async fn hunt_masque_peer(
             enable_restricted_h2();
             let mut h2_probe = probe.clone();
             h2_probe.ports = masque_h2_ports(&probe.ports);
-            crate::ffi::record_log("Checking Cloudflare CDN anycast for HTTP/2");
-            if let Some(best) = prober::verify_cached_gateways(
-                &h2_probe,
-                masque_gateway_peers()
-                    .into_iter()
-                    .filter(|peer| !excluded_h2.contains(peer))
-                    .collect(),
-            )
-            .await
-            {
+            // Bounded anycast check only: a wide HTTP/2 sweep cannot find
+            // connect-ip on the public edge (4433 probes, zero acceptances
+            // in the Irancell log). The Auto caller then gets its full
+            // HTTP/2 attempt with the consumer pool scan.
+            let anycast: Vec<SocketAddr> = masque_gateway_peers()
+                .into_iter()
+                .filter(|peer| !excluded_h2.contains(peer) && !rejected.contains(peer))
+                .take(12)
+                .collect();
+            crate::ffi::record_log(format!(
+                "Checking Cloudflare CDN anycast for HTTP/2: candidates={}",
+                anycast.len()
+            ));
+            if let Some(best) = prober::verify_cached_gateways(&h2_probe, anycast).await {
                 crate::ffi::record_log(format!(
                     "Selected {}:{} ({:?})",
                     best.ip, best.port, best.rtt
                 ));
                 return Ok(SocketAddr::new(best.ip, best.port));
             }
-            // No wide HTTP/2 sweep here, deliberately.
-            //
-            // connect-ip is not served over HTTP/2 by the public Cloudflare
-            // edge, so sweeping thousands of addresses on it cannot succeed:
-            // the Irancell log shows 4433 HTTP/2 probes producing 2853
-            // `:status 400` and 622 `ACCESS_DENIED` and zero acceptances, two
-            // minutes at a time. The bounded anycast check above is worth
-            // keeping because a Zero-Trust org edge can answer it; past that we
-            // give up on HTTP/2 and let the caller come back on HTTP/3, where
-            // the alternate UDP ports now get their turn.
             masque_h2::clear_fallback();
             crate::ffi::record_log("HTTP/2 found no gateway either; retrying HTTP/3");
             return Err(error);
         }
-        Err(error) => return Err(error),
+        Err(error) => {
+            if !masque_h2::enabled() && !allow_h2_fallback {
+                crate::ffi::record_log(
+                    "MASQUE HTTP/3 pin: scan exhausted on HTTP/3; not switching to HTTP/2",
+                );
+            }
+            return Err(error);
+        }
     };
     log::info!(
         "[+] selected MASQUE gateway {}:{} (rtt {:?})",
@@ -2462,10 +2563,17 @@ async fn run_pow_h2(
     crate::ffi::record_log(format!("MASQUE H2: {} SNI candidates", names.len()));
     let mut excluded = HashMap::<SocketAddr, HashSet<String>>::new();
     let mut certificate_rounds = 0;
+    let mut saved_tried = 0usize;
+    let mut hunt_rounds = 0usize;
+    let attempt_started = Instant::now();
+    let attempt_budget = std::time::Duration::from_secs(
+        prober::continuation_budget_secs(options.scan_mode) + 30,
+    );
     prober::reset_identity_rejections();
     loop {
         let mut selected = None;
         while let Some(route) = warm.pop_front() {
+            saved_tried += 1;
             crate::ffi::record_log(format!("Trying saved H2 route {} with SNI {}", route.peer, route.sni));
             let mut cfg = saved_h2_config(&identity, route.peer);
             cfg.sni.clone_from(&route.sni);
@@ -2486,6 +2594,22 @@ async fn run_pow_h2(
 
         let mut auth_rejections = prober::identity_rejections();
         if selected.is_none() && forced.is_none() && !saved_only {
+            hunt_rounds += 1;
+            if options.deep_scan_continuation
+                && (hunt_rounds > 3 || attempt_started.elapsed() >= attempt_budget)
+            {
+                let stats = prober::last_scan_stats();
+                crate::ffi::record_log(format!(
+                    "MASQUE H2 scan result: saved-tried={saved_tried} hunt-rounds={} candidates={} tried={} stop=rescan-limit",
+                    hunt_rounds - 1,
+                    stats.candidates,
+                    stats.tried
+                ));
+                return Err(AetherError::NoCleanEndpoint);
+            }
+            crate::ffi::record_log(format!(
+                "MASQUE H2 scan continuing: saved routes tried={saved_tried}; scanning gateway pool (round {hunt_rounds})"
+            ));
             let probe = prober::MasqueProbe {
                 sni: names[0].clone(),
                 authority: quic::default_authority().to_string(),
@@ -2499,9 +2623,24 @@ async fn run_pow_h2(
                 ip: options.ip_scan,
                 local_ipv4: parse_local_v4(&identity.ipv4),
             };
+            let continuation = options.deep_scan_continuation.then(|| {
+                prober::ScanContinuation {
+                    extra_head: Vec::new(),
+                    excluded: HashSet::new(),
+                    // Wave 2 widens past the consumer pool to the full
+                    // MASQUE ranges on every HTTP/2 port.
+                    wave2_ports: masque_h2_ports(&[443]),
+                }
+            });
             let scanned = prober::hunt_pow_h2_gateway(
-                &probe, options.scan_mode, assigned_masque_peer(&identity), names, &excluded,
-            ).await;
+                &probe,
+                options.scan_mode,
+                assigned_masque_peer(&identity),
+                names,
+                &excluded,
+                continuation.as_ref(),
+            )
+            .await;
             auth_rejections += prober::identity_rejections();
             match scanned {
                 Ok((result, sni)) => {
@@ -2511,6 +2650,16 @@ async fn run_pow_h2(
                     });
                 }
                 Err(error) if auth_rejections < 2 => {
+                    let stats = prober::last_scan_stats();
+                    crate::ffi::record_log(format!(
+                        "MASQUE H2 scan failed: saved-tried={saved_tried} waves={} candidates={} tried={} elapsed={}s budget={}s stop={}",
+                        stats.waves,
+                        stats.candidates,
+                        stats.tried,
+                        stats.elapsed_secs,
+                        stats.budget_secs,
+                        stats.stop_stage
+                    ));
                     return Err(error);
                 }
                 Err(_) => {}
@@ -2593,6 +2742,11 @@ async fn run_masque(
     let mut known: Vec<(SocketAddr, &'static str)> = Vec::new();
     let mut seen: HashSet<SocketAddr> = HashSet::new();
     let mut excluded_h2 = HashSet::new();
+    // Endpoints already rejected in this attempt, and known peers to head
+    // the deep scan with. The scan waves never relaunch the rejected set.
+    let mut scan_rejected: HashSet<SocketAddr> = HashSet::new();
+    let mut scan_extra_head: Vec<SocketAddr> = Vec::new();
+    let attempt_started = Instant::now();
 
     if forced.is_none() {
         if let Some(assigned) = std::env::var("AETHER_TEAM_ENDPOINT")
@@ -2701,12 +2855,13 @@ async fn run_masque(
                     "saved clean IPs did not answer".into(),
                 ));
             } else {
-                if upstream_h2_pool {
+                if upstream_h2_pool || options.deep_scan_continuation {
                     excluded_h2.extend(saved.iter().copied());
                 }
-                crate::ffi::record_log(
-                    "Every saved address failed. Starting the HTTP/2 scan.",
-                );
+                crate::ffi::record_log(format!(
+                    "Every saved address failed ({} tried). Starting the HTTP/2 scan.",
+                    saved.len()
+                ));
             }
         }
         if !prefer_h2 {
@@ -2736,9 +2891,19 @@ async fn run_masque(
         if prefer_h2 {
             crate::ffi::record_log("HTTP/2 selected; not spending the budget on UDP/1701 first");
         } else {
-        crate::ffi::record_log("MASQUE: dialing known gateways on UDP/1701");
+        crate::ffi::record_log(format!(
+            "MASQUE: dialing known gateways on UDP/1701 ({} candidates)",
+            port_1701.len()
+        ));
+        reset_quick_tried();
+        let known_started = Instant::now();
         match dial_masque_pass(&identity, &port_1701, options).await {
             PassOutcome::Connected(peer) => {
+                crate::ffi::record_log(format!(
+                    "MASQUE known gateways result: tried={} elapsed={}s stop=accepted",
+                    quick_tried(),
+                    known_started.elapsed().as_secs()
+                ));
                 crate::ffi::record_log(format!("MASQUE accepted {peer}"));
                 quick_peer = Some(peer);
             }
@@ -2758,15 +2923,36 @@ async fn run_masque(
                 }
             }
             PassOutcome::Exhausted => {
+                scan_rejected.extend(port_1701.iter().map(|(peer, _)| *peer));
+                crate::ffi::record_log(format!(
+                    "MASQUE known gateways result: tried={} elapsed={}s stop=exhausted",
+                    quick_tried(),
+                    known_started.elapsed().as_secs()
+                ));
                 crate::ffi::record_log("MASQUE: no known gateway accepted UDP/1701");
             }
         }
         }
         if quick_peer.is_none() && !prefer_h2 {
-            crate::ffi::record_log("MASQUE: UDP/1701 did not answer; trying clean edges on TCP/443");
-            if let Some(peer) = dial_clean_edge_h2(&identity).await {
-                crate::ffi::record_log(format!("MASQUE accepted {peer}"));
-                quick_peer = Some(peer);
+            if !masque_h2_fallback_allowed(options) {
+                // Manual HTTP/3 pin stays on HTTP/3.
+                crate::ffi::record_log(
+                    "MASQUE HTTP/3 pin: known gateways failed; continuing the HTTP/3 scan, not switching to HTTP/2",
+                );
+            } else {
+                crate::ffi::record_log("MASQUE: UDP/1701 did not answer; trying clean edges on TCP/443");
+                let clean_started = Instant::now();
+                let (clean_peer, clean_tried, clean_dials) =
+                    dial_clean_edge_h2(&identity).await;
+                crate::ffi::record_log(format!(
+                    "MASQUE clean edges result: tried={clean_tried} dials={clean_dials} elapsed={}s stop={}",
+                    clean_started.elapsed().as_secs(),
+                    if clean_peer.is_some() { "accepted" } else { "exhausted" }
+                ));
+                if let Some(peer) = clean_peer {
+                    crate::ffi::record_log(format!("MASQUE accepted {peer}"));
+                    quick_peer = Some(peer);
+                }
             }
         }
         if prefer_h2 && quick_peer.is_none() {
@@ -2801,7 +2987,26 @@ async fn run_masque(
         }
 
         let mut identity_rejections = 0u32;
-        if quick_peer.is_none() && !upstream_h2_pool {
+        if options.deep_scan_continuation && quick_peer.is_none() {
+            // Known/cached/clean failures flow straight into the deep scan
+            // waves in this same attempt. The old small account/gateway
+            // retry passes mostly relaunched endpoints just rejected on
+            // UDP/1701 and TCP/443; the waves head with the known peers
+            // instead and exclude the rejected set.
+            let mut head_seen: HashSet<SocketAddr> = HashSet::new();
+            scan_extra_head = known
+                .iter()
+                .map(|(peer, _)| *peer)
+                .chain(masque_gateway_peers())
+                .filter(|peer| head_seen.insert(*peer) && !scan_rejected.contains(peer))
+                .collect();
+            crate::ffi::record_log(format!(
+                "MASQUE scan continuing: known/clean stages failed after {}s; deep scan waves next ({} known peers at head, {} rejected excluded)",
+                attempt_started.elapsed().as_secs(),
+                scan_extra_head.len(),
+                scan_rejected.len()
+            ));
+        } else if quick_peer.is_none() && !upstream_h2_pool {
         match dial_masque_pass(&identity, &h3_candidates, options).await {
             PassOutcome::Connected(peer) => quick_peer = Some(peer),
             PassOutcome::IdentityRejected(count) if count >= IDENTITY_REJECTED_LIMIT => {
@@ -2922,6 +3127,8 @@ async fn run_masque(
                         options.ip_scan,
                         options,
                         &excluded_h2,
+                        &scan_rejected,
+                        &scan_extra_head,
                     )
                     .await
                     {
@@ -3035,6 +3242,14 @@ async fn run_masque(
         if startup_failed || keepalive_dead {
             forget_clean_h2(&options.config_path, peer);
             last_good_peer = None;
+            // Never relaunch the same endpoint in the continuing scan. The
+            // exclusion is transport-scoped: an HTTP/2 clean-edge failure
+            // does not block the same address on UDP/443 HTTP/3.
+            if masque_h2::enabled() {
+                excluded_h2.insert(peer);
+            } else {
+                scan_rejected.insert(peer);
+            }
             crate::ffi::record_log(format!(
                 "Tunnel did not stay up on {peer}. That address is no longer first; scanning for another."
             ));
@@ -3075,18 +3290,66 @@ async fn run_experimental_h3(
         let mut seen = HashSet::new();
         // The operator's trace reached CONNECT-IP on UDP/1701 at this peer.
         let observed_peer: SocketAddr = "162.159.198.2:1701".parse().unwrap();
+        // Continuation: cached/known failures keep going through the
+        // gateway ladder and then the deep scan candidate head, bounded
+        // by the per-mode budget below instead of stopping at 12 peers.
+        let limit = if options.deep_scan_continuation {
+            match options.scan_mode {
+                ScanMode::Turbo => 48,
+                ScanMode::Balanced => 96,
+                ScanMode::Thorough => 192,
+                ScanMode::Stealth | ScanMode::Ironclad => 192,
+            }
+        } else {
+            MASQUE_H3_PROBE_LIMIT
+        };
+        let scan_head: Vec<SocketAddr> = if options.deep_scan_continuation {
+            prober::masque_scan_peers(
+                options.scan_mode,
+                prober::MASQUE_PORTS,
+                options.ip_scan,
+            )
+            .take(limit)
+            .collect()
+        } else {
+            Vec::new()
+        };
         cached
             .into_iter()
             .chain([observed_peer])
             .chain(assigned_masque_peer(identity))
             .chain(v6_seeds.filter(|_| options.ip_scan.want_v6()))
             .chain(masque_gateway_peers())
+            .chain(scan_head)
             .filter(|peer| masque_ip_ok(peer) && seen.insert(*peer))
-            .take(MASQUE_H3_PROBE_LIMIT)
+            .take(limit)
             .collect()
     };
-
+    let budget_secs: u64 = if options.forced_peer.is_some() {
+        30
+    } else if options.deep_scan_continuation {
+        match options.scan_mode {
+            ScanMode::Turbo => 60,
+            ScanMode::Balanced => 90,
+            ScanMode::Thorough => 150,
+            ScanMode::Stealth | ScanMode::Ironclad => 240,
+        }
+    } else {
+        60
+    };
+    let scan_started = Instant::now();
+    let mut tried = 0usize;
+    let mut stop_stage = "exhausted";
+    crate::ffi::record_log(format!(
+        "MASQUE H3 experimental scan: candidates={} budget={budget_secs}s",
+        peers.len()
+    ));
     for peer in peers {
+        if scan_started.elapsed().as_secs() >= budget_secs {
+            stop_stage = "deadline";
+            break;
+        }
+        tried += 1;
         h3_diagnostic(format!("{peer} native QUIC/UDP attempt"));
         let result = run_masque_tunnel(
             identity,
@@ -3105,9 +3368,14 @@ async fn run_experimental_h3(
             h3_diagnostic(format!("{peer} failed: {error}"));
         }
     }
-    Err(AetherError::Other(
-        "No native HTTP/3 gateway passed payload validation; see H3 diagnostics".into(),
-    ))
+    crate::ffi::record_log(format!(
+        "MASQUE H3 experimental scan result: tried={tried} elapsed={}s budget={budget_secs}s stop={stop_stage}",
+        scan_started.elapsed().as_secs()
+    ));
+    Err(AetherError::Other(format!(
+        "No native HTTP/3 gateway passed payload validation after {tried} peers in {}s (budget {budget_secs}s, stop {stop_stage}); see H3 diagnostics",
+        scan_started.elapsed().as_secs()
+    )))
 }
 
 pub(crate) fn h3_diagnostic(message: impl std::fmt::Display) {
@@ -3131,7 +3399,7 @@ impl<S> Drop for ScanTunnel<S> {
 async fn start_scan_tunnel<S>(
     stack: S,
     control: tokio::sync::mpsc::Sender<quic::Control>,
-    ready_rx: tokio::sync::oneshot::Receiver<()>,
+    mut ready_rx: tokio::sync::oneshot::Receiver<()>,
     run: impl std::future::Future<Output = Result<()>> + Send + 'static,
 ) -> Result<ScanTunnel<S>> {
     let mut running = ScanTunnel {
@@ -3139,11 +3407,34 @@ async fn start_scan_tunnel<S>(
         _control: control,
         task: tokio::spawn(run),
     };
-    tokio::select! {
-        result = &mut running.task => join_outcome("candidate tunnel", result)?,
-        result = tokio::time::timeout(Duration::from_secs(12), ready_rx) => {
-            result.map_err(|_| AetherError::Masque("candidate startup timed out".into()))?
-                .map_err(|_| AetherError::Masque("candidate stopped before accepting CONNECT-IP".into()))?;
+    // Poll readiness and task completion together, and always surface the
+    // run's real error when it ends before CONNECT-IP. The old select raced
+    // the task arm against the dropped-ready-sender arm, so one
+    // network-unreachable flap showed as an alternating mix of the real io
+    // error and a generic "candidate stopped before accepting CONNECT-IP",
+    // hiding that the local route was gone.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        if running.task.is_finished() {
+            join_outcome("candidate tunnel", (&mut running.task).await)?;
+        }
+        match tokio::time::timeout(Duration::from_millis(250), &mut ready_rx).await {
+            Ok(Ok(())) => break,
+            Ok(Err(_)) => {
+                // Ready sender dropped: the run ended (or is ending).
+                match tokio::time::timeout(Duration::from_secs(2), &mut running.task).await {
+                    Ok(result) => join_outcome("candidate tunnel", result)?,
+                    Err(_) => {
+                        return Err(AetherError::Masque(
+                            "candidate stopped before accepting CONNECT-IP".into(),
+                        ));
+                    }
+                }
+            }
+            Err(_) if tokio::time::Instant::now() >= deadline => {
+                return Err(AetherError::Masque("candidate startup timed out".into()));
+            }
+            Err(_) => {}
         }
     }
     Ok(running)
@@ -3170,9 +3461,19 @@ pub async fn open_scan_carrier_cached(
     }
     cfg.pin_endpoint = true;
     cfg.expected_pins = consts::MASQUE_PINS.iter().map(|pin| pin.to_vec()).collect();
-    match tls::authenticate_h2_carrier(peer, &cfg.sni, &cfg.cert_pem, &cfg.key_pem, verifier).await {
-        Ok(pin) => cfg.expected_pins.push(pin.to_vec()),
-        Err(error) => log::debug!("H2 carrier {peer} Web PKI: {error}"),
+    // The Web-PKI precheck only adds one more pin; its failure is not fatal
+    // (the built-in pins still apply). Bound it tightly: at its own 8 s
+    // timeout it doubled every blackholed candidate's cost before the real
+    // dial even started, which is how a 60 s scan tried only 15 carriers.
+    match tokio::time::timeout(
+        Duration::from_millis(1500),
+        tls::authenticate_h2_carrier(peer, &cfg.sni, &cfg.cert_pem, &cfg.key_pem, verifier),
+    )
+    .await
+    {
+        Ok(Ok(pin)) => cfg.expected_pins.push(pin.to_vec()),
+        Ok(Err(error)) => log::debug!("H2 carrier {peer} Web PKI: {error}"),
+        Err(_) => log::debug!("H2 carrier {peer} Web PKI: precheck timed out; dialling anyway"),
     }
     let (channels, internals) = quic::channels();
     let (addr_tx, addr_rx) = tokio::sync::mpsc::channel(8);
@@ -3313,6 +3614,53 @@ pub fn unique_scan_peers(peers: impl IntoIterator<Item = SocketAddr>, ip: IpScan
         .collect()
 }
 
+fn h2_carrier_peers(
+    options: &StartOptions,
+    outer_identity: &account::Identity,
+    clean_carriers: &[SocketAddr],
+    family: IpScan,
+) -> Vec<SocketAddr> {
+    let assigned = assigned_masque_peer(outer_identity)
+        .map(|peer| SocketAddr::new(peer.ip(), consts::QUIC_PORT));
+    let generated = (options.endpoint_discovery != EndpointDiscovery::CleanOnly)
+        .then(|| prober::masque_scan_peers(options.scan_mode, &[consts::QUIC_PORT], family));
+    let include_assigned = options.endpoint_discovery != EndpointDiscovery::CleanOnly;
+    unique_scan_peers(
+        clean_carriers
+            .iter()
+            .copied()
+            .chain(assigned.filter(|_| include_assigned))
+            .chain(generated.into_iter().flatten()),
+        family,
+    )
+}
+
+/// A failure of the local route, not of the peer: every candidate in a batch
+/// failing this way inside milliseconds means the underlying network just
+/// lost (or is regaining) a family. Advancing through the peer list then
+/// burns the whole scan in seconds; the batch must be retried after a
+/// backoff, with the carrier family re-probed.
+pub(crate) fn is_local_network_failure(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "network is unreachable",
+        "network unreachable",
+        "no route to host",
+        "cannot assign requested address",
+        "address not available",
+        "socket protection failed",
+        "os error 101",
+        "os error 99",
+        "os error 113",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+fn local_flap_backoff(retry: u32) -> Duration {
+    Duration::from_millis(500u64 << retry.min(3))
+}
+
 async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
     if options.tun_fd.is_some()
         || !options.listen.ip().is_loopback()
@@ -3330,7 +3678,7 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
     // setting itself. Without this the H2 carrier ignored strict IPv6 and
     // dialled IPv4 while the inner H3 scan used IPv6.
     let host_v6 = configure_masque_ip_setting(options, true).await;
-    let carrier_family = h3_over_h2_carrier_family(options, host_v6);
+    let mut carrier_family = h3_over_h2_carrier_family(options, host_v6);
     crate::ffi::record_log(format!(
         "H3 New Method: H2 carrier {} · inner H3 {}",
         ip_family_label(carrier_family),
@@ -3372,9 +3720,13 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
     };
     let (budget, comparison_window, inner_budget, comparison_count, max_inner_attempts) =
         match options.scan_mode {
-            ScanMode::Turbo => (60, 4, 15, 2, 12),
-            ScanMode::Balanced => (80, 7, 20, 3, 18),
-            ScanMode::Thorough | ScanMode::Stealth | ScanMode::Ironclad => (130, 12, 28, 5, 30),
+            // Continuation budgets: carrier/inner failures keep scanning
+            // through more batches and inner peers in the same attempt.
+            // Turbo stays shortest; thorough/stealth/ironclad longest.
+            ScanMode::Turbo => (90, 4, 15, 2, 24),
+            ScanMode::Balanced => (150, 7, 20, 3, 40),
+            ScanMode::Thorough => (240, 12, 28, 5, 72),
+            ScanMode::Stealth | ScanMode::Ironclad => (300, 12, 28, 5, 72),
         };
     let h2_peers = if let Some(peer) = options.h2_carrier_peer {
         if !masque_ip_ok(&peer) {
@@ -3385,18 +3737,7 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
         }
         vec![peer]
     } else {
-        let assigned = assigned_masque_peer(&outer_identity)
-            .map(|peer| SocketAddr::new(peer.ip(), consts::QUIC_PORT));
-        let generated = (options.endpoint_discovery != EndpointDiscovery::CleanOnly)
-            .then(|| prober::masque_scan_peers(options.scan_mode, &[consts::QUIC_PORT], carrier_family));
-        let include_assigned = options.endpoint_discovery != EndpointDiscovery::CleanOnly;
-        unique_scan_peers(
-            clean_carriers
-                .into_iter()
-                .chain(assigned.filter(|_| include_assigned))
-                .chain(generated.into_iter().flatten()),
-            carrier_family,
-        )
+        h2_carrier_peers(options, &outer_identity, &clean_carriers, carrier_family)
     };
     let h3_peers = if let Some(peer) = options.forced_peer {
         if !masque_ip_ok(&peer) {
@@ -3440,6 +3781,11 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
         budget,
         max_inner_attempts
     ));
+    crate::ffi::record_log(format!(
+        "H3 New Method scan: carriers={} inner-candidates={} budget={budget}s max-inner-attempts={max_inner_attempts}",
+        h2_peers.len(),
+        h3_peers.len()
+    ));
 
     // A dead inner candidate is never retried endlessly: each
     // (carrier, inner) pair runs once, each inner peer at most twice
@@ -3454,34 +3800,101 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
     let mut payload_failures = 0usize;
     let mut startup_failures = 0usize;
 
-    for batch in h2_peers.chunks(3) {
+    // Index-based batches so a local route flap can retry the same batch
+    // after a backoff instead of burning the whole peer list in seconds
+    // (the 09:08 recovery: ~150 carriers rejected in 5 s, all instant
+    // local failures, while the route was still coming back).
+    let mut batches: Vec<Vec<SocketAddr>> =
+        h2_peers.chunks(3).map(|chunk| chunk.to_vec()).collect();
+    let mut batch_index = 0usize;
+    let mut local_retries = 0u32;
+    let mut family_switches = 0u32;
+    const MAX_LOCAL_RETRIES: u32 = 3;
+    const MAX_FAMILY_SWITCHES: u32 = 2;
+    while batch_index < batches.len() {
         if tokio::time::Instant::now() >= deadline || total_inner_attempts >= max_inner_attempts {
             break;
         }
+        let batch = batches[batch_index].clone();
         crate::ffi::record_log("H3 New Method: Scanning IP addresses");
         carriers_tried += batch.len();
-        let carriers = futures::stream::iter(batch.iter().copied().map(|peer| {
+        let results = futures::stream::iter(batch.iter().copied().map(|peer| {
             let outer_identity = &outer_identity;
             async move {
                 match open_scan_carrier(outer_identity, peer, None).await {
-                    Ok(carrier) => Some((peer, carrier)),
+                    Ok(carrier) => Ok((peer, carrier)),
                     Err(error) => {
                         h3_diagnostic(format!("H2 carrier {peer} rejected: {error}"));
-                        None
+                        Err(error.to_string())
                     }
                 }
             }
         }))
         .buffer_unordered(3)
-        .filter_map(std::future::ready)
         .collect::<Vec<_>>();
-        let Ok(mut carriers) = tokio::time::timeout_at(deadline, carriers).await else {
+        let Ok(results) = tokio::time::timeout_at(deadline, results).await else {
             break;
         };
+        let mut carriers = Vec::new();
+        let mut carrier_errors = Vec::new();
+        for result in results {
+            match result {
+                Ok(carrier) => carriers.push(carrier),
+                Err(error) => carrier_errors.push(error),
+            }
+        }
         carriers_opened += carriers.len();
         if carriers.is_empty() {
+            // The family picture may have flipped since the scan started:
+            // IPv6 route gone at recovery start (fell back to IPv4) and
+            // back seconds later, or the reverse. Re-probe and rebuild the
+            // carrier list for the family the network now has. A forced
+            // carrier peer is the caller's explicit choice: never rebuild.
+            if options.h2_carrier_peer.is_none() && family_switches < MAX_FAMILY_SWITCHES {
+                let host_v6_now = prober::host_has_ipv6().await;
+                let desired = h3_over_h2_carrier_family(options, host_v6_now);
+                if desired != carrier_family {
+                    h3_diagnostic(format!(
+                        "carrier family {} -> {} after route change; rescanning",
+                        ip_family_label(carrier_family),
+                        ip_family_label(desired)
+                    ));
+                    carrier_family = desired;
+                    family_switches += 1;
+                    batches = h2_carrier_peers(
+                        options,
+                        &outer_identity,
+                        &clean_carriers,
+                        carrier_family,
+                    )
+                    .chunks(3)
+                    .map(|chunk| chunk.to_vec())
+                    .collect();
+                    batch_index = 0;
+                    local_retries = 0;
+                    continue;
+                }
+            }
+            let all_local = !carrier_errors.is_empty()
+                && carrier_errors
+                    .iter()
+                    .all(|error| is_local_network_failure(error));
+            if all_local && local_retries < MAX_LOCAL_RETRIES {
+                let backoff = local_flap_backoff(local_retries);
+                local_retries += 1;
+                h3_diagnostic(format!(
+                    "local route unavailable; retrying the same H2 carriers in {} ms ({local_retries}/{MAX_LOCAL_RETRIES})",
+                    backoff.as_millis()
+                ));
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                tokio::time::sleep(backoff.min(remaining)).await;
+                continue;
+            }
+            local_retries = 0;
+            batch_index += 1;
             continue;
         }
+        local_retries = 0;
 
         crate::ffi::record_log("H3 New Method: Testing tunnel traffic");
         // Round-robin queue: each carrier starts with a different inner
@@ -3603,6 +4016,7 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
                 result = socks::serve(options.listen, inner.stack.clone()) => result,
             };
         }
+        batch_index += 1;
     }
 
     let stage = if carriers_opened == 0 {
@@ -3613,7 +4027,9 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
         "A/B inner startup"
     };
     let summary = format!(
-        "H3 New Method: No usable IP found — stage {stage}; H2 carriers opened {carriers_opened}/{carriers_tried}; inner attempts {total_inner_attempts}; C IP payload failures {payload_failures}; A/B startup failures {startup_failures}"
+        "H3 New Method: No usable IP found — stage {stage}; H2 carriers opened {carriers_opened}/{carriers_tried} of {} candidates; inner attempts {total_inner_attempts}/{max_inner_attempts} of {} candidates; budget {budget}s; C IP payload failures {payload_failures}; A/B startup failures {startup_failures}",
+        h2_peers.len(),
+        h3_peers.len()
     );
     crate::ffi::record_log(&summary);
     Err(AetherError::Masque(summary))
@@ -3854,6 +4270,7 @@ async fn hunt_wg_peer_with_profile(
     profile: aethernoize::AetherNoizeConfig,
     data_check: bool,
     excluded: &HashSet<SocketAddr>,
+    deadline: Option<std::time::Duration>,
 ) -> Result<SocketAddr> {
     let mode = wg_prober::WgScanMode::parse(mode_str);
     let private_key = identity.private_key_bytes()?;
@@ -3873,6 +4290,7 @@ async fn hunt_wg_peer_with_profile(
         ports: wireguard::WG_PORTS.to_vec(),
         ip,
         excluded: excluded.clone(),
+        deadline_override: deadline,
     };
 
     let best = wg_prober::hunt_best_wg_endpoint(&probe, mode).await?;
@@ -3888,7 +4306,29 @@ async fn hunt_wg_peer(
     excluded: &HashSet<SocketAddr>,
 ) -> Result<(SocketAddr, aethernoize::AetherNoizeConfig, String)> {
     let multi = candidates.len() > 1;
+    // One shared finite budget across obfuscation profiles: the first
+    // profile gets the full mode budget, later profiles continue with
+    // whatever remains (total at most 1.5x the mode budget), and
+    // endpoints already tried under one profile are not relaunched
+    // under the next where feasible.
+    let mode = wg_prober::WgScanMode::parse(mode_str);
+    let total_budget = std::time::Duration::from_secs(
+        wg_prober::wg_budget_secs(mode).saturating_mul(3) / 2,
+    );
+    let hunt_started = Instant::now();
+    let mut excluded = excluded.clone();
+    let profile_count = candidates.len();
     for (name, profile) in candidates {
+        let remaining = total_budget.saturating_sub(hunt_started.elapsed());
+        if remaining.is_zero() {
+            crate::ffi::record_log(format!(
+                "WireGuard scan result: profiles={} elapsed={}s budget={}s stop=profile-budget",
+                profile_count,
+                hunt_started.elapsed().as_secs(),
+                total_budget.as_secs()
+            ));
+            break;
+        }
         log::info!(
             "[*] hunting for a working WireGuard endpoint (handshake + data-plane verification, aethernoize='{name}')"
         );
@@ -3899,7 +4339,8 @@ async fn hunt_wg_peer(
             name,
             profile.clone(),
             data_check,
-            excluded,
+            &excluded,
+            Some(remaining),
         )
         .await
         {
@@ -3910,6 +4351,15 @@ async fn hunt_wg_peer(
                 return Ok((peer, profile.clone(), name.clone()));
             }
             Err(e) => {
+                let stats = wg_prober::last_wg_scan_stats();
+                excluded.extend(stats.tried.iter().copied());
+                crate::ffi::record_log(format!(
+                    "WireGuard scan continuing: profile {name} tried={} candidates={} stop={}; {} endpoints excluded for the next profile",
+                    stats.launched,
+                    stats.candidates,
+                    stats.stop_stage,
+                    excluded.len()
+                ));
                 if multi {
                     log::warn!("[-] profile '{name}' found no data-plane endpoint: {e}; trying next profile");
                 } else {
@@ -3971,6 +4421,9 @@ async fn run_wireguard(
         .map_err(|_| AetherError::Other("invalid ipv4".into()))?;
 
     let mut quick: Option<(SocketAddr, aethernoize::AetherNoizeConfig, String)> = None;
+    // Assigned/cached endpoints that already failed in this attempt are
+    // excluded from the scan instead of being relaunched by it.
+    let mut scan_excluded: HashSet<SocketAddr> = HashSet::new();
 
     if forced.is_none() {
         if let Some(assigned) = std::env::var("AETHER_TEAM_ENDPOINT")
@@ -4007,8 +4460,12 @@ async fn run_wireguard(
                 }
             }
             if quick.is_none() {
+                scan_excluded.insert(assigned);
                 log::warn!(
                     "[-] the assigned endpoint {assigned} did not pass validation; falling back to scanning"
+                );
+                crate::ffi::record_log(
+                    "WireGuard scan continuing: assigned endpoint failed; scanning wider",
                 );
             }
         }
@@ -4041,8 +4498,12 @@ async fn run_wireguard(
                             quick = Some((peer, profile, cached.profile.clone()));
                         }
                         Err(e) => {
+                            scan_excluded.insert(peer);
                             log::warn!(
                                 "[-] cached endpoint {peer} no longer works ({e}); scanning fresh"
+                            );
+                            crate::ffi::record_log(
+                                "WireGuard scan continuing: cached endpoint failed; scanning wider",
                             );
                         }
                     }
@@ -4157,8 +4618,9 @@ async fn run_wireguard(
                             None => return Err(AetherError::NoCleanEndpoint),
                         }
                     } else {
-                        let excluded: HashSet<SocketAddr> =
+                        let mut excluded: HashSet<SocketAddr> =
                             endpoint_cooldowns.keys().copied().collect();
+                        excluded.extend(scan_excluded.iter().copied());
                         match hunt_wg_peer(
                             &identity,
                             &candidates,
@@ -5235,6 +5697,22 @@ mod tests {
     /// which on an Iranian carrier is the difference between a tunnel and a
     /// blocked handshake. That is the case worth pinning.
     #[test]
+    fn manual_h3_pin_stays_h3_while_auto_may_fall_back_to_h2() {
+        let mut options = StartOptions::new(Protocol::Masque, "aether.toml");
+        // Manual H3 pin with continuation: no H2 fallback stages.
+        options.masque_auto_carrier = false;
+        options.deep_scan_continuation = true;
+        assert!(!masque_h2_fallback_allowed(&options));
+        // Auto: H3 first, H2 fallback preserved.
+        options.masque_auto_carrier = true;
+        assert!(masque_h2_fallback_allowed(&options));
+        // Short retune probe keeps legacy behaviour.
+        options.masque_auto_carrier = false;
+        options.deep_scan_continuation = false;
+        assert!(masque_h2_fallback_allowed(&options));
+    }
+
+    #[test]
     fn wow_scan_profile_matches_outer_tunnel_not_user_profile() {
         let mut options = StartOptions::new(Protocol::WarpInWarp, "aether.toml");
         options.obfuscation_profile = Some("aggressive".to_string());
@@ -5449,6 +5927,30 @@ mod tests {
         options.ip_scan = IpScan::V4;
         assert_eq!(h3_over_h2_carrier_family(&options, true), IpScan::Both);
         assert_eq!(h3_over_h2_carrier_family(&options, false), IpScan::V4);
+    }
+
+    #[test]
+    fn local_route_failures_are_told_apart_from_peer_failures() {
+        assert!(is_local_network_failure(
+            "io: Network is unreachable (os error 101)"
+        ));
+        assert!(is_local_network_failure("io: No route to host (os error 113)"));
+        assert!(is_local_network_failure(
+            "io: Android VPN socket protection failed"
+        ));
+        assert!(!is_local_network_failure("masque: h2 connect-ip status 400"));
+        assert!(!is_local_network_failure(
+            "tls: h2 tls handshake with 162.159.199.1:443 timed out"
+        ));
+        assert!(!is_local_network_failure("masque: candidate startup timed out"));
+    }
+
+    #[test]
+    fn local_flap_backoff_is_bounded_and_grows() {
+        assert_eq!(local_flap_backoff(0), Duration::from_millis(500));
+        assert_eq!(local_flap_backoff(1), Duration::from_secs(1));
+        assert_eq!(local_flap_backoff(2), Duration::from_secs(2));
+        assert_eq!(local_flap_backoff(9), Duration::from_secs(4));
     }
 
     /// The gateway the enrollment response names must win over the stale

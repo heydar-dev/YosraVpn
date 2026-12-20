@@ -108,4 +108,80 @@ class NetworkIpv6Test {
     fun noCandidatesIsUnknown() {
         assertEquals(NetworkIpv6.State.UNKNOWN, NetworkIpv6.stateOf(emptyList()).state)
     }
+
+    private fun snapshotOf(state: NetworkIpv6.State) = when (state) {
+        NetworkIpv6.State.ON -> NetworkIpv6.stateOf(
+            listOf(candidate(NetworkIpv6.Transport.MOBILE, active = true, globalV6 = true, defaultRoute = true)),
+        )
+        NetworkIpv6.State.OFF -> NetworkIpv6.stateOf(
+            listOf(candidate(NetworkIpv6.Transport.MOBILE, active = true)),
+        )
+        NetworkIpv6.State.UNKNOWN -> NetworkIpv6.stateOf(emptyList())
+    }
+
+    private fun stabilised(vararg states: NetworkIpv6.State): Pair<NetworkIpv6.Stabilised, List<String>> {
+        val queue = ArrayDeque(states.toList())
+        val logs = mutableListOf<String>()
+        val result = kotlinx.coroutines.runBlocking {
+            NetworkIpv6.snapshotStable(maxSamples = 6, intervalMs = 0, log = { logs += it }) {
+                snapshotOf(if (queue.size > 1) queue.removeFirst() else queue.first())
+            }
+        }
+        return result to logs
+    }
+
+    @Test
+    fun onIsAcceptedFromASingleSample() {
+        val (result, _) = stabilised(NetworkIpv6.State.ON)
+        assertEquals(NetworkIpv6.State.ON, result.state)
+        assertEquals(1, result.samples.size)
+    }
+
+    @Test
+    fun transientOffThenOnStabilisesOnAndLogsTheTransition() {
+        val (flapped, flapLogs) = stabilised(NetworkIpv6.State.OFF, NetworkIpv6.State.ON)
+        assertEquals(NetworkIpv6.State.ON, flapped.state)
+        assertEquals(1, flapped.transitions)
+        assertTrue(flapLogs.any { it.contains("OFF -> ON") })
+    }
+
+    @Test
+    fun offNeedsTwoConsecutiveCandidateSamples() {
+        val (result, _) = stabilised(NetworkIpv6.State.OFF)
+        assertEquals(NetworkIpv6.State.OFF, result.state)
+        assertEquals(2, result.samples.size)
+    }
+
+    @Test
+    fun transientNoNetworkNeverBecomesOff() {
+        val (unknownOnly, _) = stabilised(NetworkIpv6.State.UNKNOWN)
+        assertEquals(NetworkIpv6.State.UNKNOWN, unknownOnly.state)
+        assertEquals(6, unknownOnly.samples.size)
+        // A lone OFF sample broken up by no-network gaps is unconfirmed.
+        val (mixed, _) = stabilised(
+            NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.OFF,
+            NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.OFF,
+            NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.OFF,
+        )
+        assertEquals(NetworkIpv6.State.UNKNOWN, mixed.state)
+        val (recovered, _) = stabilised(
+            NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.ON,
+        )
+        assertEquals(NetworkIpv6.State.ON, recovered.state)
+    }
+
+    @Test
+    fun pureDecisionRules() {
+        assertEquals(NetworkIpv6.State.ON, NetworkIpv6.stabilisedDecision(listOf(NetworkIpv6.State.ON)))
+        assertEquals(
+            NetworkIpv6.State.OFF,
+            NetworkIpv6.stabilisedDecision(listOf(NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.OFF, NetworkIpv6.State.OFF)),
+        )
+        assertEquals(null, NetworkIpv6.stabilisedDecision(listOf(NetworkIpv6.State.OFF)))
+        assertEquals(null, NetworkIpv6.stabilisedDecision(listOf(NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.OFF)))
+        assertEquals(
+            NetworkIpv6.State.UNKNOWN,
+            NetworkIpv6.stabilisedFinal(listOf(NetworkIpv6.State.UNKNOWN, NetworkIpv6.State.OFF)),
+        )
+    }
 }

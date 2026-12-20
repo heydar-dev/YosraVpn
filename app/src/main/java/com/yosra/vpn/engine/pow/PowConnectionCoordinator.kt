@@ -322,7 +322,16 @@ class PowConnectionCoordinator(
                     )
                 }
                 PowStatusStore.update(PowPhase.STARTING, 5, "Starting Yosra EoW")
-                val ipv6Snapshot = NetworkIpv6.snapshot(appContext)
+                // Bounded stabilised sampling: mobile IPv6 was seen
+                // flapping ON/OFF between attempts, and a single sample
+                // right after the previous TUN teardown can catch the
+                // prefix mid-withdrawal. OFF needs two consecutive
+                // candidate samples, transient no-network stays UNKNOWN,
+                // and every transition is logged.
+                val ipv6Stabilised = NetworkIpv6.snapshotStable(appContext) { line ->
+                    AppLogRepository.info(LogSource.POW, line)
+                }
+                val ipv6Snapshot = ipv6Stabilised.snapshot
                 val ipv6State = ipv6Snapshot.state
                 PowStatusStore.note(
                     "Network IPv6 " + when (ipv6State) {
@@ -333,7 +342,9 @@ class PowConnectionCoordinator(
                 )
                 AppLogRepository.info(
                     LogSource.POW,
-                    "Network IPv6 state=$ipv6State " + ipv6Snapshot.detail(),
+                    "Network IPv6 state=$ipv6State samples=" +
+                        ipv6Stabilised.samples.joinToString(",") { it.state.name } +
+                        " " + ipv6Snapshot.detail(),
                 )
                 val carrierLabel = when (effectiveStoreSettings().validated().carrierChoice) {
                     PowCoreConfig.CHOICE_AUTO -> "auto (H3 first, H2 fallback)"
@@ -1077,6 +1088,18 @@ class PowConnectionCoordinator(
         message.startsWith("New certificate saved") -> message
         message.startsWith("New MASQUE certificate issued") -> "New certificate issued. Retrying the gateways."
         message.startsWith("Could not refresh the MASQUE certificate") -> message
+        message.startsWith("MASQUE scan wave") -> message
+        message.startsWith("MASQUE scan continuing") -> message
+        message.startsWith("MASQUE scan result") -> message
+        message.startsWith("MASQUE known gateways result") -> message
+        message.startsWith("MASQUE clean edges result") -> message
+        message.startsWith("MASQUE H2 scan") -> message
+        message.startsWith("MASQUE HTTP/3 pin") -> message
+        message.startsWith("MASQUE H3 experimental scan") -> message
+        message.startsWith("WireGuard scan result") -> message
+        message.startsWith("WireGuard scan continuing") -> message
+        message.startsWith("WireGuard scan failed") -> message
+        message.startsWith("H3 New Method scan:") -> message
         else -> null
     }
 
@@ -1163,11 +1186,10 @@ class PowConnectionCoordinator(
             if (stopRequested.get()) return null
             val label = PowCoreConfig.outerLabel(protocol)
             val scansCarriedH3 = protocol == "masque" && plan.masqueTransport == PowCoreConfig.NATIVE_H3_OVER_H2
-            val attemptScan = if (!scansCarriedH3 && !retune && offset == 0 && protocol == "masque") {
-                PowCoreConfig.SCAN_THOROUGH
-            } else {
-                scanMode
-            }
+            // The user's scan mode sets the budget for every carrier:
+            // turbo shortest, thorough longest. Continuation waves make
+            // even balanced deeper than the old forced-thorough first wave.
+            val attemptScan = scanMode
             val budget = if (forcedPeer != null && !scansCarriedH3) 12_000L else PowCoreConfig.outerBudgetMs(
                 protocol,
                 retune = retune && !scansCarriedH3,
@@ -1208,7 +1230,8 @@ class PowConnectionCoordinator(
                     currentSettings,
                     discovery = discovery,
                     scanMode = attemptScan,
-                        )
+                    deepScanContinuation = !retune && forcedPeer == null,
+                )
             } else {
                 PowGhostHandover.shadowChainJson(appContext, protocol, currentSettings, chainPort)
             }

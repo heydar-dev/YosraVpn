@@ -363,6 +363,15 @@ impl StackHandle {
             (u8::from(v4.is_some())) | (u8::from(v6.is_some()) << 1),
             Ordering::Release,
         );
+        // A late assignment that leaves a single family also moves the
+        // payload-proven preference onto it. Otherwise domain resolution
+        // keeps aiming at the family this session just stopped carrying
+        // (validation saw assigned false/false, assignment landed after).
+        match (v4.is_some(), v6.is_some()) {
+            (true, false) => self.preferred_family.store(1, Ordering::Release),
+            (false, true) => self.preferred_family.store(2, Ordering::Release),
+            _ => {}
+        }
         self.cmd_tx
             .send(Cmd::SetAddrs { v4, v6 })
             .await
@@ -997,6 +1006,23 @@ fn service_tcp(s: &mut NetStack, ids: &mut Vec<usize>) -> bool {
             None => continue,
         };
 
+        // The open_tcp caller gave up (candidate timeout / client gone)
+        // before establishment. Reap the socket instead of letting the SYN
+        // complete into a connection nobody owns, which then lingered in
+        // tcp_conns for the life of the stack.
+        let abandoned = s
+            .tcp_conns
+            .get(&id)
+            .and_then(|st| st.connect_resp.as_ref())
+            .is_some_and(|resp| resp.is_closed());
+        if abandoned {
+            s.sockets.remove(handle);
+            s.tcp_conns.remove(&id);
+            #[cfg(feature = "pow")]
+            s.download_wait.cancel(id);
+            continue;
+        }
+
         let state = s.sockets.get_mut::<tcp::Socket>(handle).state();
         if !s.tcp_conns[&id].established && state == tcp::State::Established {
             if let Some(st) = s.tcp_conns.get_mut(&id) {
@@ -1352,6 +1378,32 @@ mod tests {
             .expect("the pending command should open the socket before the inbound batch")
             .unwrap();
         assert_eq!(payload, [0; 8]);
+    }
+
+    #[tokio::test]
+    async fn a_single_assigned_family_moves_the_dns_preference_onto_it() {
+        let (_inbound_tx, inbound_rx) = mpsc::channel(4);
+        let (outbound_tx, _outbound_rx) = mpsc::channel(4);
+        let stack = spawn("172.16.0.2", "2606:4700:110::2", 1200, inbound_rx, outbound_tx)
+            .unwrap();
+        stack.set_preferred_ipv6(true);
+        assert_eq!(stack.address_families(), (true, true));
+        assert_eq!(stack.preferred_ipv6(), Some(true));
+
+        // Late assignment strips IPv6: preference must follow the stack.
+        stack
+            .set_addrs(Some((Ipv4Addr::new(172, 16, 0, 2), 32)), None)
+            .await
+            .unwrap();
+        assert_eq!(stack.address_families(), (true, false));
+        assert_eq!(stack.preferred_ipv6(), Some(false));
+
+        stack
+            .set_addrs(None, Some(("2606:4700:110::2".parse().unwrap(), 128)))
+            .await
+            .unwrap();
+        assert_eq!(stack.address_families(), (false, true));
+        assert_eq!(stack.preferred_ipv6(), Some(true));
     }
 
     #[cfg(feature = "pow")]

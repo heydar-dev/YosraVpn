@@ -93,6 +93,7 @@ internal object PowGhostHandover {
             settings,
             discovery = PowCoreConfig.DISCOVERY_FRESH,
             scanMode = PowCoreConfig.SCAN_TURBO,
+            deepScanContinuation = false,
         )
         return runCatching {
             val obj = org.json.JSONObject(base)

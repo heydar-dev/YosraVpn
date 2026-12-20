@@ -1709,6 +1709,30 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("Psiphon country") && "retrying same country" in text ->
                 PowStepCopy("Psiphon country not connected yet", "retrying same country")
             text.startsWith("Measuring download speed") -> PowStepCopy("Measuring download speed")
+            text.startsWith("MASQUE scan wave") && "result:" in text ->
+                PowStepCopy("MASQUE scan wave result", text.substringAfter("result:").trim())
+            text.startsWith("MASQUE scan wave") ->
+                PowStepCopy("MASQUE deep scan wave", text.substringAfter(":").trim())
+            text.startsWith("MASQUE scan continuing") ->
+                PowStepCopy("Scan continuing wider", text.substringAfter(":").trim())
+            text.startsWith("MASQUE scan result") ->
+                PowStepCopy("MASQUE scan result", text.substringAfter(":").trim())
+            text.startsWith("MASQUE known gateways result") ->
+                PowStepCopy("Known gateways result", text.substringAfter(":").trim())
+            text.startsWith("MASQUE clean edges result") ->
+                PowStepCopy("Clean edges result", text.substringAfter(":").trim())
+            text.startsWith("MASQUE H2 scan") ->
+                PowStepCopy("MASQUE HTTP/2 scan", text.substringAfter(":").trim())
+            text.startsWith("MASQUE HTTP/3 pin") ->
+                PowStepCopy("HTTP/3 pin kept", text.substringAfter(":").trim())
+            text.startsWith("MASQUE H3 experimental scan") ->
+                PowStepCopy("H3 experimental scan", text.substringAfter(":").trim())
+            text.startsWith("WireGuard scan result") ->
+                PowStepCopy("WireGuard scan result", text.substringAfter(":").trim())
+            text.startsWith("WireGuard scan continuing") ->
+                PowStepCopy("WireGuard scan continuing", text.substringAfter(":").trim())
+            text.startsWith("H3 New Method scan:") ->
+                PowStepCopy("H3 New Method scan", text.substringAfter(":").trim())
             else -> PowStepCopy(text)
         }
     }
@@ -1833,6 +1857,30 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Psiphon country") && "retrying same country" in text ->
             PowStepCopy("سایفون هنوز در کشور انتخابی وصل نشده", "تلاش دوباره در همان کشور")
         text.startsWith("Measuring download speed") -> PowStepCopy("سنجش سرعت دانلود پیش از اتصال")
+        text.startsWith("MASQUE scan wave") && "result:" in text ->
+            PowStepCopy("نتیجهٔ موج اسکن MASQUE", text.substringAfter("result:").trim())
+        text.startsWith("MASQUE scan wave") ->
+            PowStepCopy("موج اسکن عمیق MASQUE", text.substringAfter(":").trim())
+        text.startsWith("MASQUE scan continuing") ->
+            PowStepCopy("اسکن وسیع‌تر ادامه دارد", text.substringAfter(":").trim())
+        text.startsWith("MASQUE scan result") ->
+            PowStepCopy("نتیجهٔ اسکن MASQUE", text.substringAfter(":").trim())
+        text.startsWith("MASQUE known gateways result") ->
+            PowStepCopy("نتیجهٔ دروازه‌های شناخته‌شده", text.substringAfter(":").trim())
+        text.startsWith("MASQUE clean edges result") ->
+            PowStepCopy("نتیجهٔ لبه‌های تمیز", text.substringAfter(":").trim())
+        text.startsWith("MASQUE H2 scan") ->
+            PowStepCopy("اسکن HTTP/2", text.substringAfter(":").trim())
+        text.startsWith("MASQUE HTTP/3 pin") ->
+            PowStepCopy("حالت HTTP/3 ثابت ماند", text.substringAfter(":").trim())
+        text.startsWith("MASQUE H3 experimental scan") ->
+            PowStepCopy("اسکن آزمایشی H3", text.substringAfter(":").trim())
+        text.startsWith("WireGuard scan result") ->
+            PowStepCopy("نتیجهٔ اسکن WireGuard", text.substringAfter(":").trim())
+        text.startsWith("WireGuard scan continuing") ->
+            PowStepCopy("اسکن WireGuard ادامه دارد", text.substringAfter(":").trim())
+        text.startsWith("H3 New Method scan:") ->
+            PowStepCopy("اسکن روش جدید H3", text.substringAfter(":").trim())
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
     }
 }
