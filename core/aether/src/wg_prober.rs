@@ -315,7 +315,8 @@ pub async fn hunt_best_wg_endpoint(probe: &WgProbe, mode: WgScanMode) -> Result<
         first_ports.join("/"),
         st.concurrency,
         st.per_probe_timeout,
-        st.overall_deadline
+        st.overall_deadline,
+        st.no_reply_cutoff
     ));
     log::info!(
         "[*] wireguard scan mode={} ip={} candidates={} ports={:?} concurrency={} per_probe={:?} budget={:?}",
