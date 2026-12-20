@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Third-party rights and attributions are preserved.
 
-package com.yosra.vpn.engine.direct
+package com.yosra.vpn.engine.exit
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

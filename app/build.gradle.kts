@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -26,13 +26,10 @@ val releaseSigningAvailable = signingPropertiesFile.isFile &&
     signingProperties.getProperty("storeFile").orEmpty().isNotBlank()
 
 val gpsMockTest = providers.gradleProperty("yosraGpsMockTest").orNull == "true"
-val openRungTest = providers.gradleProperty("yosraOpenRungTest").orNull == "true"
 val powDiagnosticLibs = providers.gradleProperty("yosraPowDiagnosticLibs").orNull?.let { rootProject.file(it) }
 if (powDiagnosticLibs != null) {
-    check(!openRungTest && !gpsMockTest && powDiagnosticLibs.resolve("arm64-v8a/libyosra.so").isFile)
+    check(!gpsMockTest && powDiagnosticLibs.resolve("arm64-v8a/libyosra.so").isFile)
     layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("pow-masque-diagnostic/app"))
-} else if (openRungTest) {
-    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("openrung-test/app"))
 } else if (gpsMockTest) {
     layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("gps-mock-test/app"))
 }
@@ -50,7 +47,6 @@ android {
         versionCode = 601
         versionName = "2.1.5"
 
-        buildConfigField("boolean", "OPENRUNG_TEST", openRungTest.toString())
         buildConfigField("boolean", "TV_MODE", "false")
         buildConfigField("boolean", "GPS_MOCK_TEST", "false")
 
@@ -174,6 +170,9 @@ android {
             // Go PT binaries are already built with -s -w; stripping them
             // again is slow and memory-heavy in CI (daemon OOM).
             keepDebugSymbols += listOf("**/liblyrebird.so", "**/libconjure.so")
+            // Restored source-parts from pre-removal builds must never
+            // reintroduce the removed Direct engine libraries.
+            excludes += listOf("**/libDirect.so", "**/libdirect_jni.so", "**/libbyedpi.so")
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -369,11 +368,11 @@ dependencies {
 }
 
 val nativeCoreAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-val coreLibraries = mapOf("Pow" to "libyosra.so", "Direct" to "libDirect.so")
+val coreLibraries = mapOf("Pow" to "libyosra.so")
 val nativeNoticeAssets = layout.buildDirectory.dir("generated/nativeCoreNotices/assets")
 val copyNativeCoreNotices = tasks.register<Sync>("copyNativeCoreNotices") {
     from(rootProject.file("THIRD_PARTY_NOTICES.md"))
-    from(rootProject.file("core/direct/LICENSE")) { rename { "Apache-2.0.txt" } }
+    from(rootProject.file("core/aether/LICENSE")) { rename { "AGPL-3.0.txt" } }
     from(rootProject.file("core/aether/TRADEMARK.md")) { rename { "AETHER-TRADEMARK.md" } }
     into(nativeNoticeAssets.map { it.dir("licenses") })
 }
@@ -399,10 +398,6 @@ for ((core, library) in coreLibraries) {
             environment("ANDROID_HOME", android.sdkDirectory.absolutePath)
             inputs.dir(rootProject.file("core/aether/src"))
             inputs.files(rootProject.file("core/aether/Cargo.toml"), rootProject.file("core/aether/Cargo.lock"), script)
-            if (core == "Direct") {
-                inputs.dir(rootProject.file("core/direct/src"))
-                inputs.files(rootProject.file("core/direct/Cargo.toml"), rootProject.file("core/direct/Cargo.lock"))
-            }
             outputs.file(output)
         }
         tasks.named("preBuild").configure { dependsOn(task) }
@@ -415,11 +410,11 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
             for (abi in nativeCoreAbis) {
                 val binary = file("src/main/jniLibs/$abi/$library")
                 val contents = if (binary.isFile) binary.readText(Charsets.ISO_8859_1) else ""
-                val correctCore = if (core == "Direct") {
-                    contents.contains("direct_start") && contents.contains("Direct IP sweep ") && !contents.contains("aether_start_json")
-                } else {
-                    contents.contains("aether_start_json") && !contents.contains("Direct IP sweep ")
-                }
+                val correctCore = contents.contains("aether_start_json") &&
+                    contents.contains("masque_data_check") &&
+                    contents.contains("aether_gate_stack") &&
+                    !contents.contains("direct_start") &&
+                    !contents.contains("Direct IP sweep ")
                 check(correctCore) {
                     "Rebuild $library for $abi with core/build-android.ps1 -Abi $abi -Core $core."
                 }

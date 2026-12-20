@@ -36,6 +36,10 @@ object PowCoreConfig {
 
     fun identityPath(context: Context): File = File(context.filesDir, "yosra-pow.toml")
 
+    /** Separate outer identity for H3-over-H2; never share inner IPs. */
+    fun h3CarrierIdentityPath(context: Context): File =
+        File(context.filesDir, "yosra-pow-h3-carrier.toml")
+
     fun masqueCachePath(context: Context): File = File(context.filesDir, "yosra-pow-masque-cache.json")
 
     fun lastconnPath(context: Context): File = File(context.filesDir, "yosra-pow-lastconn.toml")
@@ -94,6 +98,9 @@ object PowCoreConfig {
             settings.validated().carrierChoice == CHOICE_MASQUE_H3_EXPERIMENTAL -> NATIVE_H3_EXPERIMENTAL
             else -> plan.masqueTransport
         })
+        if (protocol == "masque" && plan.masqueTransport == NATIVE_H3_OVER_H2) {
+            put("h2_carrier_config", h3CarrierIdentityPath(context).absolutePath)
+        }
         if (protocol == "masque" && plan.masqueTransport == "h2") {
             put("masque_data_check", settings.validated().masqueDataCheck)
         put("masque_validate_secs", settings.validated().masqueValidateSecs)
@@ -187,7 +194,7 @@ object PowCoreConfig {
 
     fun candidates(settings: PowEngineSettings): List<String> {
         val mode = settings.outerTransport
-        // Auto carrier selection is the H2/H3 equal test.
+        // Auto carrier selection is H3 first, then H2 fallback.
         val ladder = OUTER_LADDER
         return when {
             mode.isEmpty() || mode == OUTER_AUTO -> ladder
@@ -275,10 +282,10 @@ object PowCoreConfig {
 
 
     /**
-     * Plan from the separate protocol/carrier choice. Auto: MASQUE H2
-     * and H3 get an equal test (same scan and
-     * data-pass check, see PowConnectionCoordinator) and the first one
-     * that really carries data wins, with a flip on blackhole. A manual
+     * Plan from the separate protocol/carrier choice. Auto: MASQUE HTTP/3
+     * (the fastest mode) goes first, with the same scan and data-pass
+     * check; HTTP/2 is tried only when H3 fails or carries nothing (see
+     * PowConnectionCoordinator), with a flip on blackhole. A manual
      * choice fixes only the protocol/carrier; IP family, H2 fragment and
      * saved IPs live in their own settings.
      */
@@ -304,12 +311,12 @@ object PowCoreConfig {
             CHOICE_MASQUE_H3_OVER_H2 -> PowOuterPlan(
                 listOf("masque"), "v4", NATIVE_H3_OVER_H2, false, true, H3_NEW_METHOD_LABEL,
             )
-            // Auto carrier: starts on H2 (or the last carrier that
-            // worked, via the flip state) and the coordinator gives H3
-            // the same equal test when H2 carries nothing.
+            // Auto carrier: H3 first (fastest), unless a blackhole flip
+            // rewrote the choice; the coordinator falls back to H2 when
+            // H3 fails or carries nothing.
             else -> PowOuterPlan(
-                listOf("masque"), "both", "h2", false, false,
-                "MASQUE auto (H2/H3 equal test)",
+                listOf("masque"), "both", "h3", false, false,
+                "MASQUE auto (H3 first, H2 fallback)",
                 autoCarrier = true,
             )
         }
@@ -325,7 +332,7 @@ class PowOuterPlan(
     val summary: String,
     /** MASQUE H2: saved clean addresses only, no scan. */
     val savedIpsOnly: Boolean = false,
-    /** Auto carrier: H2/H3 equal test. */
+    /** Auto carrier: H3 first, H2 fallback. */
     val autoCarrier: Boolean = false,
 ) {
     fun ipFor(protocol: String): String = when (ipMode) {

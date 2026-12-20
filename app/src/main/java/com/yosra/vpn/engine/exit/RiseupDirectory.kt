@@ -1,11 +1,11 @@
-// YosraVpn Direct Core
+// YosraVpn EoW exit
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
 // SPDX-License-Identifier: Apache-2.0
 // Third-party rights and attributions are preserved.
 
-package com.yosra.vpn.engine.direct
+package com.yosra.vpn.engine.exit
 
 import android.content.Context
 import java.net.InetSocketAddress
@@ -18,7 +18,12 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.yosra.vpn.engine.pow.CatalogState
+import com.yosra.vpn.engine.pow.CatalogStats
+import com.yosra.vpn.engine.pow.CatalogStep
 import org.json.JSONObject
 
 internal object RiseupDirectory {
@@ -27,17 +32,56 @@ internal object RiseupDirectory {
     // Initial country choices from Riseup's EIP directory. Every connection reconciles with the directory.
     private val initialCountries = listOf("ca", "fr", "nl", "us")
     val countries = MutableStateFlow(initialCountries)
+    val updateState = MutableStateFlow(CatalogState())
     internal fun prefs(ctx: Context) = ctx.getSharedPreferences("direct_riseup", Context.MODE_PRIVATE)
 
     /** Refresh the country list straight from Riseup's live EIP directory. */
-    suspend fun refreshCountries(ctx: Context): Boolean = runCatching {
-            val json = fetch("$ORIGIN/3/config/eip-service.json", Proxy.NO_PROXY, 256 * 1024)
+    suspend fun refreshCountries(ctx: Context): Boolean = withContext(Dispatchers.IO) {
+        if (updateState.value.busy) return@withContext false
+        val previousStats = updateState.value.stats
+        val previousIds = prefs(ctx).getString("directory", null)
+            ?.let { runCatching { parse(it).map { relay -> relay.id }.toSet() }.getOrNull() }
+            .orEmpty()
+        updateState.value = CatalogState(step = CatalogStep.DOWNLOAD, stats = previousStats)
+        runCatching {
+            val json = fetch("$ORIGIN/3/config/eip-service.json", Proxy.NO_PROXY, 256 * 1024) { percent ->
+                updateState.value = updateState.value.copy(percent = percent)
+            }
+            updateState.value = updateState.value.copy(step = CatalogStep.VERIFY, percent = null)
             val relays = parse(json)
             val codes = relays.map { it.country }.toSet()
+            updateState.value = updateState.value.copy(step = CatalogStep.SAVE)
+            val now = System.currentTimeMillis()
             prefs(ctx).edit().putString("directory", json)
-                .putLong("updated", System.currentTimeMillis()).putStringSet("countries", codes).apply()
+                .putLong("updated", now).putStringSet("countries", codes).apply()
             countries.value = codes.sorted()
-    }.isSuccess
+            updateState.value = CatalogState(
+                stats = CatalogStats(
+                    time = now,
+                    received = relays.size,
+                    valid = relays.size,
+                    added = relays.count { it.id !in previousIds },
+                    duplicates = 0,
+                ),
+            )
+        }.onFailure {
+            updateState.value = CatalogState(stats = previousStats, error = updateState.value.step)
+        }.isSuccess
+    }
+
+    suspend fun loadReceipt(ctx: Context) = withContext(Dispatchers.IO) {
+        if (updateState.value.stats != null || updateState.value.busy) return@withContext
+        val p = prefs(ctx)
+        val updated = p.getLong("updated", 0)
+        val relays = p.getString("directory", null)
+            ?.let { runCatching { parse(it) }.getOrNull() }
+            .orEmpty()
+        if (updated > 0 && relays.isNotEmpty()) {
+            updateState.value = CatalogState(
+                stats = CatalogStats(updated, relays.size, relays.size, 0, 0),
+            )
+        }
+    }
 
     fun loadCountries(ctx: Context) {
         val p = prefs(ctx)
@@ -92,8 +136,14 @@ internal object RiseupDirectory {
         }.distinctBy { it.id }.also { check(it.isNotEmpty()) { "Riseup published no compatible TCP gateways" } }
     }
 
-    private suspend fun fetch(url: String, proxy: Proxy, limit: Int, sockets: SSLSocketFactory? = null): String =
-        withDirectHttps(URL(url), proxy) { c ->
+    private suspend fun fetch(
+        url: String,
+        proxy: Proxy,
+        limit: Int,
+        sockets: SSLSocketFactory? = null,
+        onProgress: ((Int?) -> Unit)? = null,
+    ): String =
+        withExitHttps(URL(url), proxy) { c ->
             sockets?.let { c.sslSocketFactory = it }
             c.connectTimeout = 7000
             c.readTimeout = 8000
@@ -103,11 +153,13 @@ internal object RiseupDirectory {
             c.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(4096)
+                val length = c.contentLength
                 while (true) {
                     val n = input.read(buffer)
                     if (n < 0) break
                     check(out.size() + n <= limit) { "Riseup API response too large" }
                     out.write(buffer, 0, n)
+                    if (length > 0) onProgress?.invoke((out.size() * 100L / length).toInt().coerceIn(0, 100))
                 }
                 out.toString("UTF-8")
             }

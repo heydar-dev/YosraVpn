@@ -110,12 +110,8 @@ struct NativeStartOptions {
     wireguard_config_path: Option<String>,
     masque_config_path: Option<String>,
     forced_peer: Option<String>,
-    #[cfg(feature = "direct-support")]
-    direct_retry_skip_ip: Option<std::net::IpAddr>,
-    #[cfg(feature = "direct-support")]
-    direct_preferred_peer: Option<SocketAddr>,
-    #[cfg(feature = "direct-support")]
-    direct_h2_sni: Option<String>,
+
+
     scan_mode: String,
     ip_scan: String,
     obfuscation_profile: Option<String>,
@@ -124,6 +120,11 @@ struct NativeStartOptions {
     endpoint_cache_path: Option<String>,
     endpoint_discovery: String,
     masque_transport: String,
+    /// Separate MASQUE identity for the H2 carrier in H3-over-H2. Sharing
+    /// the inner identity/IPs makes return routing between the two
+    /// CONNECT-IP sessions ambiguous.
+    #[serde(default)]
+    h2_carrier_config: Option<String>,
     pow_h2_sni: Option<String>,
     pow_h2_network: Option<String>,
     #[cfg(feature = "pow-diagnostics")]
@@ -206,12 +207,8 @@ impl Default for NativeStartOptions {
             wireguard_config_path: None,
             masque_config_path: None,
             forced_peer: None,
-            #[cfg(feature = "direct-support")]
-            direct_retry_skip_ip: None,
-            #[cfg(feature = "direct-support")]
-            direct_preferred_peer: None,
-            #[cfg(feature = "direct-support")]
-            direct_h2_sni: None,
+
+
             scan_mode: "balanced".into(),
             ip_scan: "v4".into(),
             obfuscation_profile: None,
@@ -220,6 +217,7 @@ impl Default for NativeStartOptions {
             endpoint_cache_path: None,
             endpoint_discovery: "cache".into(),
             masque_transport: "h3".into(),
+            h2_carrier_config: None,
             pow_h2_sni: None,
             pow_h2_network: None,
             #[cfg(feature = "pow-diagnostics")]
@@ -278,12 +276,6 @@ impl TryFrom<NativeStartOptions> for StartOptions {
             .forced_peer
             .map(|peer| parse_address("forced_peer", &peer))
             .transpose()?;
-        #[cfg(feature = "direct-support")]
-        {
-            options.direct_retry_skip_ip = value.direct_retry_skip_ip;
-            options.direct_preferred_peer = value.direct_preferred_peer;
-            options.direct_h2_sni = value.direct_h2_sni;
-        }
         options.scan_mode = ScanMode::parse(&value.scan_mode);
         options.ip_scan = IpScan::parse(&value.ip_scan);
         options.obfuscation_profile = value.obfuscation_profile;
@@ -296,6 +288,9 @@ impl TryFrom<NativeStartOptions> for StartOptions {
             .filter(|path| !path.trim().is_empty());
         options.endpoint_discovery = EndpointDiscovery::parse(&value.endpoint_discovery);
         options.masque_transport = MasqueTransport::parse(&value.masque_transport);
+        options.h2_carrier_config = value
+            .h2_carrier_config
+            .filter(|path| !path.trim().is_empty());
         options.pow_h2_sni = value.pow_h2_sni;
         options.pow_h2_network = value.pow_h2_network;
         #[cfg(feature = "pow-diagnostics")]
@@ -903,6 +898,15 @@ mod tests {
         assert_eq!(MasqueTransport::parse("h3"), MasqueTransport::H3);
         assert_eq!(MasqueTransport::parse("h2"), MasqueTransport::H2);
         assert_eq!(MasqueTransport::parse("h3-over-h2"), MasqueTransport::H3OverH2);
+
+        let carried = serde_json::from_str::<NativeStartOptions>(
+            r#"{"config_path":"inner.toml","protocol":"masque","masque_transport":"h3-over-h2","h2_carrier_config":"carrier.toml"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            StartOptions::try_from(carried).unwrap().h2_carrier_config.as_deref(),
+            Some("carrier.toml")
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -60,7 +60,7 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
     val settings by store.settings.collectAsStateWithLifecycle()
     val powStore = remember(context, engineMode) { if (engineMode.isPow) PowEngineStore.get(context) else null }
     val powOptimized = powStore?.settings?.collectAsStateWithLifecycle()?.value?.optimizedMode
-    val connectionCheck = if (engineMode.isDirect) settings.lightDirectChecks else powOptimized
+    val connectionCheck = powOptimized
     val accent = styleTokens()?.gradientEnd ?: YosraColors.ConnectingCyan
 
     PowDirectional {
@@ -92,7 +92,7 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                         ) {
                             BatteryPreset.entries.forEach { preset ->
                                 val maxSaver = preset == BatteryPreset.MAX_SAVER
-                                val selected = settings == preset.forEngine(settings, engineMode.isDirect) &&
+                                val selected = settings == preset.settings &&
                                     (!maxSaver || powOptimized != false)
                                 val shape = RoundedCornerShape(10.dp)
                                 Box(
@@ -102,7 +102,7 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                                         .background(if (selected) accent.copy(alpha = 0.15f) else YosraColors.Surface)
                                         .border(1.dp, if (selected) accent else YosraColors.CardBorder, shape)
                                         .selectable(selected, role = Role.RadioButton) {
-                                            store.save(preset.forEngine(store.snapshot(), engineMode.isDirect))
+                                            store.save(preset.settings)
                                             if (maxSaver && powStore != null && powOptimized == false) {
                                                 powStore.save(powStore.snapshot().copy(optimizedMode = true))
                                             }
@@ -131,20 +131,7 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     BatterySectionTitle(homeText("Battery-saving settings", "گزینه‌های صرفه‌جویی"))
                     PowCard {
-                        if (engineMode.isDirect) {
-                            PowSwitchRow(
-                                icon = Icons.Outlined.NetworkCheck,
-                                title = homeText("Balanced background checks", "پایش متعادل در پس‌زمینه"),
-                                subtitle = homeText(
-                                    "Runs fewer checks while the screen is off.",
-                                    "با صفحهٔ خاموش، دایرکت کمتر بررسی می‌شود.",
-                                ),
-                                checked = settings.lightDirectChecks,
-                                accent = accent,
-                                onCheckedChange = { store.save(settings.copy(lightDirectChecks = it)) },
-                            )
-                            PowRowDivider()
-                        } else if (powStore != null && powOptimized != null) {
+                        if (powStore != null && powOptimized != null) {
                             PowSwitchRow(
                                 icon = Icons.Outlined.NetworkCheck,
                                 title = homeText("Lighter EoW checks", "بررسی سبک اتصال EoW"),

@@ -1,4 +1,4 @@
-// YosraVpn Direct integration additions.
+// YosraVpn EoW core.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -19,8 +19,6 @@ use crate::aethernoize::{self, AetherNoizeConfig};
 use crate::error::{AetherError, Result};
 use rand::Rng;
 
-pub(crate) const DIRECT_CORE: bool = cfg!(all(feature = "direct-support", not(feature = "pow")));
-pub static DIRECT_IDLE: AtomicBool = AtomicBool::new(false);
 
 const TIMER_TICK: Duration = Duration::from_millis(250);
 const MAX_PACKET: usize = 65536;
@@ -331,11 +329,6 @@ impl WgTunnel {
         let stale_timeout = wg_stale_timeout();
         let health_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(WG_HEALTHCHECK_INTERVAL);
-            if DIRECT_CORE {
-                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            }
-            let mut outstanding = None;
-            let mut last_tick = Instant::now();
             let probe = build_dataplane_probe(local_ipv4);
             let mut out_buf = vec![0u8; MAX_PACKET];
             loop {
@@ -343,21 +336,7 @@ impl WgTunnel {
 
                 let idle = last_valid_rx_h.lock().unwrap().elapsed();
                 // A long suspension is not evidence that the peer failed. Require an unanswered probe.
-                let expired = if DIRECT_CORE {
-                    let now = Instant::now();
-                    if now.duration_since(last_tick) > WG_HEALTHCHECK_INTERVAL * 2 {
-                        outstanding = None;
-                    }
-                    last_tick = now;
-                    let grace = if DIRECT_IDLE.load(Ordering::Relaxed) { 60 } else { 12 };
-                    if idle < Duration::from_secs(grace) {
-                        outstanding = None;
-                        continue;
-                    }
-                    let failed = outstanding.is_some_and(|sent| now.duration_since(sent) >= stale_timeout);
-                    outstanding.get_or_insert(now);
-                    failed
-                } else { idle >= stale_timeout };
+                let expired = idle >= stale_timeout;
                 if expired {
                     log::warn!(
                         "[wg] no valid data from peer {} in {:?}; tunnel considered dead",
@@ -574,7 +553,7 @@ fn build_large_probe(src: Ipv4Addr, total_len: usize) -> Vec<u8> {
     icmp.push(0);
     icmp.extend_from_slice(&[0x00, 0x00]); // checksum placeholder
     icmp.extend_from_slice(&LARGE_PROBE_ID.to_be_bytes());
-    let sequence = if DIRECT_CORE { total_len as u16 } else { 1 };
+    let sequence = 1u16;
     icmp.extend_from_slice(&sequence.to_be_bytes());
     // Deterministic filler: a fixed pattern keeps the packet incompressible
     // enough to be realistic without making the probe itself random.
@@ -621,6 +600,7 @@ fn is_large_probe_reply(pkt: &[u8]) -> bool {
     icmp[0] == 0 && u16::from_be_bytes([icmp[4], icmp[5]]) == LARGE_PROBE_ID
 }
 
+#[cfg(test)]
 // The handshake can release unrelated authenticated packets before the probe completes.
 fn matches_dns_probe(pkt: &[u8], query: &[u8]) -> bool {
     if pkt.len() < 20 || pkt[0] >> 4 != 4 || pkt[9] != 17 { return false; }
@@ -631,6 +611,7 @@ fn matches_dns_probe(pkt: &[u8], query: &[u8]) -> bool {
         && pkt[udp + 8..udp + 10] == query[28..30] && pkt[udp + 10] & 0x80 != 0
 }
 
+#[cfg(test)]
 fn matches_size_probe(pkt: &[u8], size: usize, local: Ipv4Addr) -> bool {
     if !is_large_probe_reply(pkt) || pkt.len() != size || pkt[0] & 15 < 5
         || usize::from(u16::from_be_bytes([pkt[2], pkt[3]])) != size || pkt[6] & 0x3f != 0 || pkt[7] != 0 {
@@ -689,9 +670,6 @@ async fn verify_dataplane(
                 // rather than throwing away a path that demonstrably passes
                 // packets — the app's own verification still has the final say.
                 let floor = *PROBE_LADDER.last().unwrap_or(&576);
-                if DIRECT_CORE {
-                    return Ok((start.elapsed(), None));
-                }
                 INNER_MTU_HINT.store(floor, Ordering::Relaxed);
                 log::warn!(
                     "[wg] small probes passed but no rung of the size ladder round-tripped; \
@@ -721,10 +699,6 @@ async fn verify_dataplane(
                 resend_at = now + Duration::from_millis(700);
                 continue;
             }
-            if DIRECT_CORE {
-                // ICMP can be filtered independently of TCP. No size was verified.
-                return Ok((start.elapsed(), None));
-            }
             // Ladder exhausted: fall through to the shared deadline arm above,
             // which keeps the tunnel on the floor clamp.
             rung_deadline = deadline;
@@ -751,15 +725,12 @@ async fn verify_dataplane(
                             // Only the echo reply counts here. Anything else is
                             // unrelated traffic and must not be mistaken for
                             // proof that a full-size packet crossed.
-                            let valid = if DIRECT_CORE { matches_size_probe(pkt, PROBE_LADDER[index], local_ipv4) }
-                                else { is_large_probe_reply(pkt) };
+                            let valid = is_large_probe_reply(pkt);
                             if !valid {
                                 continue;
                             }
                             let size = PROBE_LADDER[index];
-                            if !DIRECT_CORE {
-                                INNER_MTU_HINT.store(size, Ordering::Relaxed);
-                            }
+                            INNER_MTU_HINT.store(size, Ordering::Relaxed);
                             let elapsed = start.elapsed();
                             if index == 0 {
                                 log::debug!(
@@ -776,7 +747,6 @@ async fn verify_dataplane(
                             return Ok((elapsed, Some(size)));
                         }
 
-                        if DIRECT_CORE && !matches_dns_probe(pkt, &small_probe) { continue; }
                         successes += 1;
                         log::debug!(
                             "[wg] dataplane round-trip {}/{} confirmed in {:?}",

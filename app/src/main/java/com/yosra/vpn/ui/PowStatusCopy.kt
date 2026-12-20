@@ -14,7 +14,17 @@ internal object PowStatusCopy {
             stage == "Comparing responsive IPs" -> "در حال مقایسهٔ آی‌پی‌های پاسخ‌گو"
             stage.startsWith("Selected IP ") ->
                 "آی‌پی انتخاب شد ${homeLtr(stage.removePrefix("Selected IP "))}"
-            stage == "No usable IP found" -> "آی‌پی قابل استفاده پیدا نشد"
+            stage.startsWith("H2 carrier ") ->
+                "حامل ${homeLtr("H2")}: ${homeLtr(stage.removePrefix("H2 carrier ").substringBefore(" ·"))} · " +
+                    "${homeLtr("H3")} داخلی: ${homeLtr(stage.substringAfter("inner H3 ", ""))}"
+            stage.startsWith("No usable IP found") -> when {
+                stage.contains("stage C IP payload") ->
+                    "تونل داخلی وصل شد، ولی ترافیک واقعی رد نشد"
+                stage.contains("stage H2 carrier") -> "حامل ${homeLtr("H2")} وصل نشد"
+                stage.contains("stage A/B inner startup") ->
+                    "تونل داخلی ${homeLtr("H3")} شروع نشد"
+                else -> "آی‌پی قابل استفاده پیدا نشد"
+            }
             else -> null
         }
     }

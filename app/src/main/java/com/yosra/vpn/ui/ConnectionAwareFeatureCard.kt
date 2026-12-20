@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn home card.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yosra.vpn.core.ConnectionState
 import com.yosra.vpn.engine.pow.PowEngineStore
-import com.yosra.vpn.engine.direct.DirectStatusStore
 import com.yosra.vpn.engine.pow.PowLiveExit
 import com.yosra.vpn.engine.tor.TorEngineStore
 import com.yosra.vpn.logging.AppLogRepository
@@ -101,7 +100,6 @@ internal fun ConnectionAwareFeatureCard(
     val exitInfoRepository = remember(context) { ExitIpInfoRepository.get(context) }
     val rawExitInfoState by exitInfoRepository.state.collectAsStateWithLifecycle()
     val powWarpOnly by PowLiveExit.warpOnlyState.collectAsStateWithLifecycle()
-    val directStatus by DirectStatusStore.status.collectAsStateWithLifecycle()
     val lookupId = ExitIpInfoRepository.lookupId(
         profile.id,
         torEngine = engineMode.isTor,
@@ -113,7 +111,6 @@ internal fun ConnectionAwareFeatureCard(
         },
         powEngine = engineMode.isPow,
         powWarpOnly = engineMode.isPow && powWarpOnly,
-        directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
     )
     val exitInfoState = if (rawExitInfoState.profileId == lookupId) {
         rawExitInfoState
@@ -125,8 +122,7 @@ internal fun ConnectionAwareFeatureCard(
             ?.let { CountryMetadata.resolve(it.countryCode, it.country) }
             ?.takeIf { it.isKnown }
     }
-    val directExit = directStatus.exitCountryCode.takeIf { engineMode.isDirect && it.isNotEmpty() }
-    val displayedCountry = directExit?.let { CountryMetadata.resolve(it, null) } ?: resolvedExitCountry
+    val displayedCountry = resolvedExitCountry
         ?: if (engineMode.isXray) profile.country else CountryMetadata.UNKNOWN
     val errorCount = remember(entries) { entries.count { it.level == LogLevel.ERROR } }
     val scope = rememberCoroutineScope()

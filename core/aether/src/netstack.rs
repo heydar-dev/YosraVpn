@@ -21,6 +21,7 @@ use smoltcp::socket::{tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv6Address};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use crate::error::{AetherError, Result};
@@ -320,6 +321,12 @@ impl UdpSender {
 #[derive(Clone)]
 pub struct StackHandle {
     cmd_tx: mpsc::Sender<Cmd>,
+    /// Bit 1 = IPv4 address present, bit 2 = IPv6 address present.
+    families: Arc<AtomicU8>,
+    /// Payload-proven family for domain resolution: 0 = none, 1 = IPv4,
+    /// 2 = IPv6. H3 validation sets this so SOCKS domain traffic uses the
+    /// family that actually carried the proof, not merely an assigned one.
+    preferred_family: Arc<AtomicU8>,
 }
 
 impl StackHandle {
@@ -352,10 +359,32 @@ impl StackHandle {
         v4: Option<(Ipv4Addr, u8)>,
         v6: Option<(Ipv6Addr, u8)>,
     ) -> Result<()> {
+        self.families.store(
+            (u8::from(v4.is_some())) | (u8::from(v6.is_some()) << 1),
+            Ordering::Release,
+        );
         self.cmd_tx
             .send(Cmd::SetAddrs { v4, v6 })
             .await
             .map_err(|_| AetherError::Other("netstack closed".into()))
+    }
+
+    pub(crate) fn address_families(&self) -> (bool, bool) {
+        let families = self.families.load(Ordering::Acquire);
+        (families & 1 != 0, families & 2 != 0)
+    }
+
+    pub(crate) fn set_preferred_ipv6(&self, ipv6: bool) {
+        self.preferred_family
+            .store(if ipv6 { 2 } else { 1 }, Ordering::Release);
+    }
+
+    pub(crate) fn preferred_ipv6(&self) -> Option<bool> {
+        match self.preferred_family.load(Ordering::Acquire) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
     }
 
     /// Enable transparent TCP accept mode.
@@ -587,7 +616,13 @@ pub fn spawn_with_ipv4_mtu(
 
     tokio::spawn(run(stack, cmd_rx, data_in_rx, inbound_rx, outbound_tx));
 
-    Ok(StackHandle { cmd_tx })
+    Ok(StackHandle {
+        cmd_tx,
+        families: Arc::new(AtomicU8::new(
+            u8::from(v4.is_some()) | (u8::from(v6.is_some()) << 1),
+        )),
+        preferred_family: Arc::new(AtomicU8::new(0)),
+    })
 }
 
 fn alloc_port(p: &mut u16) -> u16 {

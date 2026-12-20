@@ -2,6 +2,8 @@ package com.yosra.vpn.auto
 
 import android.content.Context
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** Disk state for Auto: per-network ranking and DPI type, ECH keys, and the last good list. */
 class AutoConfigStore(context: Context) {
@@ -152,25 +154,69 @@ class AutoConfigStore(context: Context) {
     }
 
     /** Country list shipped inside the APK, shown before any feed download or scan. */
-    fun bundledCountryCounts(): List<AutoCountryCatalog.CountryCount> = runCatching {
-        appContext.assets.open("xray-countries.txt").bufferedReader(Charsets.UTF_8).use { it.readText() }
-    }.map(AutoCountryCatalog::parseBundledCounts).getOrDefault(emptyList())
+    fun bundledCountryCounts(): List<AutoCountryCatalog.CountryCount> {
+        bundledCountsCache?.let { return it }
+        val counts = runCatching {
+            appContext.assets.open("xray-countries.txt").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.map(AutoCountryCatalog::parseBundledCounts).getOrDefault(emptyList())
+        if (counts.isNotEmpty()) bundledCountsCache = counts
+        return counts
+    }
+
+    private fun countryCountsSignature(now: Long): String {
+        val feeds = listOf(AutoConfigFeed.ID) + AutoConfigFeed.EXTRA_FEEDS.map { it.id }
+        return buildString {
+            // Verified entries expire after seven days; an hourly bucket is
+            // plenty for a picker and stops the cache living forever.
+            append(now / 3_600_000L)
+            for (feedId in feeds) {
+                val file = listFile(feedId)
+                append('|').append(feedId).append(':')
+                    .append(if (file.isFile) file.length() else -1L).append(':')
+                    .append(if (file.isFile) file.lastModified() else -1L)
+            }
+            val catalog = catalogFile()
+            append("|catalog:")
+                .append(if (catalog.isFile) catalog.length() else -1L).append(':')
+                .append(if (catalog.isFile) catalog.lastModified() else -1L)
+        }
+    }
 
     /**
      * Picker rows: bundled APK list on first run, then provisional label countries from the
      * cached feeds, with verified exit countries replacing the guess per config.
+     *
+     * This parses every cached feed (tens of thousands of configs), so callers
+     * must keep it off the UI thread. The result is cached process-wide and
+     * keyed by the feed/catalog files, so reopening the picker is instant
+     * until a subscription or the verified catalog actually changes.
      */
+    @Synchronized
     fun countryCounts(now: Long = System.currentTimeMillis()): List<AutoCountryCatalog.CountryCount> {
+        val signature = countryCountsSignature(now)
+        countsCache?.takeIf { it.first == signature }?.let { return it.second }
         val feed = cachedFeedUris()
-        if (feed.isEmpty() && countryCatalog().isEmpty()) return bundledCountryCounts()
-        return AutoCountryCatalog.combinedCounts(countryCatalog(), feed, now)
+        val catalog = countryCatalog()
+        val counts = if (feed.isEmpty() && catalog.isEmpty()) {
+            bundledCountryCounts()
+        } else {
+            AutoCountryCatalog.combinedCounts(catalog, feed, now)
+        }
+        countsCache = signature to counts
+        return counts
     }
 
     /** Selected exit country for Xray Auto; blank = automatic (best config anywhere). */
-    fun selectedCountry(): String = prefs.getString("selected_country", "").orEmpty().uppercase()
+    fun selectedCountry(): String {
+        val value = prefs.getString("selected_country", "").orEmpty().uppercase()
+        selectedCountryState.value = value
+        return value
+    }
 
     fun setSelectedCountry(countryCode: String) {
-        prefs.edit().putString("selected_country", countryCode.trim().uppercase()).apply()
+        val value = countryCode.trim().uppercase()
+        prefs.edit().putString("selected_country", value).apply()
+        selectedCountryState.value = value
     }
 
     /** Extra public config feeds on/off (default on); primary Freeport list is unaffected. */
@@ -183,5 +229,13 @@ class AutoConfigStore(context: Context) {
     companion object {
         private const val PREFS = "yosra_auto_xray_v1"
         const val DPI_TTL_MS = 24L * 60 * 60 * 1000
+
+        private val selectedCountryState = MutableStateFlow<String?>(null)
+
+        /** Observable selected country so the home row updates the moment it changes. */
+        val selectedCountryFlow: StateFlow<String?> = selectedCountryState
+
+        @Volatile private var bundledCountsCache: List<AutoCountryCatalog.CountryCount>? = null
+        @Volatile private var countsCache: Pair<String, List<AutoCountryCatalog.CountryCount>>? = null
     }
 }

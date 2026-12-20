@@ -74,7 +74,13 @@ internal object PowPsiphonProtocols {
     // instead of TunnelPoolSize=2: the library spreads port forwards round-robin
     // over pooled tunnels to different servers, so one service saw two exit IPs.
     const val SIDECAR_ESTABLISH_TIMEOUT_SECONDS = 90
-    const val SIDECAR_WORKER_POOL_SIZE = 6
+    const val SIDECAR_WORKER_POOL_SIZE = 4
+
+    // Behind WARP every Psiphon dial shares the one MASQUE carrier. Tactics
+    // otherwise raised the establish pool to 50 concurrent handshakes in the
+    // 20 Dec log, congesting that carrier before user traffic started.
+    // ConnectionWorkerPoolMaxSize is the config-only cap tactics cannot exceed.
+    const val WARP_CHAIN_WORKER_POOL_MAX = 8
 
     /** Tunnel 2 config: tunnel 1's winning config with its own data root and SOCKS port. */
     fun sidecarConfig(primaryConfig: String, dataRoot: String, socksPort: Int): String {
@@ -85,6 +91,11 @@ internal object PowPsiphonProtocols {
         config.put(
             "ConnectionWorkerPoolSize",
             minOf(config.optInt("ConnectionWorkerPoolSize", SIDECAR_WORKER_POOL_SIZE), SIDECAR_WORKER_POOL_SIZE),
+        )
+        val primaryCap = config.optInt("ConnectionWorkerPoolMaxSize", SIDECAR_WORKER_POOL_SIZE)
+        config.put(
+            "ConnectionWorkerPoolMaxSize",
+            minOf(primaryCap.takeIf { it > 0 } ?: SIDECAR_WORKER_POOL_SIZE, SIDECAR_WORKER_POOL_SIZE),
         )
         config.remove("TunnelPoolSize")
         return config.toString()
@@ -328,6 +339,13 @@ internal object PowPsiphonProtocols {
             } else {
                 config.put("InitialLimitTunnelProtocols", JSONArray(chainable))
             }
+        }
+        if (warpChain && !direct) {
+            val workers = config.optInt("ConnectionWorkerPoolSize", WARP_CHAIN_WORKER_POOL_MAX)
+            config.put(
+                "ConnectionWorkerPoolMaxSize",
+                minOf(workers.takeIf { it > 0 } ?: WARP_CHAIN_WORKER_POOL_MAX, WARP_CHAIN_WORKER_POOL_MAX),
+            )
         }
         // Downloaded tactics take precedence over config limits in this core.
         // Manual measurements require a hard protocol boundary for cached servers too.

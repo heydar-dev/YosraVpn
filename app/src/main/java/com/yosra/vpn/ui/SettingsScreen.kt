@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn settings.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -195,7 +195,6 @@ internal fun SettingsScreen(
     onAdvancedSettingsClick: () -> Unit,
     onPowSettingsClick: () -> Unit,
     onTorSettingsClick: () -> Unit,
-    onDirectSettingsClick: () -> Unit = {},
 ) {
     var domainsOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -223,7 +222,6 @@ internal fun SettingsScreen(
                 onAdvancedSettingsClick = onAdvancedSettingsClick,
                 onPowSettingsClick = onPowSettingsClick,
                 onTorSettingsClick = onTorSettingsClick,
-                onDirectSettingsClick = onDirectSettingsClick,
                 onDomainsClick = { domainsOpen = true },
             )
         }
@@ -239,7 +237,6 @@ private fun GeneralSettingsContent(
     onAdvancedSettingsClick: () -> Unit,
     onPowSettingsClick: () -> Unit,
     onTorSettingsClick: () -> Unit,
-    onDirectSettingsClick: () -> Unit,
     onDomainsClick: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -313,19 +310,6 @@ private fun GeneralSettingsContent(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onTorSettingsClick,
-                        )
-                    }
-                    if (engineMode.isDirect) {
-                        SettingsNavRow(
-                            icon = Icons.Outlined.Tune,
-                            title = homeText("Direct settings", "تنظیمات Direct"),
-                            summary = homeText(
-                                "DNS and connection options for serverless mode",
-                                "تنظیمات DNS و اتصال در حالت بدون سرور",
-                            ),
-                            isPersian = isPersian,
-                            showDivider = true,
-                            onClick = onDirectSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {

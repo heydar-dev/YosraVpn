@@ -14,7 +14,7 @@ data class PowEngineSettings(
     val linkRecipe: String = PowCoreConfig.RECIPE_MASQUE_H2,
     /**
      * Separate protocol/carrier choice:
-     * auto (H2/H3 equal test), masque-h2, masque-h3, masque-h3-over-h2,
+     * auto (H3 first, H2 fallback), masque-h2, masque-h3, masque-h3-over-h2,
      * masque-h3-experimental, wireguard, wow. Blank = not migrated yet;
      * validated() derives it from the legacy [linkRecipe].
      */
@@ -124,7 +124,7 @@ data class PowEngineSettings(
      * hijacked. Direct's Psiphon / automatic choices do not move: EoW
      * already defaults to Psiphon, and automatic there meant "no exit".
      */
-    fun withLegacyDirectExit(
+    fun withLegacyGateExit(
         providerId: String?,
         legacyRiseupCountry: String,
         legacyGateCountry: String,

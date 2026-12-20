@@ -1,4 +1,4 @@
-# Yosra Direct integration additions.
+# YosraVpn EoW native bridge.
 # Part of YosraVpn.
 # Licensed under the YosraVpn license; see LICENSE.
 # Copyright (c) 2026 YosraVpn contributors
@@ -25,13 +25,3 @@ if(EXISTS "${POW_SO}")
     target_link_libraries(pow_jni yosra ${log-lib})
 endif()
 
-set(DIRECT_SO "${Yosra_JNI_LIBS}/${ANDROID_ABI}/libDirect.so")
-if(EXISTS "${DIRECT_SO}")
-    add_library(Direct SHARED IMPORTED)
-    set_target_properties(Direct PROPERTIES IMPORTED_LOCATION "${DIRECT_SO}")
-    add_library(direct_jni SHARED "${CMAKE_CURRENT_LIST_DIR}/../../../../core/direct/android/jni.cpp")
-    target_link_options(direct_jni PRIVATE
-        "-Wl,-z,max-page-size=16384"
-        "-Wl,-z,common-page-size=16384")
-    target_link_libraries(direct_jni PRIVATE Direct)
-endif()

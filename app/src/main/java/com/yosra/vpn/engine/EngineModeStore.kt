@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn engine selection.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -21,17 +21,13 @@ class EngineModeStore private constructor(context: Context) {
     val mode: StateFlow<EngineMode> = mutableMode.asStateFlow()
 
     private fun loadInitialMode(): EngineMode {
-        val stored = EngineMode.fromStored(prefs.getString(KEY_MODE, null))
-        val introApplied = prefs.getBoolean(EngineDirectIntro.FLAG_KEY, false)
-        val resolved = EngineDirectIntro.resolve(stored, introApplied)
-        if (!introApplied || resolved != stored) {
-            prefs.edit()
-                .putString(KEY_MODE, resolved.id)
-                .putBoolean(EngineDirectIntro.FLAG_KEY, true)
-                .commit()
+        val raw = prefs.getString(KEY_MODE, null)
+        val resolved = EngineMode.fromStored(raw)
+        if (raw != null && !raw.equals(resolved.id, ignoreCase = true)) {
+            // Persist the Direct -> EoW migration (and any unknown-id fallback).
+            prefs.edit().putString(KEY_MODE, resolved.id).commit()
             if (!resolved.isTor) TorStatusStore.reset()
             if (!resolved.isPow) com.yosra.vpn.engine.pow.PowStatusStore.reset()
-            if (!resolved.isDirect) com.yosra.vpn.engine.direct.DirectStatusStore.reset()
         }
         return resolved
     }
@@ -48,7 +44,6 @@ class EngineModeStore private constructor(context: Context) {
         mutableMode.value = mode
         if (!mode.isTor) TorStatusStore.reset()
         if (!mode.isPow) com.yosra.vpn.engine.pow.PowStatusStore.reset()
-        if (!mode.isDirect) com.yosra.vpn.engine.direct.DirectStatusStore.reset()
         return EngineModeChangeResult.APPLIED
     }
 

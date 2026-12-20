@@ -73,6 +73,7 @@ class PowPsiphonProtocolsTest {
         assertEquals(listOf("TLS-OSSH", "SHADOWSOCKS-OSSH"), protocols(germany, "LimitTunnelProtocols"))
         assertEquals(35, germany.getInt("EstablishTunnelTimeoutSeconds"))
         assertEquals(false, germany.has("UpstreamProxyURL"))
+        assertEquals(false, germany.has("ConnectionWorkerPoolMaxSize"))
     }
 
     private val seeds get() = File("src/main/assets/server_entries.txt").readLines()
@@ -112,12 +113,31 @@ class PowPsiphonProtocolsTest {
     }
 
     @Test
-    fun lightStrategyIsIdenticalWithWarpPolicyAndReceivesAllSeeds() {
+    fun lightStrategyReceivesAllSeedsAndCapsEstablishWorkersBehindWarp() {
         val light = PowPsiphonProtocols.ladder(false).first()
         val cfg = config(light)
-        assertEquals(config(light, warpChain = false).toString(), cfg.toString())
+        val unchained = config(light, warpChain = false)
+        assertEquals(6, cfg.getInt("ConnectionWorkerPoolMaxSize"))
+        assertEquals(false, unchained.has("ConnectionWorkerPoolMaxSize"))
+        cfg.remove("ConnectionWorkerPoolMaxSize")
+        assertEquals(unchained.toString(), cfg.toString())
         val raw = seeds.joinToString("\n")
-        assertEquals(raw, PowPsiphonEntries.select(raw, cfg))
+        assertEquals(raw, PowPsiphonEntries.select(raw, config(light)))
+    }
+
+    @Test
+    fun sidecarCapsEstablishWorkersBelowPrimary() {
+        val primary = config(
+            PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false).single(),
+        )
+        assertEquals(8, primary.getInt("ConnectionWorkerPoolMaxSize"))
+        val sidecar = JSONObject(
+            PowPsiphonProtocols.sidecarConfig(primary.toString(), "/test/tunnel2", 1823),
+        )
+        assertEquals("/test/tunnel2", sidecar.getString("DataRootDirectory"))
+        assertEquals(1823, sidecar.getInt("LocalSocksProxyPort"))
+        assertEquals(4, sidecar.getInt("ConnectionWorkerPoolSize"))
+        assertEquals(4, sidecar.getInt("ConnectionWorkerPoolMaxSize"))
     }
 
     private fun manual(selection: String, expectedCount: Int): JSONObject {

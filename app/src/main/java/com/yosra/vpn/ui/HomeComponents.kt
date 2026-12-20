@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -146,7 +146,6 @@ import com.yosra.vpn.engine.EngineModeStore
 import com.yosra.vpn.engine.canChangeEngineMode
 import com.yosra.vpn.engine.tor.TorStatusStore
 import com.yosra.vpn.engine.pow.PowStatusStore
-import com.yosra.vpn.engine.direct.DirectStatusStore
 import com.yosra.vpn.engine.pow.PowStepState
 import com.yosra.vpn.settings.AdvancedSettingsStore
 import com.yosra.vpn.settings.CONNECTION_MODE_PROXY
@@ -405,7 +404,6 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
             text = when {
                 engineMode.isTor -> "TOR BRIDGE"
                 engineMode.isPow -> "EoW ENGINE"
-                engineMode.isDirect -> "DIRECT ENGINE"
                 else -> "SECURE TUNNEL"
             },
             fontSize = 10.sp,
@@ -1038,15 +1036,12 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val context = LocalContext.current
     val panelStore = remember(context) { ConnectPanelStore.get(context) }
     val engineMode = rememberDisplayedEngineMode()
-    val statusPanel by (if (engineMode.isDirect) panelStore.directStatus else panelStore.status)
-        .collectAsStateWithLifecycle()
-    val stepsPanel by (if (engineMode.isDirect) panelStore.directSteps else panelStore.steps)
-        .collectAsStateWithLifecycle()
+    val statusPanel by panelStore.status.collectAsStateWithLifecycle()
+    val stepsPanel by panelStore.steps.collectAsStateWithLifecycle()
     val advancedStore = remember(context) { AdvancedSettingsStore(context) }
     val advanced by advancedStore.state.collectAsStateWithLifecycle()
     val torStatus by TorStatusStore.status.collectAsStateWithLifecycle()
     val powStatus by PowStatusStore.status.collectAsStateWithLifecycle()
-    val directStatus by DirectStatusStore.status.collectAsStateWithLifecycle()
     val routeProgress by ConnectionStateStore.routeProgress.collectAsStateWithLifecycle()
     val killSwitchBlocking by NetworkGuardStore.blocking.collectAsStateWithLifecycle()
     var showRouteProgress by remember(state) { mutableStateOf(false) }
@@ -1110,10 +1105,6 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                 showRouteProgress = showRouteProgress,
             ),
         )
-        engineMode.isDirect -> homeText(
-            "Starting Direct ${directStatus.progressPercent}%",
-            "در حال راه‌اندازی Direct ${directStatus.progressPercent}٪",
-        )
         else -> when {
             showRouteProgress && routeProgress.isActive -> homeText(
                 "Connecting with route ${routeProgress.current}/${routeProgress.total}",
@@ -1141,21 +1132,6 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             } else {
                 homeText("Device VPN is routing through Yosra EoW", "VPN دستگاه از Yosra EoW می‌گذره")
             }
-            engineMode.isDirect && directStatus.openRung -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
-                homeText("Local SOCKS through OpenDirect", "پراکسی محلی از طریق OpenDirect")
-            } else homeText("Device VPN through OpenDirect", "اتصال دستگاه از طریق OpenDirect")
-            engineMode.isDirect && directStatus.usingWireGuard -> homeText(
-                "Connected · Yosra Direct",
-                "اتصال برقرار است · Yosra Direct",
-            )
-            engineMode.isDirect -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
-                homeText("Local SOCKS only · no device VPN", "فقط SOCKS محلی · بدون VPN دستگاه")
-            } else {
-                homeText(
-                    "Direct, no server · IP-blocked sites stay unreachable",
-                    "مستقیم و بدون سرور · سایت‌هایی که IPشون بسته‌ست باز نمی‌شن",
-                )
-            }
             else -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
                 homeText("Local SOCKS only · no device VPN", "فقط SOCKS محلی · بدون VPN دستگاه")
             } else {
@@ -1172,10 +1148,6 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                 powStatus.detail,
                 PowStatusCopy.errorHint(true, powStatus.detail) ?: powStatus.detail,
             )
-            engineMode.isDirect && directStatus.detail.isNotBlank() -> homeText(
-                directStatus.detail,
-                "اتصال مستقیم راه نیفتاد: ${directStatus.detail}",
-            )
             else -> homeText("Tap retry to try again", "دوباره امتحان کن")
         }
         }
@@ -1185,7 +1157,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val statusColor = if (neonStatus != null && !neonStatus.statusUseAccent) neonStatus.statusColor else accent
     val showProgressInfo = (state == ConnectionState.CONNECTING || state == ConnectionState.ERROR) &&
         (statusPanel == ConnectPanelMode.CLOSED ||
-            ((engineMode.isPow || engineMode.isDirect) && stepsPanel == ConnectPanelMode.CLOSED))
+            (engineMode.isPow && stepsPanel == ConnectPanelMode.CLOSED))
     val reopen = connectPanelText(R.string.connect_panel_reopen)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1248,10 +1220,10 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                         label = reopen,
                         onClick = {
                             if (statusPanel == ConnectPanelMode.CLOSED) {
-                                panelStore.setStatus(ConnectPanelMode.COLLAPSED, direct = engineMode.isDirect)
+                                panelStore.setStatus(ConnectPanelMode.COLLAPSED)
                             }
                             if (stepsPanel == ConnectPanelMode.CLOSED) {
-                                panelStore.setSteps(ConnectPanelMode.COLLAPSED, direct = engineMode.isDirect)
+                                panelStore.setSteps(ConnectPanelMode.COLLAPSED)
                             }
                         },
                     )
@@ -1703,7 +1675,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 if ("flip on" in text) "flip on blackhole" else "flip off",
             )
             text.startsWith("Carrier type") -> PowStepCopy("Carrier type", text.removePrefix("Carrier type ").trim())
-            text.startsWith("Carrier equal test") -> PowStepCopy("Carrier equal test", text.removePrefix("Carrier equal test").trim().trimStart(':').trim())
+            text.startsWith("Carrier priority") -> PowStepCopy("Carrier priority", text.removePrefix("Carrier priority").trim().trimStart(':').trim())
             text.startsWith("Carrier flip") -> PowStepCopy("Carrier flip", text.removePrefix("Carrier flip ").trim())
             text.startsWith("MASQUE data check") -> PowStepCopy("Data check", text.removePrefix("MASQUE data check ").trim())
             text.startsWith("Network IPv6") -> PowStepCopy(
@@ -1795,7 +1767,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             if ("flip on" in text) "چرخش هنگام سیاه‌چاله روشن" else "چرخش خاموش",
         )
         text.startsWith("Carrier type") -> PowStepCopy("نوع حامل", text.removePrefix("Carrier type ").trim())
-        text.startsWith("Carrier equal test") -> PowStepCopy("تست برابر حامل‌ها", text.removePrefix("Carrier equal test").trim().trimStart(':').trim())
+        text.startsWith("Carrier priority") -> PowStepCopy("اولویت حامل", text.removePrefix("Carrier priority").trim().trimStart(':').trim())
         text.startsWith("Carrier flip") -> PowStepCopy("چرخش حامل", text.removePrefix("Carrier flip ").trim())
         text.startsWith("MASQUE data check") -> PowStepCopy(
             "بررسی عبور واقعی داده",

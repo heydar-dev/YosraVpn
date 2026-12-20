@@ -1,11 +1,11 @@
-// YosraVpn Direct Core
+// YosraVpn EoW exit
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
 // SPDX-License-Identifier: Apache-2.0
 // Third-party rights and attributions are preserved.
 
-package com.yosra.vpn.engine.direct
+package com.yosra.vpn.engine.exit
 
 import org.junit.Assert.*
 import org.junit.Test
@@ -31,24 +31,4 @@ class RiseupDirectoryTest {
         }
     }
 
-    @Test fun legacyProviderCountriesAreNeutralisedInDirectButKeptForEowMigration() {
-        // Riseup/VPN Gate/Psiphon exits live in EoW now: Direct neutralises
-        // the provider and carrier flags and never requests a country, while
-        // each provider's country stays normalised for the EoW migration.
-        val settings = DirectEngineSettings.DEFAULT.copy(openRung = true, exitProvider = DirectExitProvider.RISEUP, riseupCountry = "FR",
-            exitCountryCode = "fi", gateCountry = "jp", wireGuardOverDirect = true).validated()
-        assertFalse(settings.wireGuardOverDirect)
-        assertFalse(settings.openRung)
-        assertEquals(DirectExitProvider.AUTOMATIC, settings.exitProvider)
-        assertEquals("", settings.requestedCountry)
-        assertEquals("fr", settings.riseupCountry)
-        assertEquals("jp", settings.gateCountry)
-        assertEquals("fi", settings.exitCountryCode)
-        for (provider in DirectExitProvider.entries) {
-            val copy = settings.copy(exitProvider = provider, wireGuardOverDirect = true).validated()
-            assertEquals(provider.name, DirectExitProvider.AUTOMATIC, copy.exitProvider)
-            assertFalse(copy.wireGuardOverDirect)
-            assertEquals("", copy.requestedCountry)
-        }
-    }
 }

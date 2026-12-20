@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -29,8 +29,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.progressSemantics
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -38,27 +36,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -68,20 +58,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yosra.vpn.R
@@ -89,33 +74,14 @@ import com.yosra.vpn.auto.AutoBootstrapStore
 import com.yosra.vpn.core.ConnectionState
 import com.yosra.vpn.engine.pow.PowPhase
 import com.yosra.vpn.engine.pow.PowStatusStore
-import com.yosra.vpn.engine.direct.DirectPhase
-import com.yosra.vpn.engine.direct.DirectIpScan
-import com.yosra.vpn.engine.direct.DirectIpStage
-import com.yosra.vpn.engine.direct.DirectStatusStore
-import com.yosra.vpn.engine.direct.DirectStatus
 import com.yosra.vpn.engine.tor.TorFlowState
 import com.yosra.vpn.engine.tor.TorLiveFlow
-import com.yosra.vpn.ui.theme.AppTheme
 import com.yosra.vpn.ui.theme.YosraColors
-import com.yosra.vpn.ui.theme.YosraThemeState
-import com.yosra.vpn.ui.theme.styleTokens
 import kotlinx.coroutines.delay
 
-enum class ConnectOverlayEngine { TOR, POW, DIRECT, GENERIC }
+enum class ConnectOverlayEngine { TOR, POW, GENERIC }
 
 private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
-
-@Composable
-private fun directPanelPaint(primary: Boolean): ConnectPanelPaint {
-    val tokens = styleTokens()
-    val accent = when {
-        tokens == null -> DirectAccent
-        primary -> tokens.gradientStart
-        else -> tokens.gradientEnd
-    }
-    return ConnectPanelPaint(accent, YosraColors.Surface.copy(alpha = 0.93f))
-}
 
 private fun MiniStepState.color(): Color = when (this) {
     MiniStepState.DONE -> YosraColors.ConnectedGreen
@@ -143,13 +109,11 @@ internal fun ConnectProgressOverlay(
     onOpenDetails: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onRetry: (() -> Unit)? = null,
-    directDetailsModifier: Modifier = Modifier,
 ) {
     var mode by remember { mutableStateOf(OverlayMode.HIDDEN) }
     var startedAt by remember { mutableLongStateOf(0L) }
     var endedAt by remember { mutableLongStateOf(0L) }
     var lastState by remember { mutableStateOf(state) }
-    val isDirect = engine == ConnectOverlayEngine.DIRECT
 
     LaunchedEffect(state) {
         val prev = lastState
@@ -166,7 +130,7 @@ internal fun ConnectProgressOverlay(
             ConnectionState.CONNECTED -> if (wasConnecting) {
                 endedAt = System.currentTimeMillis()
                 mode = OverlayMode.SUCCESS
-                delay(if (isDirect) 3_000L else 1_500L)
+                delay(1_500L)
                 mode = OverlayMode.HIDDEN
             }
             ConnectionState.ERROR -> if (wasConnecting) {
@@ -181,13 +145,9 @@ internal fun ConnectProgressOverlay(
 
     val context = LocalContext.current
     val panelStore = remember(context) { ConnectPanelStore.get(context) }
-    val panelMode by (if (isDirect) panelStore.directStatus else panelStore.status)
-        .collectAsStateWithLifecycle()
-    val directStatus = if (isDirect) {
-        DirectStatusStore.status.collectAsStateWithLifecycle().value
-    } else null
+    val panelMode by panelStore.status.collectAsStateWithLifecycle()
     fun setPanelMode(value: ConnectPanelMode) {
-        panelStore.setStatus(value, direct = isDirect)
+        panelStore.setStatus(value)
     }
     val collapsedLift by animateDpAsState(
         targetValue = if (panelMode == ConnectPanelMode.COLLAPSED) (-28).dp else 0.dp,
@@ -244,14 +204,6 @@ internal fun ConnectProgressOverlay(
                     0L,
                 )
             }
-            ConnectOverlayEngine.DIRECT -> {
-                val status = checkNotNull(directStatus)
-                OverlayData(
-                    ConnectProgressModel.directSteps(status),
-                    directProgressDetail(status),
-                    status.startedAt,
-                )
-            }
             ConnectOverlayEngine.GENERIC -> {
                 val auto by AutoBootstrapStore.snapshot.collectAsStateWithLifecycle()
                 if (auto.active) {
@@ -293,12 +245,12 @@ internal fun ConnectProgressOverlay(
         }
         val elapsed = (if (endedAt > 0L && mode != OverlayMode.CONNECTING) endedAt else now) - begin
 
-        val basePaint = if (isDirect) directPanelPaint(primary = false) else connectPanelPaint(primary = false)
+        val basePaint = connectPanelPaint(primary = false)
         val accent by animateColorAsState(
             when (mode) {
                 OverlayMode.SUCCESS -> YosraColors.ConnectedGreen
                 OverlayMode.FAILED -> YosraColors.ErrorRed
-                else -> if (isDirect) basePaint.border else YosraColors.ConnectingCyan
+                else -> YosraColors.ConnectingCyan
             },
             tween(400), label = "cpAccent",
         )
@@ -310,7 +262,6 @@ internal fun ConnectProgressOverlay(
         val engineName = when (engine) {
             ConnectOverlayEngine.TOR -> "Tor"
             ConnectOverlayEngine.POW -> "Yosra EoW"
-            ConnectOverlayEngine.DIRECT -> "Yosra Direct"
             ConnectOverlayEngine.GENERIC -> if (data.bootstrapping) "Auto" else ""
         }
         val detail = when {
@@ -320,12 +271,12 @@ internal fun ConnectProgressOverlay(
             else -> homeText("Preparing secure tunnel…", "در حال آماده‌سازی تونل امن…")
         }
         val font = homeLocalizedFont()
-        val paint = if (isDirect) basePaint.copy(border = accent) else basePaint
+        val paint = basePaint
         val shape = RoundedCornerShape(18.dp)
         val dismiss: () -> Unit = { mode = OverlayMode.HIDDEN }
         val onTap: () -> Unit = when {
             onOpenDetails != null -> onOpenDetails
-            !isDirect && mode == OverlayMode.FAILED -> dismiss
+            mode == OverlayMode.FAILED -> dismiss
             else -> ({})
         }
         val progress by animateFloatAsState(
@@ -396,7 +347,7 @@ internal fun ConnectProgressOverlay(
                 .clip(shape)
                 .background(paint.background, shape)
                 .border(1.dp, paint.border.copy(alpha = 0.75f), shape)
-                .then(if (isDirect) Modifier else Modifier.clickable(onClick = onTap))
+                .clickable(onClick = onTap)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -420,7 +371,7 @@ internal fun ConnectProgressOverlay(
                     homeLtr(ConnectProgressModel.formatElapsed(elapsed)), color = YosraColors.TextSecondary,
                     fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
                 )
-                if (!isDirect && mode == OverlayMode.FAILED) {
+                if (mode == OverlayMode.FAILED) {
                     Spacer(Modifier.width(8.dp))
                     Icon(
                         Icons.Outlined.Close, homeText("Dismiss", "بستن"), tint = YosraColors.TextSecondary,
@@ -435,7 +386,7 @@ internal fun ConnectProgressOverlay(
             }
             Spacer(Modifier.height(9.dp))
             if (steps.isNotEmpty()) {
-                MiniStepper(steps, font, runningColor = if (isDirect) accent else YosraColors.ConnectingCyan)
+                MiniStepper(steps, font, runningColor = YosraColors.ConnectingCyan)
                 Spacer(Modifier.height(7.dp))
                 Box(
                     Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(2.dp))
@@ -472,342 +423,6 @@ internal fun ConnectProgressOverlay(
         }
         }
     }
-    if (directStatus != null) {
-        val detailsMode by panelStore.directSteps.collectAsStateWithLifecycle()
-        DirectConnectDetails(
-            status = directStatus,
-            visible = mode != OverlayMode.HIDDEN,
-            connecting = mode == OverlayMode.CONNECTING,
-            panelMode = detailsMode,
-            onPanelModeChange = { panelStore.setSteps(it, direct = true) },
-            modifier = directDetailsModifier,
-        )
-    }
-}
-
-@Composable
-private fun directProgressDetail(status: DirectStatus): String = when {
-    status.openDirectStep != null -> ConnectProgressModel.openDirectDetail(status, LocalHomePersian.current)
-    status.phase == DirectPhase.SCANNING -> status.ipScan?.let { directScanCount(it) }
-        ?: homeText("Checking routes…", "در حال بررسی مسیرها…")
-    status.phase == DirectPhase.FAILED -> homeText("Check the connection steps below.", "مراحل اتصال را پایین صفحه ببینید.")
-    status.detail == "Trying another route" -> homeText("Trying another route…", "در حال امتحان مسیر دیگری…")
-    status.detail == "Testing secure DNS" -> homeText("Testing DNS…", "در حال انتخاب DNS…")
-    status.phase == DirectPhase.STARTING -> homeText("Opening the route…", "در حال برقراری اتصال…")
-    status.phase == DirectPhase.CHECKING -> homeText("Checking internet access…", "در حال بررسی دسترسی به اینترنت…")
-    status.phase == DirectPhase.CONNECTED -> homeText("Internet access verified", "دسترسی به اینترنت تأیید شد")
-    else -> homeText("Preparing the connection…", "در حال آماده‌سازی اتصال…")
-}
-
-@Composable
-private fun DirectConnectDetails(
-    status: DirectStatus,
-    visible: Boolean,
-    connecting: Boolean,
-    panelMode: ConnectPanelMode,
-    onPanelModeChange: (ConnectPanelMode) -> Unit,
-    modifier: Modifier,
-) {
-    AnimatedVisibility(
-        visible = visible && panelMode != ConnectPanelMode.CLOSED,
-        modifier = modifier,
-        enter = fadeIn(tween(220)) + slideInVertically(tween(320)) { it / 2 },
-        exit = fadeOut(tween(220)) + slideOutVertically(tween(260)) { it / 3 },
-    ) {
-        val expanded = panelMode == ConnectPanelMode.OPEN
-        BoxWithConstraints(
-            Modifier.then(if (expanded) Modifier.widthIn(max = 420.dp) else Modifier)
-                .fillMaxWidth().animateContentSize(tween(250)),
-        ) {
-            val listHeight = minOf(200.dp, maxHeight * 0.28f)
-            val steps = ConnectProgressModel.directSteps(status)
-            val openDirectSteps = ConnectProgressModel.openDirectSteps(status, LocalHomePersian.current)
-            val listState = rememberLazyListState()
-            LaunchedEffect(status.openDirectStep, status.relayAttempt, status.phase, expanded) {
-                if (expanded && openDirectSteps.isNotEmpty()) {
-                    listState.animateScrollToItem(ConnectProgressModel.focusIndex(openDirectSteps).coerceAtLeast(0))
-                }
-            }
-            val font = homeLocalizedFont()
-            val paint = directPanelPaint(primary = true)
-            val accent = paint.border
-            val resultAccent = if (YosraThemeState.theme == AppTheme.CLASSIC && status.phase != DirectPhase.FAILED) {
-                YosraColors.ConnectedGreen
-            } else {
-                accent
-            }
-            val shape = RoundedCornerShape(20.dp)
-            val glass = Brush.verticalGradient(listOf(lerp(paint.background, accent, 0.035f), paint.background))
-            val heading = homeText("Connection details", "جزئیات اتصال")
-            val current = steps.getOrNull(ConnectProgressModel.focusIndex(steps))
-            val scan = status.ipScan?.takeIf { it.total > 0 }
-            val selected = scan?.checks?.firstOrNull { it.stage == DirectIpStage.SELECTED }
-            val scanning = connecting && selected == null
-            var showChecks by remember(status.startedAt) { mutableStateOf(false) }
-            CompositionLocalProvider(
-                LocalLayoutDirection provides if (LocalHomePersian.current) LayoutDirection.Rtl else LayoutDirection.Ltr,
-            ) {
-                if (!expanded) {
-                    val measurements = listOfNotNull(
-                        selected?.pingMs?.let { ping ->
-                            val value = homeLtr("$ping ms")
-                            homeText("Ping $value", "پینگ $value")
-                        },
-                        status.selectedDnsLabel?.let { homeLtr(it) },
-                    ).joinToString(" · ")
-                    val headline = when {
-                        status.phase == DirectPhase.FAILED -> homeText("Could not connect", "اتصال برقرار نشد")
-                        measurements.isNotBlank() -> measurements
-                        status.phase == DirectPhase.SCANNING && scan != null -> directScanCount(scan)
-                        else -> directProgressDetail(status)
-                    }
-                    CollapsedConnectSteps(
-                        title = headline,
-                        state = current?.state,
-                        done = steps.count { it.state == MiniStepState.DONE },
-                        total = steps.size,
-                        paint = paint,
-                        onExpand = { onPanelModeChange(ConnectPanelMode.OPEN) },
-                    )
-                } else {
-                    Column(
-                        Modifier.fillMaxWidth().clip(shape).background(glass)
-                            .border(1.dp, accent.copy(alpha = 0.50f), shape)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DirectDetailsIcon(Icons.Outlined.Route, accent)
-                            Text(
-                                heading, color = YosraColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                                fontFamily = font, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            ConnectPanelActions(
-                                onCollapse = { onPanelModeChange(ConnectPanelMode.COLLAPSED) },
-                                onClose = { onPanelModeChange(ConnectPanelMode.CLOSED) },
-                            )
-                        }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(YosraColors.Divider))
-                        LazyColumn(Modifier.heightIn(max = listHeight).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(openDirectSteps, key = { it.key }) { step ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                                ) {
-                                    PulseDot(
-                                        if (step.state == MiniStepState.RUNNING) accent else step.state.color(),
-                                        step.state == MiniStepState.RUNNING,
-                                    )
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(homeText(step.english, step.persian), color = YosraColors.TextPrimary,
-                                            fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = font)
-                                        if (step.state == MiniStepState.RUNNING || step.state == MiniStepState.FAILED) {
-                                            Text(step.detail, color = if (step.state == MiniStepState.FAILED) YosraColors.ErrorRed
-                                                else YosraColors.TextSecondary, fontSize = 11.sp, lineHeight = 17.sp, fontFamily = font)
-                                        }
-                                    }
-                                    if (step.state == MiniStepState.DONE) {
-                                        Text(homeText("Done", "انجام شد"), color = YosraColors.ConnectedGreen, fontSize = 10.sp, fontFamily = font)
-                                    }
-                                }
-                            }
-                            if (selected != null) {
-                                item("selected-route") {
-                                    DirectResultRow(
-                                        Icons.Outlined.Route,
-                                        homeText("Selected route", "مسیر منتخب"),
-                                        selected.address.substringBeforeLast(':'),
-                                        homeText("Ping", "پینگ"),
-                                        selected.pingMs,
-                                        font,
-                                        resultAccent,
-                                    )
-                                }
-                            }
-                            status.selectedDnsLabel?.let { label ->
-                                item("selected-dns") {
-                                    DirectResultRow(
-                                        Icons.Outlined.Public, homeText("Selected DNS", "DNS منتخب"), label,
-                                        homeText("Response time", "زمان پاسخ"), status.selectedDnsLatencyMs, font, resultAccent,
-                                    )
-                                }
-                            }
-                            if (scan != null) {
-                                item("ip-count") {
-                                    DirectScanSummary(scan, scanning, showChecks, font, accent) { showChecks = !showChecks }
-                                }
-                                if (scanning || showChecks) directIpChecks(scan, scanning, font, accent)
-                            }
-                            if (openDirectSteps.isEmpty() && (status.phase == DirectPhase.FAILED ||
-                                (selected == null && scan == null && status.selectedDnsLabel == null)
-                            )) {
-                                item("current-detail") {
-                                    Text(
-                                        if (status.phase == DirectPhase.CONNECTED) homeText("Internet access verified", "دسترسی به اینترنت تأیید شد")
-                                        else if (status.phase == DirectPhase.FAILED && current != null)
-                                            homeText("Connection failed during ${current.english.lowercase()}.", "اتصال در مرحلهٔ «${current.persian}» برقرار نشد.")
-                                        else directProgressDetail(status),
-                                        color = YosraColors.TextSecondary, fontSize = 12.sp, fontFamily = font,
-                                        modifier = Modifier.padding(vertical = 4.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DirectScanSummary(
-    scan: DirectIpScan,
-    scanning: Boolean,
-    expanded: Boolean,
-    font: FontFamily?,
-    accent: Color,
-    onToggle: () -> Unit,
-) {
-    val checked = scan.sweepChecked ?: scan.checks.count { it.finished }
-    val progress by animateFloatAsState(
-        (checked.toFloat() / scan.total).coerceIn(0f, 1f),
-        tween(220, easing = FastOutSlowInEasing),
-        label = "direct-address-scan",
-    )
-    val expandable = !scanning && scan.checks.any { it.stage != DirectIpStage.SELECTED }
-    val shape = RoundedCornerShape(13.dp)
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(accent.copy(alpha = 0.07f))
-            .then(if (expandable) Modifier.clickable(onClick = onToggle) else Modifier)
-            .padding(horizontal = 11.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                if (scanning) homeText("Finding a route", "جست‌وجوی مسیر")
-                else homeText("Addresses checked", "آدرس‌های بررسی‌شده"),
-                Modifier.weight(1f),
-                color = YosraColors.TextPrimary, fontSize = 12.sp, fontFamily = font,
-                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                homeLtr("$checked / ${scan.total}"),
-                color = accent, fontSize = 11.5.sp, fontFamily = font, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .background(accent.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 7.dp, vertical = 3.dp),
-            )
-            if (expandable) {
-                Icon(
-                    Icons.Rounded.ExpandMore,
-                    if (expanded) homeText("Hide addresses", "جمع کردن آدرس‌ها") else homeText("Show addresses", "نمایش آدرس‌ها"),
-                    tint = YosraColors.TextSecondary,
-                    modifier = Modifier.size(16.dp).rotate(if (expanded) 180f else 0f),
-                )
-            }
-        }
-        if (scanning) DirectDetailsProgress(progress, accent)
-    }
-}
-
-@Composable
-private fun DirectDetailsProgress(progress: Float, accent: Color) {
-    Box(
-        Modifier.fillMaxWidth().height(3.dp).progressSemantics(progress).clip(CircleShape)
-            .background(accent.copy(alpha = 0.15f)),
-    ) {
-        Box(Modifier.fillMaxWidth(progress).height(3.dp).background(accent, CircleShape))
-    }
-}
-
-@Composable
-private fun DirectDetailsIcon(icon: ImageVector, accent: Color) {
-    Box(
-        Modifier.size(28.dp).background(accent.copy(alpha = 0.12f), RoundedCornerShape(8.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-    }
-}
-
-@Composable
-private fun DirectResultRow(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    latencyLabel: String,
-    latencyMs: Long?,
-    font: FontFamily?,
-    accent: Color,
-) {
-    Row(
-        Modifier.fillMaxWidth().background(YosraColors.TextPrimary.copy(alpha = 0.045f), RoundedCornerShape(13.dp))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        DirectDetailsIcon(icon, accent)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font)
-            Text(
-                homeLtr(value), color = YosraColors.TextPrimary, fontSize = 12.sp, fontFamily = font,
-                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (latencyMs != null) {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(latencyLabel, color = YosraColors.TextSecondary, fontSize = 10.sp, fontFamily = font, maxLines = 1)
-                Text(
-                    homeLtr("$latencyMs ms"), color = accent, fontSize = 12.sp, fontFamily = font,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun directScanCount(scan: DirectIpScan): String {
-    val checked = scan.sweepChecked ?: scan.checks.count { it.finished }
-    val count = homeLtr("$checked/${scan.total}")
-    return homeText("IPs checked $count", "IPهای بررسی‌شده $count")
-}
-
-private fun LazyListScope.directIpChecks(scan: DirectIpScan, scanning: Boolean, font: FontFamily?, accent: Color) {
-    val checks = scan.checks.asReversed().filter { it.stage != DirectIpStage.SELECTED }
-        .sortedBy { !scanning || it.finished }
-        items(checks, key = { it.address }) { check ->
-            val stopped = !check.finished && !scanning
-            val result = if (stopped) homeText("Stopped", "متوقف شد") else when (check.stage) {
-                DirectIpStage.HTTPS -> homeText("Checking", "در حال بررسی")
-                DirectIpStage.WIREGUARD -> homeText("Testing data", "بررسی انتقال داده")
-                DirectIpStage.HTTPS_FAILED -> homeText("No response", "بدون پاسخ")
-                DirectIpStage.WIREGUARD_FAILED -> homeText("Data check failed", "انتقال داده ناموفق")
-                DirectIpStage.SELECTED -> homeText("Selected", "انتخاب شد")
-            }
-            val color = if (stopped) YosraColors.TextSecondary else when (check.stage) {
-                DirectIpStage.HTTPS, DirectIpStage.WIREGUARD -> accent
-                DirectIpStage.HTTPS_FAILED, DirectIpStage.WIREGUARD_FAILED -> YosraColors.ErrorRed
-                DirectIpStage.SELECTED -> YosraColors.ConnectedGreen
-            }
-            Row(
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    homeLtr(check.address.substringBeforeLast(':')),
-                    color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                Box(Modifier.size(4.dp).background(color, CircleShape))
-                Text(result, color = color, fontSize = 10.5.sp, fontFamily = font, maxLines = 1)
-            }
-        }
 }
 
 @Composable

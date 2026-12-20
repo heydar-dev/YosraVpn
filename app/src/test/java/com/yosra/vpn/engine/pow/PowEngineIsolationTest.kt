@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -39,6 +39,20 @@ class PowEngineIsolationTest {
             assertEquals(PowStep(stage, PowStepState.RUNNING), scanning.steps.last())
             assertEquals("در حال آزمایش ترافیک تونل", PowStatusCopy.h3ScanStage(true, stage))
             assertEquals("Testing tunnel traffic", PowStatusCopy.h3ScanStage(false, stage))
+            assertEquals(
+                "حامل H2: IPv6 · H3 داخلی: IPv6",
+                PowStatusCopy.h3ScanStage(true, "H3 New Method: H2 carrier IPv6 · inner H3 IPv6")
+                    ?.replace("\u2068", "")?.replace("\u2069", ""),
+            )
+            assertEquals(
+                "تونل داخلی وصل شد، ولی ترافیک واقعی رد نشد",
+                PowStatusCopy.h3ScanStage(
+                    true,
+                    "H3 New Method: No usable IP found — stage C IP payload; " +
+                        "H2 carriers opened 1/3; inner attempts 4; " +
+                        "C IP payload failures 4; A/B startup failures 0",
+                ),
+            )
 
             PowStatusStore.update(PowPhase.CONNECTED, 100, "Yosra EoW ready")
             val connected = PowStatusStore.status.value
@@ -75,8 +89,7 @@ class PowEngineIsolationTest {
     fun homeToggleCyclesThreeEnginesWithoutSkippingPow() {
         assertEquals(EngineMode.TOR_WEBTUNNEL, EngineMode.XRAY_CF.next())
         assertEquals(EngineMode.Yosra_POW, EngineMode.TOR_WEBTUNNEL.next())
-        assertEquals(EngineMode.Yosra_DIRECT, EngineMode.Yosra_POW.next())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.Yosra_DIRECT.next())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.Yosra_POW.next())
     }
 
     @Test
@@ -125,7 +138,7 @@ class PowEngineIsolationTest {
         assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "thorough") > PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
         assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "turbo") < PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
         assertTrue(PowCoreConfig.outerBudgetMs("wireguard", retune = true) < PowCoreConfig.outerBudgetMs("wireguard", scanMode = "turbo"))
-        // Auto carrier: H2/H3 equal-test plan.
+        // Auto carrier: H3 first, H2 fallback.
         val irancell = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO))
         val hamrah = irancell
         assertEquals(hamrah.protocols, irancell.protocols)
@@ -133,7 +146,7 @@ class PowEngineIsolationTest {
         assertEquals(listOf("masque"), hamrah.protocols)
         assertEquals("both", hamrah.ipFor("masque"))
         assertEquals("both", hamrah.ipFor("wireguard"))
-        assertEquals("h2", hamrah.masqueTransport)
+        assertEquals("h3", hamrah.masqueTransport)
         assertTrue(hamrah.autoCarrier)
         assertTrue(irancell.autoCarrier)
         val h2 = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2))

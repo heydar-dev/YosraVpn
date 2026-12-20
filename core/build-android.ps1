@@ -1,4 +1,4 @@
-# Yosra Direct integration additions.
+# YosraVpn EoW core build.
 # Part of YosraVpn.
 # Licensed under the YosraVpn license; see LICENSE.
 # Copyright (c) 2026 YosraVpn contributors
@@ -10,7 +10,7 @@ param(
     [ValidateSet('arm64-v8a', 'armeabi-v7a', 'x86_64')]
     [string]$Abi = 'arm64-v8a',
     [int]$Api = 24,
-    [ValidateSet('Pow', 'Direct')]
+    [ValidateSet('Pow')]
     [string]$Core = 'Pow'
 )
 
@@ -129,14 +129,9 @@ $env:RUSTFLAGS = "$env:RUSTFLAGS -C link-arg=--target=$clangPrefix$Api -C link-a
 
 Push-Location $crate
 try {
-    if ($Core -eq 'Direct') {
-        & cargo rustc --manifest-path ../direct/Cargo.toml --locked --release --lib --target $targetTriple -- '-C' 'link-arg=-Wl,-soname,libDirect.so'
-        $fileName = 'libDirect.so'
-    } else {
-        & cargo rustc --locked --release --lib --target $targetTriple -- '-C' 'link-arg=-Wl,-soname,libyosra.so'
-        $fileName = 'libyosra.so'
-        $builtLibrary = 'libaether.so'
-    }
+    & cargo rustc --locked --release --lib --target $targetTriple -- '-C' 'link-arg=-Wl,-soname,libyosra.so'
+    $fileName = 'libyosra.so'
+    $builtLibrary = 'libaether.so' 
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed for $Core on $Abi"
     }

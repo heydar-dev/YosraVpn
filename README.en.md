@@ -4,7 +4,7 @@
 
 # YosraVpn
 
-**A free Android VPN that needs no config — four connection engines in one bilingual (Persian/English) app**
+**A free Android VPN that needs no config — three connection engines in one bilingual (Persian/English) app**
 
 ![Android](https://img.shields.io/badge/Android-7.0%2B-green?style=flat-square&logo=android&logoColor=white)
 ![targetSdk](https://img.shields.io/badge/targetSdk-35-blue?style=flat-square)
@@ -19,14 +19,13 @@
 
 ## Overview
 
-YosraVpn is a free Android VPN that needs no config and no account: install the app, pick an engine, and connect. Four independent engines share one emerald-and-gold interface, so if one method does not work on your network you can simply try another.
+YosraVpn is a free Android VPN that needs no config and no account: install the app, pick an engine, and connect. Three independent engines share one emerald-and-gold interface, so if one method does not work on your network you can simply try another.
 
 ## Engines and features
 
 - **Xray** — one-tap auto configs from free sources, plus profile management (VLESS, VMess, Trojan, Shadowsocks, WireGuard, Reality)
 - **Tor** — WebTunnel, obfs4, Snowflake, meek_lite and Conjure bridges with automatic best-bridge selection and exit-country choice
-- **EoW (Exit over WARP)** — WARP/MASQUE carrier + selectable exit (Psiphon/Riseup/VPN Gate/no exit), no config needed
-- **Direct** — direct connection with SNI/ClientHello manipulation, no carrier and no country exit
+- **EoW (Exit over WARP)** — WARP/MASQUE carrier (Automatic tries HTTP/3 first, then HTTP/2) + selectable exit (Psiphon/Riseup/VPN Gate/no exit), no config needed
 
 Shared features: device VPN mode or local SOCKS5 proxy, per-app bypass, home-screen widget, Quick Settings tile, live logs, route speed test, settings backup, and a Persian/English UI.
 
@@ -58,7 +57,7 @@ Download the APK and install it; if Android warns about installing from an unkno
 
 ## How to use
 
-1. Open the app and pick one of the four engines (Xray auto-config or EoW are the simplest starting points).
+1. Open the app and pick one of the three engines (Xray auto-config or EoW are the simplest starting points).
 2. Tap connect and approve Android's VPN permission.
 3. If it does not connect on your network, try another engine; in Tor, Automatic mode picks the best bridge for you.
 4. If needed, use App Bypass to choose which apps go through the tunnel and which connect directly.

@@ -44,12 +44,8 @@ pub struct StartOptions {
     pub masque_config_path: Option<String>,
     pub protocol: Protocol,
     pub forced_peer: Option<SocketAddr>,
-    #[cfg(feature = "direct-support")]
-    pub direct_retry_skip_ip: Option<std::net::IpAddr>,
-    #[cfg(feature = "direct-support")]
-    pub direct_preferred_peer: Option<SocketAddr>,
-    #[cfg(feature = "direct-support")]
-    pub direct_h2_sni: Option<String>,
+
+
     pub scan_mode: ScanMode,
     pub ip_scan: IpScan,
     pub obfuscation_profile: Option<String>,
@@ -206,12 +202,8 @@ impl StartOptions {
             masque_config_path: None,
             protocol,
             forced_peer: None,
-            #[cfg(feature = "direct-support")]
-            direct_retry_skip_ip: None,
-            #[cfg(feature = "direct-support")]
-            direct_preferred_peer: None,
-            #[cfg(feature = "direct-support")]
-            direct_h2_sni: None,
+
+
             scan_mode: ScanMode::Balanced,
             ip_scan: IpScan::V4,
             obfuscation_profile: None,
@@ -558,7 +550,20 @@ pub async fn prepare(options: &StartOptions) -> Result<TunnelAddresses> {
 
     let identity = match options.protocol {
         Protocol::Masque => {
-            load_or_provision_masque(&masque_config_path(options), options.renew_masque).await?
+            let identity =
+                load_or_provision_masque(&masque_config_path(options), options.renew_masque).await?;
+            if options.masque_transport == MasqueTransport::H3OverH2 {
+                // Provision the separate carrier identity during prepare so
+                // start does not pay registration latency mid-scan. Best
+                // effort here; run_h3_over_h2 retries and logs the fallback.
+                let outer_path = options.h2_carrier_config.clone().unwrap_or_else(|| {
+                    derive_sibling_path(&masque_config_path(options), "h3-carrier")
+                });
+                if let Err(error) = load_or_provision_masque(&outer_path, false).await {
+                    log::warn!("[-] H3 carrier identity prepare failed: {error}");
+                }
+            }
+            identity
         }
         Protocol::WireGuard => load_or_provision_warp(&warp_config_path(options)).await?,
         Protocol::WarpInWarp => {
@@ -1299,13 +1304,113 @@ static MASQUE_IP_STRICT: std::sync::atomic::AtomicU8 = std::sync::atomic::Atomic
 /// False when IPv6 was picked but this network has no IPv6 route.
 static MASQUE_V6_ROUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+fn masque_ip_ok_with(strict: u8, v6_route: bool, peer: &SocketAddr) -> bool {
+    match strict {
+        1 => peer.is_ipv4(),
+        2 => peer.is_ipv6() || !v6_route,
+        _ => true,
+    }
+}
+
 /// Saved / cached / known MASQUE peers allowed by the user's IP setting.
 fn masque_ip_ok(peer: &SocketAddr) -> bool {
     use std::sync::atomic::Ordering;
-    match MASQUE_IP_STRICT.load(Ordering::Acquire) {
-        1 => peer.is_ipv4(),
-        2 => peer.is_ipv6() || !MASQUE_V6_ROUTE.load(Ordering::Acquire),
-        _ => true,
+    masque_ip_ok_with(
+        MASQUE_IP_STRICT.load(Ordering::Acquire),
+        MASQUE_V6_ROUTE.load(Ordering::Acquire),
+        peer,
+    )
+}
+
+fn masque_strict_v6() -> bool {
+    use std::sync::atomic::Ordering;
+    MASQUE_IP_STRICT.load(Ordering::Acquire) == 2
+        && MASQUE_V6_ROUTE.load(Ordering::Acquire)
+}
+
+/// IPv6 MASQUE seed peers for the quick passes. The known-gateway lists are
+/// IPv4-only, so without these a strict IPv6 setting was silently bypassed
+/// by the first quick pass that answered on IPv4.
+fn masque_v6_seed_peers_for(strict_v6: bool, ports: &[u16]) -> Vec<SocketAddr> {
+    if !strict_v6 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for &port in ports {
+        for seed in prober::MASQUE_SEEDS_V6 {
+            if let Ok(ip) = seed.parse::<Ipv6Addr>() {
+                out.push(SocketAddr::new(IpAddr::V6(ip), port));
+            }
+        }
+    }
+    out
+}
+
+fn masque_v6_seed_peers(ports: &[u16]) -> Vec<SocketAddr> {
+    masque_v6_seed_peers_for(masque_strict_v6(), ports)
+}
+
+/// Apply the user's MASQUE IP setting to the process-wide peer filter.
+/// Every MASQUE entry point must call this: H3-over-H2 previously bypassed
+/// run_masque entirely, so a strict IPv6 setting still dialled an IPv4 H2
+/// carrier. Returns whether the host has an IPv6 route when checked.
+async fn configure_masque_ip_setting(options: &StartOptions, check_host_always: bool) -> bool {
+    use std::sync::atomic::Ordering;
+    let strict = if options.ip_scan_strict {
+        match options.ip_scan {
+            prober::IpScan::V4 => 1,
+            prober::IpScan::V6 => 2,
+            prober::IpScan::Both => 3,
+        }
+    } else {
+        0
+    };
+    MASQUE_IP_STRICT.store(strict, Ordering::Release);
+    MASQUE_V6_ROUTE.store(true, Ordering::Release);
+    crate::ffi::record_log(format!(
+        "MASQUE: IP version {} ({})",
+        ip_scan_name(options.ip_scan),
+        if options.ip_scan_strict { "setting" } else { "auto" }
+    ));
+    let check_host = check_host_always || (options.ip_scan_strict && options.ip_scan.want_v6());
+    let host_v6 = if check_host {
+        prober::host_has_ipv6().await
+    } else {
+        true
+    };
+    if options.ip_scan_strict && options.ip_scan.want_v6() && !host_v6 {
+        MASQUE_V6_ROUTE.store(false, Ordering::Release);
+        crate::ffi::record_log(if options.ip_scan.want_v4() {
+            "MASQUE: IPv6 fallback: this network has no IPv6 route; using IPv4 only"
+        } else {
+            "MASQUE: IPv6 fallback: IPv6 picked but this network has no IPv6 route; using IPv4 instead"
+        });
+    }
+    host_v6
+}
+
+/// Real-network family for the H2 carrier leg of H3-over-H2. A strict user
+/// setting wins exactly; only the documented no-IPv6-route case falls back
+/// to IPv4. Without a strict setting the previous dual-stack carrier scan
+/// is preserved.
+fn h3_over_h2_carrier_family(options: &StartOptions, host_v6: bool) -> IpScan {
+    if options.ip_scan_strict {
+        match options.ip_scan {
+            IpScan::V6 if !host_v6 => IpScan::V4,
+            family => family,
+        }
+    } else if host_v6 {
+        IpScan::Both
+    } else {
+        IpScan::V4
+    }
+}
+
+fn ip_family_label(family: IpScan) -> &'static str {
+    match family {
+        IpScan::V4 => "IPv4",
+        IpScan::V6 => "IPv6",
+        IpScan::Both => "IPv4+IPv6",
     }
 }
 
@@ -1536,6 +1641,12 @@ fn masque_gateway_peers() -> Vec<SocketAddr> {
         }
     };
 
+    for peer in masque_v6_seed_peers(&[1701, 8095, consts::QUIC_PORT]) {
+        if seen.insert(peer) {
+            out.push(peer);
+        }
+    }
+
     let verified: Vec<Ipv4Addr> = prober::MASQUE_VERIFIED_GATEWAYS
         .iter()
         .filter_map(|entry| entry.parse().ok())
@@ -1576,6 +1687,7 @@ fn masque_gateway_peers() -> Vec<SocketAddr> {
         }
     }
 
+    out.retain(masque_ip_ok);
     out
 }
 
@@ -1596,16 +1708,22 @@ fn masque_h2_gateway_peers() -> Vec<SocketAddr> {
 /// The four addresses measured to answer connect-ip. A refused certificate is
 /// retried against these, not against the website ranges that answer HTTP 400.
 pub fn certificate_retry_peers() -> Vec<(SocketAddr, &'static str)> {
-    [
-        "162.159.199.1:443",
-        "162.159.199.2:443",
-        "162.159.198.1:443",
-        "162.159.198.2:443",
-    ]
-    .into_iter()
-    .filter_map(|raw| raw.parse().ok())
-    .map(|peer| (peer, "known gateway"))
-    .collect()
+    let mut peers: Vec<SocketAddr> = masque_v6_seed_peers(&[443]);
+    peers.extend(
+        [
+            "162.159.199.1:443",
+            "162.159.199.2:443",
+            "162.159.198.1:443",
+            "162.159.198.2:443",
+        ]
+        .into_iter()
+        .filter_map(|raw| raw.parse().ok()),
+    );
+    peers
+        .into_iter()
+        .filter(masque_ip_ok)
+        .map(|peer| (peer, "known gateway"))
+        .collect()
 }
 
 async fn quick_verify_masque_peer(
@@ -1915,17 +2033,20 @@ async fn dial_saved_h2(
 }
 
 async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> {
-    let peers = [
-        "162.159.199.1:443",
-        "162.159.198.1:443",
-        "162.159.199.2:443",
-        "162.159.198.2:443",
-        "188.114.97.6:443",
-    ];
-    for raw in peers {
-        let Ok(peer) = raw.parse::<SocketAddr>() else {
-            continue;
-        };
+    let mut peers: Vec<SocketAddr> = masque_v6_seed_peers(&[443]);
+    peers.extend(
+        [
+            "162.159.199.1:443",
+            "162.159.198.1:443",
+            "162.159.199.2:443",
+            "162.159.198.2:443",
+            "188.114.97.6:443",
+        ]
+        .into_iter()
+        .filter_map(|raw| raw.parse().ok()),
+    );
+    peers.retain(masque_ip_ok);
+    for peer in peers {
         crate::ffi::record_log(format!("Trying clean edge {peer} via HTTP/2"));
         let cfg = masque_h2::H2TunnelConfig {
             peer,
@@ -2444,33 +2565,7 @@ async fn run_masque(
     let forced = options.forced_peer.map(|p| p.to_string());
 
     // IP version: the user's setting (strict) or the recipe's choice.
-    {
-        use std::sync::atomic::Ordering;
-        let strict = if options.ip_scan_strict {
-            match options.ip_scan {
-                prober::IpScan::V4 => 1,
-                prober::IpScan::V6 => 2,
-                prober::IpScan::Both => 3,
-            }
-        } else {
-            0
-        };
-        MASQUE_IP_STRICT.store(strict, Ordering::Release);
-        MASQUE_V6_ROUTE.store(true, Ordering::Release);
-        crate::ffi::record_log(format!(
-            "MASQUE: IP version {} ({})",
-            ip_scan_name(options.ip_scan),
-            if options.ip_scan_strict { "setting" } else { "auto" }
-        ));
-        if options.ip_scan_strict && options.ip_scan.want_v6() && !prober::host_has_ipv6().await {
-            MASQUE_V6_ROUTE.store(false, Ordering::Release);
-            crate::ffi::record_log(if options.ip_scan.want_v4() {
-                "MASQUE: IPv6 fallback: this network has no IPv6 route; using IPv4 only"
-            } else {
-                "MASQUE: IPv6 fallback: IPv6 picked but this network has no IPv6 route; using IPv4 instead"
-            });
-        }
-    }
+    configure_masque_ip_setting(options, false).await;
 
     if options.masque_transport == MasqueTransport::H3Experimental {
         return run_experimental_h3(&identity, ech, listen, &lastconn_path, options).await;
@@ -2492,7 +2587,7 @@ async fn run_masque(
             .ok()
             .and_then(|value| value.parse::<SocketAddr>().ok())
         {
-            if seen.insert(assigned) {
+            if masque_ip_ok(&assigned) && seen.insert(assigned) {
                 known.push((assigned, "organization"));
             }
         }
@@ -2605,21 +2700,27 @@ async fn run_masque(
         if !prefer_h2 {
             masque_h2::clear_fallback();
         }
-        let port_1701: Vec<(SocketAddr, &'static str)> = [
-            "162.159.192.1:1701",
-            "162.159.192.2:1701",
-            "162.159.193.1:1701",
-            "188.114.97.1:1701",
-            "188.114.97.6:1701",
-            "162.159.199.1:1701",
-            "162.159.198.1:1701",
-            "162.159.199.2:1701",
-            "162.159.198.2:1701",
-        ]
-        .into_iter()
-        .filter_map(|raw| raw.parse::<SocketAddr>().ok())
-        .map(|peer| (peer, "known gateway"))
-        .collect();
+        let mut port_1701_peers: Vec<SocketAddr> = masque_v6_seed_peers(&[1701]);
+        port_1701_peers.extend(
+            [
+                "162.159.192.1:1701",
+                "162.159.192.2:1701",
+                "162.159.193.1:1701",
+                "188.114.97.1:1701",
+                "188.114.97.6:1701",
+                "162.159.199.1:1701",
+                "162.159.198.1:1701",
+                "162.159.199.2:1701",
+                "162.159.198.2:1701",
+            ]
+            .into_iter()
+            .filter_map(|raw| raw.parse::<SocketAddr>().ok()),
+        );
+        let port_1701: Vec<(SocketAddr, &'static str)> = port_1701_peers
+            .into_iter()
+            .filter(masque_ip_ok)
+            .map(|peer| (peer, "known gateway"))
+            .collect();
         if prefer_h2 {
             crate::ffi::record_log("HTTP/2 selected; not spending the budget on UDP/1701 first");
         } else {
@@ -2650,7 +2751,7 @@ async fn run_masque(
         }
         }
         if quick_peer.is_none() && !prefer_h2 {
-            crate::ffi::record_log("MASQUE: UDP/1701 did not answer; trying 188.114.97.6 on TCP/443");
+            crate::ffi::record_log("MASQUE: UDP/1701 did not answer; trying clean edges on TCP/443");
             if let Some(peer) = dial_clean_edge_h2(&identity).await {
                 crate::ffi::record_log(format!("MASQUE accepted {peer}"));
                 quick_peer = Some(peer);
@@ -3089,35 +3190,35 @@ async fn score_scan_inner(
     let mut cfg = masque_quic_config(identity, peer, None, options);
     cfg.quiet = true;
     let (channels, internals) = quic::channels();
+    // Encapsulated inner traffic must fit one QUIC DATAGRAM. The generic
+    // 1280-byte tunnel MTU can produce inner packets larger than the
+    // writable datagram payload, which then drop silently; 1200 is the
+    // existing inner-tunnel MTU used for exactly this nesting.
     let stack = netstack::spawn(
         &identity.ipv4,
         &identity.ipv6,
-        TUNNEL_MTU,
+        INNER_MTU,
         channels.inbound_rx,
         channels.outbound_tx,
     )?;
     let (addr_tx, mut addr_rx) = tokio::sync::mpsc::channel::<quic::AssignedAddr>(8);
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-    let mut v4 = identity
-        .ipv4
-        .split('/')
-        .next()
-        .and_then(|ip| ip.parse().ok())
-        .map(|ip| (ip, 32));
-    let mut v6 = identity
-        .ipv6
-        .split('/')
-        .next()
-        .and_then(|ip| ip.parse().ok())
-        .map(|ip| (ip, 128));
+    let (assigned_tx, mut assigned_rx) = tokio::sync::watch::channel((false, false));
     let address_stack = stack.clone();
     let addresses = async move {
+        // Once the edge assigns addresses, only assigned families remain on
+        // the stack. Keeping the identity's other family would let probes
+        // and later SOCKS traffic source from an address this CONNECT-IP
+        // session may not carry.
+        let mut assigned_v4 = None;
+        let mut assigned_v6 = None;
         while let Some(address) = addr_rx.recv().await {
             match address.ip {
-                IpAddr::V4(ip) => v4 = Some((ip, address.prefix)),
-                IpAddr::V6(ip) => v6 = Some((ip, address.prefix)),
+                IpAddr::V4(ip) => assigned_v4 = Some((ip, address.prefix)),
+                IpAddr::V6(ip) => assigned_v6 = Some((ip, address.prefix)),
             }
-            address_stack.set_addrs(v4, v6).await?;
+            address_stack.set_addrs(assigned_v4, assigned_v6).await?;
+            let _ = assigned_tx.send((assigned_v4.is_some(), assigned_v6.is_some()));
         }
         Ok(())
     };
@@ -3130,10 +3231,57 @@ async fn score_scan_inner(
         }
     };
     let mut inner = start_scan_tunnel(stack, channels.ctrl_tx, ready_rx, run).await?;
+
+    // CONNECT-IP status can arrive just before ADDRESS_ASSIGN capsules.
+    // Give assignment a bounded chance to land (and a short grace for the
+    // second family) so validation sources from the assigned family.
+    let assign_deadline = tokio::time::Instant::now() + Duration::from_millis(2500);
+    let mut first_assignment: Option<tokio::time::Instant> = None;
+    loop {
+        let families = *assigned_rx.borrow();
+        if families.0 && families.1 {
+            break;
+        }
+        if families.0 || families.1 {
+            let first = *first_assignment.get_or_insert_with(tokio::time::Instant::now);
+            if first.elapsed() >= Duration::from_millis(750) {
+                break;
+            }
+        }
+        if tokio::time::Instant::now() >= assign_deadline || inner.task.is_finished() {
+            break;
+        }
+        let wait_until = assign_deadline.min(
+            first_assignment
+                .map(|first| first + Duration::from_millis(750))
+                .unwrap_or(assign_deadline),
+        );
+        if tokio::time::timeout_at(wait_until, assigned_rx.changed())
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    let assigned = *assigned_rx.borrow();
+    // Prove the family this session was actually assigned. When both (or
+    // neither yet) are assigned, fall back to the inner peer family.
+    let validation_ipv6 = match assigned {
+        (true, false) => false,
+        (false, true) => true,
+        _ => peer.is_ipv6(),
+    };
+    h3_diagnostic(format!(
+        "{peer} B CONNECT-IP assigned families: ipv4={} ipv6={}; validating {} payload",
+        assigned.0,
+        assigned.1,
+        if validation_ipv6 { "IPv6" } else { "IPv4" }
+    ));
+
     let score = tokio::select! {
-        score = crate::tunnelping::validate_h3_payload(&inner.stack, peer) => score?,
+        score = crate::tunnelping::validate_h3_payload(&inner.stack, peer, validation_ipv6) => score?,
         result = &mut inner.task => {
-            return Err(AetherError::Masque(format!("inner H3 ended during payload validation: {result:?}")));
+            return Err(AetherError::Masque(format!("C IP payload: inner H3 ended during payload validation: {result:?}")));
         }
     };
     Ok((score, inner))
@@ -3166,45 +3314,85 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
         ));
     }
 
+    // This entry point bypasses run_masque, so it must apply the strict IP
+    // setting itself. Without this the H2 carrier ignored strict IPv6 and
+    // dialled IPv4 while the inner H3 scan used IPv6.
+    let host_v6 = configure_masque_ip_setting(options, true).await;
+    let carrier_family = h3_over_h2_carrier_family(options, host_v6);
+    crate::ffi::record_log(format!(
+        "H3 New Method: H2 carrier {} · inner H3 {}",
+        ip_family_label(carrier_family),
+        ip_family_label(options.ip_scan)
+    ));
+
     let config_path = masque_config_path(options);
     let identity = load_or_provision_masque(&config_path, false).await?;
-    let outer_identity = match &options.h2_carrier_config {
-        Some(path) => load_or_provision_masque(path, false).await?,
-        None => identity.clone(),
-    };
+    // Outer and inner must not share one identity/IP set. Two CONNECT-IP
+    // sessions with the same assigned addresses make return routing
+    // ambiguous: inner payload replies can land on the outer H2 session
+    // instead of the inner H3 session and vanish. The app now passes an
+    // explicit carrier config; CLI/older callers get a derived sibling.
+    let outer_config_path = options
+        .h2_carrier_config
+        .clone()
+        .unwrap_or_else(|| derive_sibling_path(&config_path, "h3-carrier"));
+    let (outer_identity, separate_outer_identity) =
+        match load_or_provision_masque(&outer_config_path, false).await {
+            Ok(outer) => (outer, true),
+            Err(error) => {
+                h3_diagnostic(format!(
+                    "separate H2 carrier identity unavailable ({error}); falling back to the inner identity"
+                ));
+                (identity.clone(), false)
+            }
+        };
+    h3_diagnostic(format!(
+        "Encapsulated H3 identities: separate_outer={separate_outer_identity} carrier_family={} inner_family={}",
+        ip_family_label(carrier_family),
+        ip_family_label(options.ip_scan)
+    ));
+
     let use_cache = options.endpoint_discovery != EndpointDiscovery::Fresh;
     let clean_carriers = if use_cache {
         load_clean_h2(&config_path)
     } else {
         Vec::new()
     };
-    let (budget, comparison_window, inner_budget, comparison_count) = match options.scan_mode {
-        ScanMode::Turbo => (72, 4, 18, 2),
-        ScanMode::Balanced => (100, 7, 24, 3),
-        ScanMode::Thorough | ScanMode::Stealth | ScanMode::Ironclad => (155, 12, 31, 5),
-    };
+    let (budget, comparison_window, inner_budget, comparison_count, max_inner_attempts) =
+        match options.scan_mode {
+            ScanMode::Turbo => (60, 4, 15, 2, 12),
+            ScanMode::Balanced => (80, 7, 20, 3, 18),
+            ScanMode::Thorough | ScanMode::Stealth | ScanMode::Ironclad => (130, 12, 28, 5, 30),
+        };
     let h2_peers = if let Some(peer) = options.h2_carrier_peer {
+        if !masque_ip_ok(&peer) {
+            return Err(AetherError::Masque(format!(
+                "H2 carrier {peer} is outside the strict {} IP setting",
+                ip_family_label(options.ip_scan)
+            )));
+        }
         vec![peer]
     } else {
-        let family = if prober::host_has_ipv6().await {
-            IpScan::Both
-        } else {
-            IpScan::V4
-        };
         let assigned = assigned_masque_peer(&outer_identity)
             .map(|peer| SocketAddr::new(peer.ip(), consts::QUIC_PORT));
         let generated = (options.endpoint_discovery != EndpointDiscovery::CleanOnly)
-            .then(|| prober::masque_scan_peers(options.scan_mode, &[consts::QUIC_PORT], family));
+            .then(|| prober::masque_scan_peers(options.scan_mode, &[consts::QUIC_PORT], carrier_family));
         let include_assigned = options.endpoint_discovery != EndpointDiscovery::CleanOnly;
         unique_scan_peers(
             clean_carriers
                 .into_iter()
                 .chain(assigned.filter(|_| include_assigned))
                 .chain(generated.into_iter().flatten()),
-            family,
+            carrier_family,
         )
     };
     let h3_peers = if let Some(peer) = options.forced_peer {
+        if !masque_ip_ok(&peer) {
+            return Err(AetherError::Masque(format!(
+                "inner H3 peer {peer} is outside the strict {} IP setting",
+                ip_family_label(options.ip_scan)
+            )));
+        }
         vec![peer]
     } else {
         let mut ports = prober::MASQUE_ALT_PORTS.to_vec();
@@ -3235,18 +3423,38 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(budget);
     h3_diagnostic(format!(
-        "Encapsulated H3 scan ({})",
-        options.scan_mode.label()
+        "Encapsulated H3 scan ({}) budget={}s max_inner_attempts={}",
+        options.scan_mode.label(),
+        budget,
+        max_inner_attempts
     ));
+
+    // A dead inner candidate is never retried endlessly: each
+    // (carrier, inner) pair runs once, each inner peer at most twice
+    // across carriers, and the whole scan has an attempt cap. Previously
+    // every new carrier batch restarted the same inner list and burned
+    // the full 100-second budget repeating known-dead paths.
+    let mut attempted_pairs: HashSet<(SocketAddr, SocketAddr)> = HashSet::new();
+    let mut inner_attempt_counts: HashMap<SocketAddr, usize> = HashMap::new();
+    let mut total_inner_attempts = 0usize;
+    let mut carriers_tried = 0usize;
+    let mut carriers_opened = 0usize;
+    let mut payload_failures = 0usize;
+    let mut startup_failures = 0usize;
+
     for batch in h2_peers.chunks(3) {
+        if tokio::time::Instant::now() >= deadline || total_inner_attempts >= max_inner_attempts {
+            break;
+        }
         crate::ffi::record_log("H3 New Method: Scanning IP addresses");
+        carriers_tried += batch.len();
         let carriers = futures::stream::iter(batch.iter().copied().map(|peer| {
             let outer_identity = &outer_identity;
             async move {
                 match open_scan_carrier(outer_identity, peer, None).await {
                     Ok(carrier) => Some((peer, carrier)),
                     Err(error) => {
-                        log::debug!("H2 carrier {peer} rejected: {error}");
+                        h3_diagnostic(format!("H2 carrier {peer} rejected: {error}"));
                         None
                     }
                 }
@@ -3258,36 +3466,73 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
         let Ok(mut carriers) = tokio::time::timeout_at(deadline, carriers).await else {
             break;
         };
+        carriers_opened += carriers.len();
         if carriers.is_empty() {
             continue;
         }
 
         crate::ffi::record_log("H3 New Method: Testing tunnel traffic");
-        // Start each carrier with a different H3 candidate.
-        let carrier_refs = &carriers;
-        let peer_refs = &h3_peers;
-        let mut attempts = futures::stream::iter((0..h3_peers.len()).flat_map(|offset| {
-            let identity = &identity;
-            carrier_refs
-                .iter()
-                .enumerate()
-                .map(move |(index, (_, carrier))| async move {
-                    let peer = peer_refs[(offset + index) % peer_refs.len()];
-                    (
-                        index,
-                        peer,
-                        score_scan_inner(identity, options, peer, &carrier.stack).await,
-                    )
-                })
-        }))
-        .buffer_unordered(3);
+        // Round-robin queue: each carrier starts with a different inner
+        // candidate, but pairs already attempted in earlier batches and
+        // inner peers already tried twice are not queued again.
+        let mut queue: VecDeque<(usize, SocketAddr)> = VecDeque::new();
+        if !h3_peers.is_empty() {
+            for offset in 0..h3_peers.len() {
+                for index in 0..carriers.len() {
+                    let peer = h3_peers[(offset + index) % h3_peers.len()];
+                    let pair = (carriers[index].0, peer);
+                    if attempted_pairs.contains(&pair)
+                        || inner_attempt_counts.get(&peer).copied().unwrap_or(0) >= 2
+                    {
+                        continue;
+                    }
+                    queue.push_back((index, peer));
+                }
+            }
+        }
+
         let mut compare_until =
             deadline.min(tokio::time::Instant::now() + Duration::from_secs(inner_budget));
         let mut qualified = Vec::new();
         let mut qualified_ips = HashSet::new();
-        while let Ok(Some((index, peer, result))) =
-            tokio::time::timeout_at(compare_until, attempts.next()).await
-        {
+        // At most two inner CONNECT-IP sessions at once: they share the
+        // inner identity, and a crowd of simultaneous sessions can steal
+        // each other's return traffic.
+        let mut in_flight = futures::stream::FuturesUnordered::new();
+        loop {
+            while in_flight.len() < 2
+                && total_inner_attempts < max_inner_attempts
+                && tokio::time::Instant::now() < compare_until
+            {
+                let Some((index, peer)) = queue.pop_front() else {
+                    break;
+                };
+                if inner_attempt_counts.get(&peer).copied().unwrap_or(0) >= 2 {
+                    continue;
+                }
+                attempted_pairs.insert((carriers[index].0, peer));
+                *inner_attempt_counts.entry(peer).or_default() += 1;
+                total_inner_attempts += 1;
+                let carrier_stack = carriers[index].1.stack.clone();
+                in_flight.push(async move {
+                    (
+                        index,
+                        peer,
+                        score_scan_inner(&identity, options, peer, &carrier_stack).await,
+                    )
+                });
+            }
+            if in_flight.is_empty() {
+                break;
+            }
+            let Some((index, peer, result)) =
+                (match tokio::time::timeout_at(compare_until, in_flight.next()).await {
+                    Ok(next) => next,
+                    Err(_) => break,
+                })
+            else {
+                break;
+            };
             match result {
                 Ok((score, inner)) => {
                     h3_diagnostic(format!(
@@ -3308,10 +3553,21 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
                         break;
                     }
                 }
-                Err(error) => log::debug!("encapsulated H3 peer {peer} rejected: {error}"),
+                Err(error) => {
+                    let message = error.to_string();
+                    if message.contains("C IP payload") {
+                        payload_failures += 1;
+                    } else {
+                        startup_failures += 1;
+                    }
+                    h3_diagnostic(format!(
+                        "encapsulated H3 peer {peer} via {} rejected: {message}",
+                        carriers[index].0
+                    ));
+                }
             }
         }
-        drop(attempts);
+        drop(in_flight);
         qualified.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         let winner = qualified.into_iter().find(|(_, index, _, inner)| {
             !inner.task.is_finished() && !carriers[*index].1.task.is_finished()
@@ -3334,14 +3590,20 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
                 result = socks::serve(options.listen, inner.stack.clone()) => result,
             };
         }
-        if tokio::time::Instant::now() >= deadline {
-            break;
-        }
     }
-    crate::ffi::record_log("H3 New Method: No usable IP found");
-    Err(AetherError::Masque(
-        "No encapsulated H3 path passed the payload scan".into(),
-    ))
+
+    let stage = if carriers_opened == 0 {
+        "H2 carrier"
+    } else if payload_failures > 0 {
+        "C IP payload"
+    } else {
+        "A/B inner startup"
+    };
+    let summary = format!(
+        "H3 New Method: No usable IP found — stage {stage}; H2 carriers opened {carriers_opened}/{carriers_tried}; inner attempts {total_inner_attempts}; C IP payload failures {payload_failures}; A/B startup failures {startup_failures}"
+    );
+    crate::ffi::record_log(&summary);
+    Err(AetherError::Masque(summary))
 }
 
 fn masque_quic_config(
@@ -3412,11 +3674,16 @@ async fn run_masque_tunnel(
         }
         let bridge_stack = stack.clone();
         tokio::spawn(async move {
+            let mut assigned_v4 = None;
+            let mut assigned_v6 = None;
             while let Some(a) = addr_rx.recv().await {
-                let res = match a.ip {
-                    IpAddr::V4(v4) => bridge_stack.set_addrs(Some((v4, a.prefix)), None).await,
-                    IpAddr::V6(v6) => bridge_stack.set_addrs(None, Some((v6, a.prefix))).await,
-                };
+                match a.ip {
+                    IpAddr::V4(v4) => assigned_v4 = Some((v4, a.prefix)),
+                    IpAddr::V6(v6) => assigned_v6 = Some((v6, a.prefix)),
+                }
+                // set_addrs replaces the whole address set: passing None for
+                // the other family used to erase it on every capsule.
+                let res = bridge_stack.set_addrs(assigned_v4, assigned_v6).await;
                 if let Err(e) = res {
                     log::warn!("[-] failed to sync edge address into netstack: {e}");
                 }
@@ -3485,7 +3752,7 @@ async fn run_masque_tunnel(
 
         if let Some(stack) = probe_stack {
             tokio::select! {
-                result = crate::tunnelping::validate_h3_payload(&stack, peer) => { result?; }
+                result = crate::tunnelping::validate_h3_payload(&stack, peer, peer.is_ipv6()) => { result?; }
                 result = &mut tunnel_task => {
                     return Err(AetherError::Other(format!(
                         "C IP payload: tunnel ended during validation: {result:?}"
@@ -4129,7 +4396,7 @@ pub async fn establish_wg(
     let (inbound_tx, inbound_rx) = tokio::sync::mpsc::channel(sysprofile::channel_capacity());
 
     // The probe belongs to this carrier attempt, including during parallel selection.
-    let verified_mtu = if wireguard::DIRECT_CORE { session.verified_ipv4_mtu } else { None };
+    let verified_mtu = None;
     let tunnel = wireguard::WgTunnel::from_established(
         session,
         std::sync::Arc::new(profile),
@@ -5124,6 +5391,40 @@ mod tests {
             assert_eq!(peer.port(), consts::QUIC_PORT, "{peer} is not a TCP port");
         }
         assert_eq!(peers.first(), Some(&"162.159.199.1:443".parse().unwrap()));
+    }
+
+    #[test]
+    fn strict_ipv6_quick_peers_never_include_ipv4() {
+        let v4: SocketAddr = "162.159.198.2:1701".parse().unwrap();
+        let v6: SocketAddr = "[2606:4700:103::1]:1701".parse().unwrap();
+        assert!(!masque_ip_ok_with(2, true, &v4));
+        assert!(masque_ip_ok_with(2, true, &v6));
+        // No IPv6 route on the network: documented IPv4 fallback stays.
+        assert!(masque_ip_ok_with(2, false, &v4));
+        let seeds = masque_v6_seed_peers_for(true, &[1701]);
+        assert!(!seeds.is_empty());
+        assert!(seeds.iter().all(|peer| peer.is_ipv6() && peer.port() == 1701));
+        assert!(masque_v6_seed_peers_for(false, &[1701]).is_empty());
+    }
+
+    #[test]
+    fn h3_over_h2_carrier_honours_strict_ip_setting() {
+        let mut options = StartOptions::new(Protocol::Masque, "aether.toml");
+        options.ip_scan_strict = true;
+        options.ip_scan = IpScan::V6;
+        assert_eq!(h3_over_h2_carrier_family(&options, true), IpScan::V6);
+        // Documented fallback only when the network has no IPv6 route.
+        assert_eq!(h3_over_h2_carrier_family(&options, false), IpScan::V4);
+
+        options.ip_scan = IpScan::V4;
+        assert_eq!(h3_over_h2_carrier_family(&options, true), IpScan::V4);
+        options.ip_scan = IpScan::Both;
+        assert_eq!(h3_over_h2_carrier_family(&options, true), IpScan::Both);
+
+        options.ip_scan_strict = false;
+        options.ip_scan = IpScan::V4;
+        assert_eq!(h3_over_h2_carrier_family(&options, true), IpScan::Both);
+        assert_eq!(h3_over_h2_carrier_family(&options, false), IpScan::V4);
     }
 
     /// The gateway the enrollment response names must win over the stale

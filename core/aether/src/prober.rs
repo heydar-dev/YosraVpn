@@ -832,16 +832,6 @@ pub fn masque_scan_peers(
         .map(|(ip, port)| SocketAddr::new(ip, port))
 }
 
-#[cfg(feature = "direct-support")]
-pub fn direct_range_peers() -> Vec<SocketAddr> {
-    let mut strategy = ScanMode::Turbo.strategy();
-    strategy.full_subnet = true;
-    build_candidates(&strategy, &[443], IpScan::V4)
-        .into_iter()
-        .map(|(ip, port)| SocketAddr::new(ip, port))
-        .collect()
-}
-
 // Source: Aether v2.4.0 (AGPL-3.0), MASQUE_GATEWAYS_V4, in its original order.
 // https://github.com/CluvexStudio/Aether/blob/v2.4.0/aether/src/prober.rs
 const AETHER_CONSUMER_H2_V4: &str = include_str!("aether_consumer_h2_v2_4_0.txt");

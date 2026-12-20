@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal data class BatterySettings(
-    val lightDirectChecks: Boolean = false,
     val slowBackgroundStats: Boolean = false,
     val slowNotification: Boolean = false,
     val staticHomeEffects: Boolean = false,
@@ -28,21 +27,17 @@ internal enum class BatteryPreset(val settings: BatterySettings) {
     BALANCED(BatterySettings()),
     SAVER(BatterySettings(slowBackgroundStats = true, slowNotification = true)),
     MAX_SAVER(BatterySettings(
-        lightDirectChecks = true,
         slowBackgroundStats = true,
         slowNotification = true,
         staticHomeEffects = true,
     ));
 
-    fun forEngine(current: BatterySettings, direct: Boolean): BatterySettings =
-        if (direct) settings else settings.copy(lightDirectChecks = current.lightDirectChecks)
 }
 
 internal class BatterySettingsStore private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("battery_settings", Context.MODE_PRIVATE)
     private val mutableSettings = MutableStateFlow(
         BatterySettings(
-            lightDirectChecks = prefs.getBoolean("light_direct_checks", false),
             slowBackgroundStats = prefs.getBoolean("slow_background_stats", false),
             slowNotification = prefs.getBoolean("slow_notification", false),
             staticHomeEffects = prefs.getBoolean("static_home_effects", false),
@@ -55,7 +50,6 @@ internal class BatterySettingsStore private constructor(context: Context) {
     @Synchronized
     fun save(value: BatterySettings) {
         prefs.edit()
-            .putBoolean("light_direct_checks", value.lightDirectChecks)
             .putBoolean("slow_background_stats", value.slowBackgroundStats)
             .putBoolean("slow_notification", value.slowNotification)
             .putBoolean("static_home_effects", value.staticHomeEffects)

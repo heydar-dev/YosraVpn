@@ -10,7 +10,6 @@ autobins = false
 default = ["pow"]
 pow = []
 pow-diagnostics = ["pow"]
-direct-support = []
 
 [lib]
 crate-type = ["rlib", "cdylib"]

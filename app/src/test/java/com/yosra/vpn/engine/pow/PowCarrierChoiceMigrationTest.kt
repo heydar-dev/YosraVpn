@@ -49,8 +49,8 @@ class PowCarrierChoiceMigrationTest {
     }
 
     @Test
-    fun autoCarrierEqualTestAndManualChoiceFixesOnlyCarrier() {
-        // Auto carrier: H2/H3 equal-test plan.
+    fun autoCarrierStartsH3FirstAndManualChoiceFixesOnlyCarrier() {
+        // Auto carrier: H3 first, H2 fallback.
         val mciAuto = PowCoreConfig.outerPlan(
             PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO),
         )
@@ -61,10 +61,21 @@ class PowCarrierChoiceMigrationTest {
         assertEquals(mciAuto.masqueTransport, irancellAuto.masqueTransport)
         assertEquals(mciAuto.summary, irancellAuto.summary)
         assertEquals(listOf("masque"), mciAuto.protocols)
-        assertEquals("h2", mciAuto.masqueTransport)
+        assertEquals("h3", mciAuto.masqueTransport)
         assertEquals("both", mciAuto.ipFor("masque"))
         assertTrue(mciAuto.autoCarrier)
         assertTrue(irancellAuto.autoCarrier)
+        assertEquals(listOf("h3", "h2"), PowCarrierFlip.AUTO_CARRIER_ORDER)
+        assertEquals("h3", PowCarrierFlip.initialAutoCarrier())
+        assertEquals("h2", PowCarrierFlip.autoFallbackCarrier("h3"))
+        // H3 failure falls back to a fixed H2 attempt.
+        val fallback = PowCarrierFlip.effectiveSettings(
+            PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO),
+            flippedCarrier = PowCarrierFlip.autoFallbackCarrier(PowCarrierFlip.initialAutoCarrier()),
+        )
+        assertEquals(PowCoreConfig.CHOICE_MASQUE_H2, fallback.carrierChoice)
+        assertEquals("h2", PowCoreConfig.outerPlan(fallback).masqueTransport)
+        assertFalse(PowCoreConfig.outerPlan(fallback).autoCarrier)
         // Manual carrier choice is fixed.
         val h3OnMci = PowCoreConfig.outerPlan(
             PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_MASQUE_H3),
@@ -101,8 +112,8 @@ class PowCarrierChoiceMigrationTest {
         }
         val flipped = PowCarrierFlip.effectiveSettings(
             PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO),
-            flippedCarrier = "h3",
+            flippedCarrier = "h2",
         )
-        assertEquals(PowCoreConfig.CHOICE_MASQUE_H3, flipped.carrierChoice)
+        assertEquals(PowCoreConfig.CHOICE_MASQUE_H2, flipped.carrierChoice)
     }
 }

@@ -7,9 +7,8 @@ import org.junit.Test
 
 class DrawerDestinationVisibilityTest {
     @Test
-    fun scannerIsAvailableInTheThreeSupportedMenus() {
+    fun scannerIsAvailableInEowAndTorMenus() {
         assertTrue(DrawerDestination.SNI_SCANNER.visibleFor(EngineMode.Yosra_POW))
-        assertTrue(DrawerDestination.SNI_SCANNER.visibleFor(EngineMode.Yosra_DIRECT))
         assertTrue(DrawerDestination.SNI_SCANNER.visibleFor(EngineMode.TOR_WEBTUNNEL))
         assertFalse(DrawerDestination.SNI_SCANNER.visibleFor(EngineMode.XRAY_CF))
     }

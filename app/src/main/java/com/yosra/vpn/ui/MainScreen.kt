@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn main screen.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -101,7 +101,6 @@ import com.yosra.vpn.core.ConnectionState
 import com.yosra.vpn.core.VpnController
 import com.yosra.vpn.engine.EngineModeStore
 import com.yosra.vpn.engine.pow.PowEngineStore
-import com.yosra.vpn.engine.direct.DirectEngineStore
 import com.yosra.vpn.engine.pow.PowRegions
 import com.yosra.vpn.engine.tor.TorEngineStore
 import com.yosra.vpn.engine.tor.TorExitCountry
@@ -163,7 +162,6 @@ fun MainScreen(
     // Where Back from PoW settings returns: Settings when opened from there, else the dashboard.
     var powSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var torSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
-    var directSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
@@ -182,7 +180,6 @@ fun MainScreen(
     var homeTorCountriesVisible by remember { mutableStateOf(false) }
     var homePowCountriesVisible by remember { mutableStateOf(false) }
     var homeXrayCountriesVisible by remember { mutableStateOf(false) }
-    var directOptionsUnlocked by rememberSaveable { mutableStateOf(false) }
     var homeConfigsLibrary by remember { mutableStateOf(profileStore.snapshot()) }
     var homeConfigLatencies by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
@@ -301,8 +298,7 @@ fun MainScreen(
             selectedDestination = when (selectedDestination) {
                 DrawerDestination.ADVANCED_SETTINGS,
                 DrawerDestination.POW_SETTINGS,
-                DrawerDestination.TOR_SETTINGS,
-                DrawerDestination.DIRECT_SETTINGS -> DrawerDestination.SETTINGS
+                DrawerDestination.TOR_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
         }
@@ -323,8 +319,6 @@ fun MainScreen(
             powSettingsBack
         } else if (selectedDestination == DrawerDestination.TOR_SETTINGS) {
             torSettingsBack
-        } else if (selectedDestination == DrawerDestination.DIRECT_SETTINGS) {
-            directSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -417,15 +411,7 @@ fun MainScreen(
                     if (it == DrawerDestination.TOR_SETTINGS && selectedDestination != DrawerDestination.TOR_SETTINGS) {
                         torSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
-                    if (it == DrawerDestination.DIRECT_SETTINGS && selectedDestination != DrawerDestination.DIRECT_SETTINGS) {
-                        directSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
-                    }
-                    if (it == DrawerDestination.CONFIGS && engineMode.isDirect) {
-                        selectedDestination = DrawerDestination.HOME
-                        homePowCountriesVisible = true
-                    } else {
-                        selectedDestination = it
-                    }
+                    selectedDestination = it
                     closeDrawer()
                 },
                 onLanguageSelected = { language ->
@@ -492,24 +478,16 @@ fun MainScreen(
                         torSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.TOR_SETTINGS
                     },
-                    onDirectSettingsClick = {
-                        directSettingsBack = DrawerDestination.SETTINGS
-                        selectedDestination = DrawerDestination.DIRECT_SETTINGS
-                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
                 )
                 DrawerDestination.POW_SETTINGS -> PowSettingsScreen(
                     onBack = { selectedDestination = powSettingsBack },
+                    onOpenCountries = { selectedDestination = DrawerDestination.CONFIGS },
                 )
                 DrawerDestination.TOR_SETTINGS -> TorSettingsScreen(
                     onBack = { selectedDestination = torSettingsBack },
-                )
-                DrawerDestination.DIRECT_SETTINGS -> DirectSettingsScreen(
-                    onBack = { selectedDestination = directSettingsBack },
-                    unlocked = directOptionsUnlocked,
-                    onUnlock = { directOptionsUnlocked = true },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -534,7 +512,6 @@ fun MainScreen(
                             when {
                                 engineMode.isTor -> homeTorCountriesVisible = true
                                 engineMode.isPow -> homePowCountriesVisible = true
-                                engineMode.isDirect -> homePowCountriesVisible = true
                                 else -> homeXrayCountriesVisible = true
                             }
                         },
@@ -546,7 +523,6 @@ fun MainScreen(
                     engine = when {
                         engineMode.isTor -> ConnectOverlayEngine.TOR
                         engineMode.isPow -> ConnectOverlayEngine.POW
-                        engineMode.isDirect -> ConnectOverlayEngine.DIRECT
                         else -> ConnectOverlayEngine.GENERIC
                     },
                     onOpenDetails = when {
@@ -562,12 +538,6 @@ fun MainScreen(
                         .padding(horizontal = 16.dp)
                         .padding(top = 58.dp)
                         .zIndex(30f),
-                    directDetailsModifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(WindowInsets.safeDrawing.asPaddingValues())
-                        .padding(horizontal = 18.dp)
-                        .padding(bottom = 10.dp)
-                        .zIndex(29f),
                 )
             }
             TorLiveFlowDialog(
@@ -665,13 +635,13 @@ fun MainScreen(
                 visible = homePowCountriesVisible && engineMode.isPow,
                 selectedCode = powSettings.requestedExitCountry,
                 connected = state == ConnectionState.CONNECTED,
-                direct = powSettings.usesGateExit,
-                directProvider = if (powSettings.exitMode ==
+                gateExit = powSettings.usesGateExit,
+                provider = if (powSettings.exitMode ==
                     com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP
                 ) {
-                    com.yosra.vpn.engine.direct.DirectExitProvider.RISEUP
+                    com.yosra.vpn.engine.exit.ExitProvider.RISEUP
                 } else {
-                    com.yosra.vpn.engine.direct.DirectExitProvider.VPN_GATE
+                    com.yosra.vpn.engine.exit.ExitProvider.VPN_GATE
                 },
                 onSelect = { code ->
                     val cur = powEngineStore.snapshot()
@@ -1131,8 +1101,10 @@ private fun SelectedProfileRow(
     val torSettings by torStore.settings.collectAsStateWithLifecycle()
     val powStore = remember(context) { PowEngineStore.get(context) }
     val powSettings by powStore.settings.collectAsStateWithLifecycle()
-    val directStore = remember(context) { DirectEngineStore.get(context) }
-    val directSettings by directStore.settings.collectAsStateWithLifecycle()
+    val autoStore = remember(context) { com.yosra.vpn.auto.AutoConfigStore(context) }
+    val xraySelectedCountry by com.yosra.vpn.auto.AutoConfigStore.selectedCountryFlow
+        .collectAsStateWithLifecycle()
+    LaunchedEffect(autoStore) { autoStore.selectedCountry() }
     val isPersian = LocalHomePersian.current
     val neonRow = styleTokens()
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
@@ -1147,21 +1119,17 @@ private fun SelectedProfileRow(
         } else {
             PowRegions.name(powSettings.requestedExitCountry, nameLocale)
         }
-        engineMode.isDirect -> when {
-            directSettings.openRung -> if (directSettings.openRungCountry.isEmpty()) {
-                homeText("OpenDirect · Automatic", "OpenDirect · خودکار")
-            } else PowRegions.name(directSettings.openRungCountry, nameLocale)
-            !directSettings.wireGuardOverDirect -> homeText("Direct", "مستقیم")
-            directSettings.requestedCountry.isEmpty() -> homeText("Automatic", "خودکار")
-            else -> PowRegions.name(directSettings.requestedCountry, nameLocale)
+        profile.isAuto -> {
+            val code = xraySelectedCountry.orEmpty()
+            if (code.isEmpty()) homeText("Automatic", "خودکار")
+            else PowRegions.name(code, nameLocale)
         }
         else -> profile.name
     }
     val selectionKey = when {
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
         engineMode.isPow -> "pow:${powSettings.exitMode}:${powSettings.requestedExitCountry}"
-        engineMode.isDirect -> "direct:${directSettings.openRung}:${directSettings.wireGuardOverDirect}:${directSettings.requestedCountry}"
-        else -> profile.id
+        else -> "xray:${profile.id}:${xraySelectedCountry.orEmpty()}"
     }
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()

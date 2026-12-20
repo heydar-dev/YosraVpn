@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -281,9 +281,42 @@ async fn resolve(stack: &StackHandle, target: Target) -> Result<IpAddr> {
 }
 
 pub(crate) async fn dns_resolve(stack: &StackHandle, name: &str) -> Result<IpAddr> {
+    // Domain traffic must use the payload-proven family when H3 validation
+    // set one; otherwise an IPv6-only assigned stack resolves AAAA over
+    // IPv6 instead of sending IPv4 DNS into a family it does not carry.
+    let (has_v4, has_v6) = stack.address_families();
+    let ipv6 = match stack.preferred_ipv6() {
+        Some(ipv6) => ipv6,
+        None => !has_v4 && has_v6,
+    };
+    let servers = if ipv6 {
+        vec![
+            "[2606:4700:4700::1111]:53".parse().unwrap(),
+            "[2001:4860:4860::8888]:53".parse().unwrap(),
+            "[2620:fe::fe]:53".parse().unwrap(),
+        ]
+    } else {
+        resolver_addresses()
+    };
     let udp = stack.open_udp().await?;
     let (sender, mut from_stack) = udp.into_split();
-    let outcome = dns_exchange(&sender, &mut from_stack, name).await;
+    let outcome = dns_exchange(&sender, &mut from_stack, name, &servers, ipv6).await;
+    sender.close().await;
+    outcome
+}
+
+/// One DNS exchange with one named resolver. H3 payload validation uses this
+/// as an independent UDP proof; the caller owns the timeout so a dead path
+/// cannot serially burn the full multi-resolver budget.
+pub(crate) async fn dns_probe(
+    stack: &StackHandle,
+    server: SocketAddr,
+    name: &str,
+    ipv6: bool,
+) -> Result<IpAddr> {
+    let udp = stack.open_udp().await?;
+    let (sender, mut from_stack) = udp.into_split();
+    let outcome = dns_exchange(&sender, &mut from_stack, name, &[server], ipv6).await;
     sender.close().await;
     outcome
 }
@@ -323,11 +356,14 @@ async fn dns_exchange(
     sender: &UdpSender,
     from_stack: &mut mpsc::Receiver<(SocketAddr, Vec<u8>)>,
     name: &str,
+    servers: &[SocketAddr],
+    ipv6: bool,
 ) -> Result<IpAddr> {
+    let qtype = if ipv6 { QTYPE_AAAA } else { QTYPE_A };
     let mut last = AetherError::Other("dns timeout".into());
 
-    for server in resolver_addresses() {
-        let (query, id) = build_dns_query(name, QTYPE_A);
+    for &server in servers {
+        let (query, id) = build_dns_query(name, qtype);
         if let Err(error) = sender.send_to(server, query).await {
             last = error;
             continue;
@@ -345,13 +381,16 @@ async fn dns_exchange(
                 }
             };
 
-            if !dns_response_matches(&resp.1, id, name, QTYPE_A) {
+            if resp.0 != server || !dns_response_matches(&resp.1, id, name, qtype) {
                 continue;
             }
-            if let Some(ip) = parse_dns_a(&resp.1) {
+            if let Some(ip) = parse_dns_record(&resp.1, qtype) {
                 return Ok(ip);
             }
-            return Err(AetherError::Other(format!("no A record for {name}")));
+            return Err(AetherError::Other(format!(
+                "no {} record for {name}",
+                if ipv6 { "AAAA" } else { "A" }
+            )));
         }
     }
 
@@ -359,6 +398,7 @@ async fn dns_exchange(
 }
 
 const QTYPE_A: u16 = 1;
+const QTYPE_AAAA: u16 = 28;
 
 fn build_dns_query(name: &str, qtype: u16) -> (Vec<u8>, u16) {
     let mut q = Vec::with_capacity(32 + name.len());
@@ -430,7 +470,7 @@ pub(crate) fn dns_response_matches(
     u16::from_be_bytes([resp[pos], resp[pos + 1]]) == expected_qtype
 }
 
-fn parse_dns_a(resp: &[u8]) -> Option<IpAddr> {
+fn parse_dns_record(resp: &[u8], qtype: u16) -> Option<IpAddr> {
     if resp.len() < 12 {
         return None;
     }
@@ -454,13 +494,18 @@ fn parse_dns_a(resp: &[u8]) -> Option<IpAddr> {
         if pos + rdlen > resp.len() {
             return None;
         }
-        if rtype == 1 && rdlen == 4 {
+        if rtype == qtype && qtype == QTYPE_A && rdlen == 4 {
             return Some(IpAddr::V4(Ipv4Addr::new(
                 resp[pos],
                 resp[pos + 1],
                 resp[pos + 2],
                 resp[pos + 3],
             )));
+        }
+        if rtype == qtype && qtype == QTYPE_AAAA && rdlen == 16 {
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(&resp[pos..pos + 16]);
+            return Some(IpAddr::V6(Ipv6Addr::from(octets)));
         }
         pos += rdlen;
     }
@@ -1174,6 +1219,23 @@ mod tests {
     fn rejects_a_query_shaped_message() {
         let msg = reply(0x4242, "example.com", QTYPE_A, false);
         assert!(!dns_response_matches(&msg, 0x4242, "example.com", QTYPE_A));
+    }
+
+    #[test]
+    fn parses_an_aaaa_answer() {
+        let mut msg = reply(0x4242, "example.com", QTYPE_AAAA, true);
+        msg.extend_from_slice(&[0xc0, 0x0c]);
+        msg.extend_from_slice(&QTYPE_AAAA.to_be_bytes());
+        msg.extend_from_slice(&1u16.to_be_bytes());
+        msg.extend_from_slice(&60u32.to_be_bytes());
+        msg.extend_from_slice(&16u16.to_be_bytes());
+        let expected: Ipv6Addr = "2606:4700:4700::1111".parse().unwrap();
+        msg.extend_from_slice(&expected.octets());
+        assert_eq!(
+            parse_dns_record(&msg, QTYPE_AAAA),
+            Some(IpAddr::V6(expected))
+        );
+        assert_eq!(parse_dns_record(&msg, QTYPE_A), None);
     }
 
     #[test]

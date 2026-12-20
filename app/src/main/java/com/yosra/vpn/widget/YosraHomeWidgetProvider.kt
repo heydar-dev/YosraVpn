@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn widget.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -219,19 +219,6 @@ class YosraHomeWidgetProvider : AppWidgetProvider() {
                 44f,
                 13,
             )
-            paintEngine(
-                views,
-                R.id.widget_engine_direct,
-                R.id.widget_engine_direct_bg,
-                R.id.widget_engine_direct_label,
-                EngineMode.Yosra_DIRECT,
-                engine,
-                face.accent,
-                context,
-                density,
-                58f,
-                14,
-            )
             return views
         }
 
@@ -366,9 +353,6 @@ class YosraHomeWidgetProvider : AppWidgetProvider() {
                 val exit = ExitIpInfoRepository.get(context).state.value.info
                 val fromExit = exit?.let { CountryMetadata.resolve(it.countryCode, it.country) }?.takeIf { it.isKnown }
                 if (fromExit != null) return named(fromExit.countryCode, persian)
-            }
-            if (engine.isDirect) {
-                return WidgetCountry(if (persian) "مستقیم" else "Direct", null)
             }
             if (engine.isTor) {
                 val code = TorEngineStore.get(context).snapshot().exitCountryCode

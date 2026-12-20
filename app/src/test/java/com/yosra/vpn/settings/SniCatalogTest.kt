@@ -1,6 +1,6 @@
 package com.yosra.vpn.settings
 
-import com.yosra.vpn.engine.direct.DirectEngineSettings
+import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.engine.normalizeSniHostname
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -21,8 +21,8 @@ class SniCatalogTest {
     }
 
     @Test
-    fun directDefaultsToChatGptAndPreservesSavedHostnames() {
-        assertEquals("chatgpt.com", DirectEngineSettings.DEFAULT.validated().masqueH2Sni)
-        assertEquals("openlibrary.org", DirectEngineSettings(masqueH2Sni = " OpenLibrary.ORG. ").validated().masqueH2Sni)
+    fun eowDefaultsToAutomaticSniAndPreservesSavedHostnames() {
+        assertEquals(PowEngineSettings.MASQUE_SNI_AUTO, PowEngineSettings.DEFAULT.validated().masqueH2Sni)
+        assertEquals("openlibrary.org", PowEngineSettings(masqueH2Sni = " OpenLibrary.ORG. ").validated().masqueH2Sni)
     }
 }

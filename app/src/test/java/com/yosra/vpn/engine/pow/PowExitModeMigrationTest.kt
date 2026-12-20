@@ -40,19 +40,19 @@ class PowExitModeMigrationTest {
 
     @Test
     fun legacyDirectExitMovesIntoEow() {
-        val moved = PowEngineSettings.DEFAULT.withLegacyDirectExit("riseup", "fr", "jp", 1)
+        val moved = PowEngineSettings.DEFAULT.withLegacyGateExit("riseup", "fr", "jp", 1)
         assertEquals(PowEngineSettings.EXIT_RISEUP, moved.exitMode)
         assertEquals("fr", moved.riseupCountry)
         assertEquals("jp", moved.gateCountry)
         assertEquals(1, moved.gateCacheHours)
 
-        val movedGate = PowEngineSettings.DEFAULT.withLegacyDirectExit("vpngate", "", "de", 6)
+        val movedGate = PowEngineSettings.DEFAULT.withLegacyGateExit("vpngate", "", "de", 6)
         assertEquals(PowEngineSettings.EXIT_VPNGATE, movedGate.exitMode)
         assertEquals("de", movedGate.gateCountry)
 
         // Direct automatic / Psiphon never override the EoW default chain.
         for (provider in listOf("automatic", "psiphon", null, "bogus")) {
-            val kept = PowEngineSettings.DEFAULT.withLegacyDirectExit(provider, "fr", "jp", 6)
+            val kept = PowEngineSettings.DEFAULT.withLegacyGateExit(provider, "fr", "jp", 6)
             assertEquals(provider, PowEngineSettings.EXIT_CHAIN, kept.exitMode)
             // Countries still carry over for when the user picks the exit.
             assertEquals("fr", kept.riseupCountry)
@@ -62,7 +62,7 @@ class PowExitModeMigrationTest {
     @Test
     fun legacyDirectExitNeverHijacksAHandPickedEowExit() {
         val warp = PowEngineSettings(exitMode = "warp", riseupCountry = "ca")
-            .withLegacyDirectExit("riseup", "fr", "jp", 24)
+            .withLegacyGateExit("riseup", "fr", "jp", 24)
         assertEquals(PowEngineSettings.EXIT_WARP, warp.exitMode)
         // EoW's own country wins; the empty gate country still fills in.
         assertEquals("ca", warp.riseupCountry)

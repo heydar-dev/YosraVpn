@@ -1,11 +1,11 @@
-// YosraVpn Direct Core
+// YosraVpn EoW exit
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
 // SPDX-License-Identifier: Apache-2.0
 // Third-party rights and attributions are preserved.
 
-package com.yosra.vpn.engine.direct
+package com.yosra.vpn.engine.exit
 
 import android.content.Context
 import android.net.LocalServerSocket
@@ -19,10 +19,11 @@ import java.io.FileDescriptor
 import java.io.IOException
 import java.net.InetAddress
 import kotlin.concurrent.thread
+import com.yosra.vpn.engine.pow.PowNative
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** The only outer destination OpenVPN can dial is the Direct loopback SOCKS proxy. */
+/** The only outer destination OpenVPN can dial is the EoW carrier loopback SOCKS proxy. */
 internal class GateProcess(private val ctx: Context) {
     private var process: Process? = null
     private var server: LocalServerSocket? = null
@@ -55,13 +56,13 @@ internal class GateProcess(private val ctx: Context) {
             }.start()
         process = child
         child.outputStream.bufferedWriter(Charsets.US_ASCII).use { it.write(relay.config) }
-        thread(isDaemon = true, name = "direct-gate-log") {
+        thread(isDaemon = true, name = "eow-gate-log") {
             runCatching { child.inputStream.bufferedReader().useLines { lines -> lines.forEach(diagnostic::record) } }
             runCatching { child.waitFor() }
             ready.completeExceptionally(diagnostic.exitError())
             runCatching { listener.close() }
         }
-        thread(isDaemon = true, name = "direct-gate-control") {
+        thread(isDaemon = true, name = "eow-gate-control") {
             try {
                 listener.accept().use { control ->
                     check(control.peerCredentials.uid == android.os.Process.myUid()) { "Unexpected OpenVPN management peer" }
@@ -123,8 +124,8 @@ internal class GateProcess(private val ctx: Context) {
                                 Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_SEQPACKET, 0, a, b)
                                 try {
                                     val owned = ParcelFileDescriptor.dup(a).detachFd()
-                                    stack = thread(isDaemon = true, name = "direct-gate-stack") {
-                                        DirectNative.nativeGateStack(owned, address, mtu, port)
+                                    stack = thread(isDaemon = true, name = "eow-gate-stack") {
+                                        PowNative.gateStack(owned, address, mtu, port)
                                     }
                                     control.setFileDescriptorsForSend(arrayOf(b))
                                     try { command("needok 'OPENTUN' ok") } finally { control.setFileDescriptorsForSend(null) }

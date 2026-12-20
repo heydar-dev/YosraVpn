@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn EoW.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -32,9 +32,8 @@ import com.yosra.vpn.settings.TunBackend
 import com.yosra.vpn.vpn.TunStats
 import com.yosra.vpn.vpn.VpnPauseStore
 import com.yosra.vpn.vpn.NetworkFingerprintResolver
-import com.yosra.vpn.engine.direct.DirectExitProvider
-import com.yosra.vpn.engine.direct.DirectH2Profiles
-import com.yosra.vpn.engine.direct.GateExit
+import com.yosra.vpn.engine.exit.ExitProvider
+import com.yosra.vpn.engine.exit.GateExit
 import java.util.Locale
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -333,7 +332,7 @@ class PowConnectionCoordinator(
                 )
                 AppLogRepository.info(LogSource.POW, "Network IPv6 state=$ipv6State")
                 val carrierLabel = when (effectiveStoreSettings().validated().carrierChoice) {
-                    PowCoreConfig.CHOICE_AUTO -> "auto (H2/H3 equal test)"
+                    PowCoreConfig.CHOICE_AUTO -> "auto (H3 first, H2 fallback)"
                     PowCoreConfig.CHOICE_MASQUE_H2 -> "MASQUE HTTP/2"
                     PowCoreConfig.CHOICE_MASQUE_H3 -> "MASQUE HTTP/3"
                     PowCoreConfig.CHOICE_MASQUE_H3_EXPERIMENTAL -> "MASQUE HTTP/3 experimental"
@@ -394,7 +393,7 @@ class PowConnectionCoordinator(
                 if (outer != null && PowCarrierFlip.autoCarrier(effectiveStoreSettings())) {
                     PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)?.let { carrier ->
                         PowStatusStore.note(
-                            "Carrier equal test result: ${carrier.uppercase()} carried data",
+                            "Carrier priority result: ${carrier.uppercase()} carried data",
                         )
                     }
                 }
@@ -404,15 +403,15 @@ class PowConnectionCoordinator(
                     // Chain entry only: the user's manual carrier (e.g.
                     // WireGuard on a UDP-blocking network) must not kill
                     // Xray before config testing. Fall back to the auto
-                    // H2/H3 equal test for the entry leg only; direct EoW
+                    // H3-first Auto for the entry leg only; direct EoW
                     // still respects the manual choice.
                     AppLogRepository.warning(
                         LogSource.POW,
                         "Chain entry carrier $carrierLabel did not come up; " +
-                            "falling back to auto MASQUE H2/H3 for the WARP entry",
+                            "falling back to auto MASQUE (H3 first) for the WARP entry",
                     )
                     PowStatusStore.note(
-                        "Chain entry fallback: $carrierLabel failed, trying auto MASQUE H2/H3",
+                        "Chain entry fallback: $carrierLabel failed, trying auto MASQUE H3 first",
                         true,
                     )
                     flippedCarrier = null
@@ -426,36 +425,43 @@ class PowConnectionCoordinator(
                         PowStatusStore.note("Chain entry fallback result: WARP entry up via auto carrier")
                     }
                 }
-                if (outer == null && !psiphonOnly && PowCarrierFlip.autoCarrier(currentSettings)) {
-                    // Equal carrier test: the first MASQUE carrier greeted but carried
-                    // nothing (or never came up) — give the other carrier
-                    // the same scan and data-pass check before giving up.
-                    // The blackhole flip switch only governs flipping
-                    // during a live session, not this initial equal test.
+                if (outer == null && !psiphonOnly &&
+                    (PowCarrierFlip.autoCarrier(currentSettings) ||
+                        PowCarrierFlip.autoCarrier(effectiveStoreSettings()))
+                ) {
+                    // H3-first Auto: H3 greeted but carried nothing (or
+                    // never came up), so H2 gets the same scan and
+                    // data-pass check before giving up. (After a blackhole
+                    // flip the order is reversed for that attempt.) The
+                    // blackhole flip switch only governs flipping during a
+                    // live session, not this initial priority fallback, and
+                    // this fallback does not demote H3 on the next connect:
+                    // Auto always starts H3-first again.
                     val current = PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)
                     if (current != null) {
-                        val other = PowCarrierFlip.otherCarrier(current)
+                        val other = PowCarrierFlip.autoFallbackCarrier(current)
                         AppLogRepository.warning(
                             LogSource.POW,
                             "MASQUE ${current.uppercase()} carried nothing; trying ${other.uppercase()}",
                         )
                         PowStatusStore.note(
-                            "Carrier equal test: ${current.uppercase()} carried nothing, trying ${other.uppercase()}",
+                            "Carrier priority: ${current.uppercase()} carried nothing, trying ${other.uppercase()}",
                         )
                         noteIpv6HintIfNeeded("carrier carried nothing")
-                        flippedCarrier = other
-                        currentSettings = PowCarrierFlip.effectiveSettings(
-                            currentSettings,
-                            flippedCarrier,
-                        )
+                        val autoBase = if (PowCarrierFlip.autoCarrier(currentSettings)) {
+                            currentSettings
+                        } else {
+                            effectiveStoreSettings()
+                        }
+                        currentSettings = PowCarrierFlip.effectiveSettings(autoBase, other)
                         outer = raiseOuterLeg(
                             scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
                         )
                         PowStatusStore.note(
                             if (outer != null) {
-                                "Carrier equal test result: ${other.uppercase()} carried data"
+                                "Carrier priority result: ${other.uppercase()} carried data"
                             } else {
-                                "Carrier equal test result: neither H2 nor H3 carried data"
+                                "Carrier priority result: neither H3 nor H2 carried data"
                             },
                         )
                         if (outer != null) blackholeStrikes = 0
@@ -832,7 +838,9 @@ class PowConnectionCoordinator(
         noteIpv6HintIfNeeded(where)
         if (!PowCarrierFlip.flipAllowed(store.snapshot())) return
         blackholeStrikes += 1
-        val current = flippedCarrier
+        val current = wonTransport.takeIf {
+            it == PowEngineSettings.CARRIER_H2 || it == PowEngineSettings.CARRIER_H3
+        } ?: flippedCarrier
             ?: PowCarrierFlip.carrierOfRecipe(currentSettings.linkRecipe)
         val next = PowCarrierFlip.carrierAfterBlackhole(
             store.snapshot(),
@@ -1100,7 +1108,7 @@ class PowConnectionCoordinator(
                                 line.startsWith("Tunnel did not") ||
                                 line.startsWith("UDP/1701 did not") ||
                                 line.startsWith("No usable MASQUE") ||
-                                (h3Stage && line.endsWith("No usable IP found"))
+                                (h3Stage && line.contains("No usable IP found"))
                             PowStatusStore.note(line, failed, outerStage = h3Stage)
                         }
                     }
@@ -1248,9 +1256,6 @@ class PowConnectionCoordinator(
             val scanStartedAtMs = SystemClock.elapsedRealtime()
             thread.start()
             if (awaitOuterProxy(scanStartedAtMs, budget, chainPort, peerStartupMs)) {
-                if (h2Network != null) {
-                    DirectH2Profiles.rememberPow(appContext, h2Network, config, PowNative.lastLog())
-                }
                 store.saveOuterProtocol(protocol)
                 lastOuterProtocol = protocol
                 wonTransport = if (protocol == "masque") plan.masqueTransport else ""
@@ -1381,11 +1386,11 @@ class PowConnectionCoordinator(
         ownsTun = true
     }
 
-    private fun gateProvider(): DirectExitProvider =
+    private fun gateProvider(): ExitProvider =
         if (currentSettings.exitMode == PowEngineSettings.EXIT_RISEUP) {
-            DirectExitProvider.RISEUP
+            ExitProvider.RISEUP
         } else {
-            DirectExitProvider.VPN_GATE
+            ExitProvider.VPN_GATE
         }
 
     private fun gateExitLabel(): String =
@@ -1416,8 +1421,7 @@ class PowConnectionCoordinator(
 
     /**
      * Raise the Riseup / VPN Gate exit on the WARP carrier: OpenVPN dials
-     * its relay through the carrier SOCKS (CHAIN_SOCKS_PORT, the same
-     * upstream role Direct's WireGuard SOCKS played) and the exit serves
+     * its relay through the carrier SOCKS (CHAIN_SOCKS_PORT) and the exit serves
      * the session SOCKS on [socksPort]. GateExit verifies the exit IP and
      * country changed before this returns.
      */
@@ -1649,9 +1653,9 @@ class PowConnectionCoordinator(
             LogSource.POW,
             "Psiphon tunnels: " + if (sidecarWanted()) "2 (each service pinned to one tunnel)" else "1",
         )
-        val protocolList = runCatching {
-            JSONObject(configJson).optJSONArray("LimitTunnelProtocols")?.toString()
-        }.getOrNull().orEmpty()
+        val config = runCatching { JSONObject(configJson) }.getOrNull()
+        val protocolList = config?.optJSONArray("LimitTunnelProtocols")?.toString().orEmpty()
+        val workerCap = config?.optInt("ConnectionWorkerPoolMaxSize", 0) ?: 0
         AppLogRepository.info(
             LogSource.POW,
             "Psiphon starting strategy ${strategy.name} (${strategy.label})" +
@@ -1662,6 +1666,7 @@ class PowConnectionCoordinator(
                         else -> " region=$preferred"
                     }
                     ) +
+                (if (workerCap > 0) " establishWorkers<=$workerCap" else "") +
                 (if (protocolList.isNotBlank()) " protocols=$protocolList" else ""),
         )
         return true

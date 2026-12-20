@@ -10,6 +10,7 @@ int aether_zt_confirm_email_code(const char* code);
 const char* aether_last_result();
 int aether_start_json_with_tun(const char* json, int tun_fd);
 int aether_start_json(const char* json);
+int aether_gate_stack(int fd, unsigned int addr, int mtu, int port);
 int aether_stop();
 int aether_cancel_prepare();
 int aether_is_running();
@@ -127,6 +128,12 @@ Java_com_yosra_vpn_engine_pow_PowNative_nativeStartProxy(JNIEnv* env, jobject, j
     const auto config_text = copy_jstring(env, config);
     if (config_text.empty()) return -1;
     return aether_start_json(config_text.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_yosra_vpn_engine_pow_PowNative_nativeGateStack(
+    JNIEnv*, jobject, jint fd, jint address, jint mtu, jint port) {
+    return aether_gate_stack(fd, static_cast<unsigned int>(address), mtu, port);
 }
 
 extern "C" JNIEXPORT jint JNICALL

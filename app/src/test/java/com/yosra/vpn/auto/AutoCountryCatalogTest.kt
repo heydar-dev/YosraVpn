@@ -93,6 +93,11 @@ class AutoCountryCatalogTest {
         )
         assertEquals(setOf(feed[1]), AutoCountryCatalog.urisForCountry(
             listOf(e(feed[0], "NL", 100)), feed, "DE", now))
+        // Label-only DE config is not country-verified until probed through itself.
+        assertEquals(emptySet<String>(), AutoCountryCatalog.verifiedUrisForCountry(
+            listOf(e(feed[0], "NL", 100)), "DE", now))
+        assertEquals(setOf(feed[0]), AutoCountryCatalog.verifiedUrisForCountry(
+            listOf(e(feed[0], "NL", 100)), "NL", now))
     }
 
     @Test

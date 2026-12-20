@@ -23,10 +23,10 @@ The saved setting is read when an explicit VPN connection starts. Recovery and r
 | --- | --- | --- |
 | Xray | Existing built-in TUN | Private loopback SOCKS with the same routing, DNS rules and statistics |
 | Tor | HEV | Tor split-routing SOCKS, with local fake DNS and TCP upstream |
-| Yosra PoW with Psiphon | HEV | PoW split-routing SOCKS, with local fake DNS and TCP upstream |
-| Yosra PoW with WARP only | HEV | PoW SOCKS, with local fake DNS and standard SOCKS5 UDP association |
+| Yosra EoW with Psiphon | HEV | EoW split-routing SOCKS, with local fake DNS and TCP upstream |
+| Yosra EoW with WARP only | HEV | EoW SOCKS, with local fake DNS and standard SOCKS5 UDP association |
 
-Tor and the PoW Psiphon relay expose SOCKS CONNECT only. Zeptun serves their synthetic DNS locally and rejects other UDP within the tunnel. SOCKS-only mode starts no TUN backend. Yosra Direct uses its existing TUN path.
+Tor and the EoW Psiphon relay expose SOCKS CONNECT only. Zeptun serves their synthetic DNS locally and rejects other UDP within the tunnel. SOCKS-only mode starts no TUN backend.
 
 See [Android throughput measurements](PERFORMANCE.md) for real VPN transfers, the download stall diagnosis and the benchmark limits.
 

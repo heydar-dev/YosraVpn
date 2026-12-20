@@ -124,7 +124,7 @@ class PowEngineStore private constructor(context: Context) {
             // Direct's own prefs are left untouched, so downgrading or
             // switching back to Direct keeps its exit exactly as it was.
             val direct = appContext.getSharedPreferences(DIRECT_PREFS, Context.MODE_PRIVATE)
-            val migrated = read().withLegacyDirectExit(
+            val migrated = read().withLegacyGateExit(
                 providerId = direct.getString("exitProvider", null),
                 legacyRiseupCountry = direct.getString("riseupCountry", "").orEmpty(),
                 legacyGateCountry = direct.getString("gateCountry", "").orEmpty(),

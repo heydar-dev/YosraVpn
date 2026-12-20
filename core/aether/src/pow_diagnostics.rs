@@ -113,11 +113,14 @@ async fn attempt(identity: &Identity, peer: SocketAddr, sni: &str, round: u8) ->
         };
         let tunnel = masque_h2::run_with_readiness(cfg, internals, Some(addresses), Some(ready), false, Some(&trace));
         let update_addresses = async {
+            let mut assigned_v4 = None;
+            let mut assigned_v6 = None;
             while let Some(address) = assigned.recv().await {
                 match address.ip {
-                    IpAddr::V4(ip) => stack.set_addrs(Some((ip, address.prefix)), None).await?,
-                    IpAddr::V6(ip) => stack.set_addrs(None, Some((ip, address.prefix))).await?,
+                    IpAddr::V4(ip) => assigned_v4 = Some((ip, address.prefix)),
+                    IpAddr::V6(ip) => assigned_v6 = Some((ip, address.prefix)),
                 }
+                stack.set_addrs(assigned_v4, assigned_v6).await?;
             }
             std::future::pending::<Result<()>>().await
         };

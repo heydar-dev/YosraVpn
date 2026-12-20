@@ -27,22 +27,22 @@ class PowCarrierFlipTest {
     }
 
     @Test
-    fun autoEqualTestAppliesOtherCarrierRegardlessOfBlackholeSwitch() {
+    fun autoH3FirstFallbackAppliesH2RegardlessOfBlackholeSwitch() {
         val flipped = PowCarrierFlip.effectiveSettings(
             PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO),
-            flippedCarrier = "h3",
+            flippedCarrier = "h2",
         )
-        assertEquals(PowCoreConfig.RECIPE_MASQUE_H3, flipped.linkRecipe)
+        assertEquals(PowCoreConfig.RECIPE_MASQUE_H2, flipped.linkRecipe)
         val disabled = PowCarrierFlip.effectiveSettings(
             PowEngineSettings(
                 linkRecipe = PowCoreConfig.RECIPE_AUTO,
                 carrierFlipEnabled = false,
             ),
-            flippedCarrier = "h3",
+            flippedCarrier = "h2",
         )
-        // Initial equal test is inherent to Auto carrier; the switch only
-        // governs flipping on blackhole during a live session.
-        assertEquals(PowCoreConfig.RECIPE_MASQUE_H3, disabled.linkRecipe)
+        // Initial H3-first fallback is inherent to Auto carrier; the switch
+        // only governs flipping on blackhole during a live session.
+        assertEquals(PowCoreConfig.RECIPE_MASQUE_H2, disabled.linkRecipe)
         assertTrue(PowCarrierFlip.autoCarrier(disabled))
         assertFalse(PowCarrierFlip.flipAllowed(disabled))
     }
@@ -127,5 +127,32 @@ class PowCarrierFlipTest {
         assertTrue(PowEngineSettings().validated().carrierFlipEnabled)
         assertTrue(PowEngineSettings().validated().idleBridgeCheck)
         assertFalse(PowCarrierFlip.flipAllowed(PowEngineSettings(masqueCarrierMode = "h3")))
+    }
+}
+
+class PowCarrierPriorityTest {
+    @Test
+    fun autoOrderIsH3ThenH2AndManualPinsUntouched() {
+        assertEquals(listOf("h3", "h2"), PowCarrierFlip.AUTO_CARRIER_ORDER)
+        assertEquals("h3", PowCarrierFlip.carrierOfRecipe(PowCoreConfig.RECIPE_AUTO))
+        val auto = PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_AUTO)
+        assertEquals("h3", PowCoreConfig.outerPlan(auto).masqueTransport)
+        assertEquals(
+            "h2",
+            PowCoreConfig.outerPlan(
+                PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_MASQUE_H2),
+            ).masqueTransport,
+        )
+        assertEquals(
+            "h3",
+            PowCoreConfig.outerPlan(
+                PowEngineSettings(carrierChoice = PowCoreConfig.CHOICE_MASQUE_H3),
+            ).masqueTransport,
+        )
+        // Chained Xray entry fallback reuses the same Auto settings, so it
+        // also starts H3-first.
+        val chainFallback = auto.copy(chainExitBehindWarp = true).validated()
+        assertEquals("h3", PowCoreConfig.outerPlan(chainFallback).masqueTransport)
+        assertTrue(PowCoreConfig.outerPlan(chainFallback).autoCarrier)
     }
 }

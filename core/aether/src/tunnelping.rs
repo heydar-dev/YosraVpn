@@ -33,10 +33,59 @@ fn http_probe_port() -> u16 {
 }
 
 pub(crate) async fn http_probe(stack: &netstack::StackHandle) -> Result<()> {
-    let ip = socks::dns_resolve(stack, HTTP_PROBE_HOST).await?;
+    http_probe_inner(stack, None, false).await
+}
+
+async fn http_probe_inner(
+    stack: &netstack::StackHandle,
+    dns_server: Option<SocketAddr>,
+    ipv6: bool,
+) -> Result<()> {
+    // H3 validation passes one resolver and gets stage-bounded errors. The
+    // older ping callers keep the multi-resolver behaviour and their own
+    // outer timeout.
+    let bounded = dns_server.is_some();
+    let ip = match dns_server {
+        Some(server) => match tokio::time::timeout(
+            Duration::from_millis(1500),
+            socks::dns_probe(stack, server, HTTP_PROBE_HOST, ipv6),
+        )
+        .await
+        {
+            Ok(Ok(ip)) => ip,
+            Ok(Err(error)) => {
+                return Err(AetherError::Other(format!("DNS stage via {server}: {error}")));
+            }
+            Err(_) => {
+                return Err(AetherError::Other(format!(
+                    "DNS stage via {server} timed out after 1500ms"
+                )));
+            }
+        },
+        None => socks::dns_resolve(stack, HTTP_PROBE_HOST)
+            .await
+            .map_err(|error| AetherError::Other(format!("DNS stage: {error}")))?,
+    };
     let dst = SocketAddr::new(ip, http_probe_port());
 
-    let conn = stack.open_tcp(dst).await?;
+    let conn = if bounded {
+        match tokio::time::timeout(Duration::from_millis(1500), stack.open_tcp(dst)).await {
+            Ok(Ok(conn)) => conn,
+            Ok(Err(error)) => {
+                return Err(AetherError::Other(format!("TCP stage to {dst}: {error}")));
+            }
+            Err(_) => {
+                return Err(AetherError::Other(format!(
+                    "TCP stage to {dst} timed out after 1500ms"
+                )));
+            }
+        }
+    } else {
+        stack
+            .open_tcp(dst)
+            .await
+            .map_err(|error| AetherError::Other(format!("TCP stage to {dst}: {error}")))?
+    };
     let (sender, mut from_stack) = conn.into_split();
 
     let request = format!(
@@ -44,7 +93,12 @@ pub(crate) async fn http_probe(stack: &netstack::StackHandle) -> Result<()> {
     );
     sender.send(request.into_bytes()).await?;
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let response_budget = if bounded {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_secs(6)
+    };
+    let deadline = tokio::time::Instant::now() + response_budget;
     let mut buf = Vec::new();
     let mut timed_out = false;
 
@@ -67,7 +121,10 @@ pub(crate) async fn http_probe(stack: &netstack::StackHandle) -> Result<()> {
     sender.close().await;
 
     if timed_out {
-        return Err(AetherError::Other("http probe response timeout".into()));
+        return Err(AetherError::Other(format!(
+            "HTTP stage response timed out after {}ms",
+            response_budget.as_millis()
+        )));
     }
 
     let response = String::from_utf8_lossy(&buf);
@@ -77,7 +134,63 @@ pub(crate) async fn http_probe(stack: &netstack::StackHandle) -> Result<()> {
         Ok(())
     } else {
         Err(AetherError::Other(format!(
-            "unexpected http probe response: {status_line}"
+            "HTTP stage unexpected response: {status_line}"
+        )))
+    }
+}
+
+/// TCP payload proof that needs no DNS and does not depend on gstatic.
+/// Any syntactically valid HTTP status line is a real response from the
+/// known endpoint through the candidate stack; a SYN-ACK alone is not
+/// counted because the request/response exchange must also complete.
+async fn tcp_http_probe(stack: &netstack::StackHandle, dst: SocketAddr) -> Result<()> {
+    let conn = match tokio::time::timeout(Duration::from_millis(1500), stack.open_tcp(dst)).await {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(error)) => {
+            return Err(AetherError::Other(format!("TCP connect to {dst}: {error}")));
+        }
+        Err(_) => {
+            return Err(AetherError::Other(format!(
+                "TCP connect to {dst} timed out after 1500ms"
+            )));
+        }
+    };
+    let (sender, mut from_stack) = conn.into_split();
+    sender
+        .send(
+            b"GET / HTTP/1.1\r\nHost: one.one.one.one\r\nConnection: close\r\nUser-Agent: aether-ironclad\r\n\r\n"
+                .to_vec(),
+        )
+        .await
+        .map_err(|error| AetherError::Other(format!("TCP HTTP send to {dst}: {error}")))?;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut buf = Vec::new();
+    loop {
+        match tokio::time::timeout_at(deadline, from_stack.recv()).await {
+            Ok(Some(chunk)) => {
+                buf.extend_from_slice(&chunk);
+                if buf.windows(2).any(|window| window == b"\r\n") || buf.len() >= 128 {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(_) => {
+                sender.close().await;
+                return Err(AetherError::Other(format!(
+                    "TCP HTTP response from {dst} timed out after 2000ms"
+                )));
+            }
+        }
+    }
+    sender.close().await;
+    let response = String::from_utf8_lossy(&buf);
+    let status_line = response.lines().next().unwrap_or("").trim();
+    if http_status_code(status_line).is_some() {
+        Ok(())
+    } else {
+        Err(AetherError::Other(format!(
+            "TCP HTTP unexpected response from {dst}: {status_line}"
         )))
     }
 }
@@ -161,44 +274,126 @@ pub(crate) struct H3PayloadScore {
 pub(crate) async fn validate_h3_payload(
     stack: &netstack::StackHandle,
     peer: SocketAddr,
+    ipv6: bool,
 ) -> Result<H3PayloadScore> {
-    const SAMPLES: usize = 3;
+    // Three independent real exchanges, in parallel so a dead candidate
+    // costs one bounded wait instead of three serial 3-second samples:
+    //   1. DNS + TCP + HTTP 204 from gstatic;
+    //   2. a validated DNS response from a second resolver (UDP proof);
+    //   3. TCP + HTTP from a known IP, needing no DNS or gstatic.
+    // Acceptance still needs two successes and at least one TCP success,
+    // so CONNECT-IP acceptance, a first datagram, or DNS alone can never
+    // qualify a blackhole.
+    struct ProbeOutcome {
+        label: &'static str,
+        tcp: bool,
+        result: Result<Duration>,
+    }
+
+    async fn timed_probe<F>(
+        label: &'static str,
+        tcp: bool,
+        budget: Duration,
+        probe: F,
+    ) -> ProbeOutcome
+    where
+        F: std::future::Future<Output = Result<()>>,
+    {
+        let started = Instant::now();
+        let result = match tokio::time::timeout(budget, probe).await {
+            Ok(Ok(())) => Ok(started.elapsed()),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(AetherError::Other(format!(
+                "timed out after {}ms",
+                budget.as_millis()
+            ))),
+        };
+        ProbeOutcome { label, tcp, result }
+    }
+
+    // Family-matched proof: the caller passes the assigned family when the
+    // edge assigned only one, otherwise the inner peer family. IPv6 is
+    // proven with AAAA/IPv6 exchanges and IPv4 with A/IPv4 exchanges. The
+    // old probe always used IPv4 DNS/TCP, so an IPv6 CONNECT-IP session
+    // that carried IPv6 payload could be rejected for an IPv4 path it
+    // never claimed to carry.
+    let (http_dns, dns_server, tcp_dst, http_label, dns_label, tcp_label) = if ipv6 {
+        (
+            "[2606:4700:4700::1111]:53".parse().unwrap(),
+            "[2001:4860:4860::8888]:53".parse().unwrap(),
+            "[2606:4700:4700::1111]:80".parse().unwrap(),
+            "IPv6 HTTP www.gstatic.com/generate_204",
+            "IPv6 DNS AAAA via 2001:4860:4860::8888",
+            "IPv6 TCP HTTP [2606:4700:4700::1111]:80",
+        )
+    } else {
+        (
+            "1.1.1.1:53".parse().unwrap(),
+            "8.8.8.8:53".parse().unwrap(),
+            "1.1.1.1:80".parse().unwrap(),
+            "IPv4 HTTP www.gstatic.com/generate_204",
+            "IPv4 DNS A via 8.8.8.8",
+            "IPv4 TCP HTTP 1.1.1.1:80",
+        )
+    };
     let started = Instant::now();
-    let mut rtts = Vec::with_capacity(SAMPLES);
-    for sample in 1..=SAMPLES {
-        if sample > 1 {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-        let start = Instant::now();
-        let result = tokio::time::timeout(Duration::from_secs(3), http_probe(stack)).await;
-        let outcome = match result {
-            Ok(Ok(())) => {
-                let rtt = start.elapsed();
-                rtts.push(rtt);
-                format!("HTTP 204 RTT={}ms", rtt.as_millis())
+    let http = timed_probe(
+        http_label,
+        true,
+        Duration::from_secs(4),
+        http_probe_inner(stack, Some(http_dns), ipv6),
+    );
+    let dns = timed_probe(dns_label, false, Duration::from_secs(3), async move {
+        socks::dns_probe(stack, dns_server, HTTP_PROBE_HOST, ipv6)
+            .await
+            .map(|_| ())
+    });
+    let tcp = timed_probe(
+        tcp_label,
+        true,
+        Duration::from_secs(3),
+        tcp_http_probe(stack, tcp_dst),
+    );
+    let (http, dns, tcp) = tokio::join!(http, dns, tcp);
+    let outcomes = [http, dns, tcp];
+
+    let mut rtts = Vec::with_capacity(outcomes.len());
+    let mut tcp_success = false;
+    for outcome in &outcomes {
+        let text = match &outcome.result {
+            Ok(rtt) => {
+                rtts.push(*rtt);
+                tcp_success |= outcome.tcp;
+                format!("OK RTT={}ms", rtt.as_millis())
             }
-            Ok(Err(error)) => error.to_string(),
-            Err(_) => "DNS/TCP/HTTP exchange timed out".into(),
+            Err(error) => error.to_string(),
         };
         crate::app::h3_diagnostic(format!(
-            "{peer} C IP payload sample {sample}/{SAMPLES}: {outcome}"
+            "{peer} C IP payload {}: {text}",
+            outcome.label
         ));
     }
     let received = rtts.len();
     crate::app::h3_diagnostic(format!(
-        "{peer} C IP payload {received}/{SAMPLES} round trips in {}ms",
+        "{peer} C IP payload {received}/3 round trips in {}ms (tcp_proof={tcp_success})",
         started.elapsed().as_millis()
     ));
-    if received < 2 {
-        return Err(AetherError::Masque(
-            "C IP payload: fewer than two HTTP round trips".into(),
-        ));
+    if !h3_payload_accepted(received, tcp_success) {
+        return Err(AetherError::Masque(format!(
+            "C IP payload: {received}/3 exchanges passed (tcp_proof={tcp_success}); need 2 including TCP"
+        )));
     }
+    // Domain traffic after selection must use the family just proven.
+    stack.set_preferred_ipv6(ipv6);
     rtts.sort_unstable();
     Ok(H3PayloadScore {
         replies: received,
         median_rtt: Reverse(rtts[received / 2]),
     })
+}
+
+fn h3_payload_accepted(successes: usize, tcp_success: bool) -> bool {
+    successes >= 2 && tcp_success
 }
 
 fn http_status_code(status_line: &str) -> Option<u16> {
@@ -360,7 +555,7 @@ pub async fn wg_http_ping_established(
 
 #[cfg(test)]
 mod tests {
-    use super::{http_status_code, Duration, H3PayloadScore, Reverse};
+    use super::{h3_payload_accepted, http_status_code, Duration, H3PayloadScore, Reverse};
 
     #[test]
     fn h3_score_prefers_reliability_then_latency() {
@@ -370,6 +565,15 @@ mod tests {
         };
         assert!(score(3, 500) > score(2, 150));
         assert!(score(3, 300) > score(3, 500));
+    }
+
+    #[test]
+    fn h3_payload_needs_two_exchanges_including_tcp() {
+        assert!(!h3_payload_accepted(0, false));
+        assert!(!h3_payload_accepted(1, true));
+        assert!(!h3_payload_accepted(2, false));
+        assert!(h3_payload_accepted(2, true));
+        assert!(h3_payload_accepted(3, true));
     }
 
     #[test]

@@ -93,22 +93,31 @@ jobs:
             exit "$status"
           fi
 
-      - name: Build Yosra native cores (libyosra.so + libDirect.so)
-        # Native cores MUST be rebuilt from current source: the copies in
-        # source-parts are old and reject new config fields
-        # (masque_data_check etc.), breaking WARP at runtime.
+      - name: Build Yosra EoW native core (libyosra.so)
+        # The EoW core MUST be rebuilt from current source: the copy in
+        # source-parts is old and rejects new config fields
+        # (masque_data_check etc.), breaking WARP at runtime. Restored
+        # Direct/ByeDPI libraries from old source-parts are deleted so the
+        # removed Direct engine can never re-enter the APK.
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           cargo install cargo-ndk --locked
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            rm -f "app/src/main/jniLibs/$abi/libyosra.so" "app/src/main/jniLibs/$abi/libDirect.so"
+            rm -f "app/src/main/jniLibs/$abi/libyosra.so" \
+              "app/src/main/jniLibs/$abi/libDirect.so" \
+              "app/src/main/jniLibs/$abi/libdirect_jni.so" \
+              "app/src/main/jniLibs/$abi/libbyedpi.so" \
+              "core/android-libs/$abi/libDirect.so"
             ANDROID_HOME="$ANDROID_HOME" bash core/build-android.sh -Abi "$abi" -Core Pow
-            ANDROID_HOME="$ANDROID_HOME" bash core/build-android.sh -Abi "$abi" -Core Direct
             test -s "app/src/main/jniLibs/$abi/libyosra.so"
-            test -s "app/src/main/jniLibs/$abi/libDirect.so"
+            test ! -e "app/src/main/jniLibs/$abi/libDirect.so"
+            test ! -e "app/src/main/jniLibs/$abi/libdirect_jni.so"
+            test ! -e "app/src/main/jniLibs/$abi/libbyedpi.so"
           done
           strings app/src/main/jniLibs/arm64-v8a/libyosra.so | grep -q masque_data_check
+          strings app/src/main/jniLibs/arm64-v8a/libyosra.so | grep -q aether_gate_stack
+          ! strings app/src/main/jniLibs/arm64-v8a/libyosra.so | grep -q direct_start
 
       - name: Free disk/memory before Gradle
         # PT sources + Go build cache + source-parts are no longer needed;

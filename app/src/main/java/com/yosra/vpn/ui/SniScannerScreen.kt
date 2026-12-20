@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yosra.vpn.engine.EngineMode
-import com.yosra.vpn.engine.direct.DirectEngineStore
 import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.settings.SniCatalog
@@ -85,13 +84,6 @@ internal fun SniScannerScreen(engine: EngineMode, onMenuClick: () -> Unit) {
             val store = remember(context) { PowEngineStore.get(context) }
             val settings by store.settings.collectAsStateWithLifecycle()
             SniCatalogPage(engine, "EoW", settings.masqueH2Sni, onMenuClick) { name ->
-                store.save(store.snapshot().copy(masqueH2Sni = name))
-            }
-        }
-        EngineMode.Yosra_DIRECT -> {
-            val store = remember(context) { DirectEngineStore.get(context) }
-            val settings by store.settings.collectAsStateWithLifecycle()
-            SniCatalogPage(engine, "Direct", settings.masqueH2Sni, onMenuClick) { name ->
                 store.save(store.snapshot().copy(masqueH2Sni = name))
             }
         }
@@ -176,10 +168,6 @@ private fun SniCatalogPage(
                         Text(
                             when (engine) {
                                 EngineMode.TOR_WEBTUNNEL -> homeText("Tor uses the hostname of its bridge.", "Tor از نام میزبان پل خودش استفاده می‌کند.")
-                                EngineMode.Yosra_DIRECT -> homeText(
-                                    "Applies to the next Direct connection using WireGuard.",
-                                    "در اتصال بعدی Direct با WireGuard اعمال می‌شود.",
-                                )
                                 else -> homeText("Applies to the next EoW MASQUE H2 connection.", "در اتصال بعدی EoW با MASQUE H2 اعمال می‌شود.")
                             },
                             fontSize = 11.sp,

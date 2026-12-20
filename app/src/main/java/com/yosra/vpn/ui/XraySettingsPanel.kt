@@ -57,7 +57,9 @@ import com.yosra.vpn.auto.AutoConfigStore
 import com.yosra.vpn.auto.AutoCountryCatalog
 import com.yosra.vpn.auto.PatternihaFetcher
 import com.yosra.vpn.auto.PatternihaList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.settings.AdvancedSettingsStore
@@ -95,7 +97,14 @@ private fun XraySettingsPanel() {
     val powStore = remember(context) { PowEngineStore.get(context) }
     val autoStore = remember(context) { AutoConfigStore(context) }
     var selectedCountry by remember { mutableStateOf(autoStore.selectedCountry()) }
-    var countryCounts by remember { mutableStateOf(autoStore.countryCounts()) }
+    // Bundled rows first; real counts parse every cached feed off the UI thread.
+    var countryCounts by remember {
+        mutableStateOf<List<AutoCountryCatalog.CountryCount>>(emptyList())
+    }
+    LaunchedEffect(autoStore) {
+        countryCounts = withContext(Dispatchers.IO) { autoStore.bundledCountryCounts() }
+        countryCounts = withContext(Dispatchers.IO) { autoStore.countryCounts() }
+    }
     var refreshingCountries by remember { mutableStateOf(false) }
     var countryRefreshResult by remember { mutableStateOf<String?>(null) }
     val countryScope = rememberCoroutineScope()
@@ -134,6 +143,50 @@ private fun XraySettingsPanel() {
         homeText("big buffer", "بافر بزرگ").takeIf { s.bigBuffers },
         "Mux".takeIf { s.muxEnabled },
     )
+    // 125 country rows: build once per counts/selection/language change,
+    // not on every recomposition of this settings screen.
+    val countryChoices = remember(countryCounts, selectedCountry, persian) {
+        buildList {
+            add(
+                PowMenuChoice(
+                    "",
+                    homeTextFor(persian, "Automatic (best anywhere)", "خودکار (بهترین از همه‌جا)"),
+                    homeTextFor(persian, "Fastest working config, any country.", "سریع‌ترین کانفیگ سالم، هر کشوری."),
+                ),
+            )
+            val fa = java.util.Locale("fa")
+            countryCounts.forEach { row ->
+                val name = java.util.Locale("", row.code).getDisplayCountry(fa)
+                val detail = when {
+                    row.verified > 0 && row.provisional > 0 -> homeTextFor(
+                        persian,
+                        "${row.verified} country-verified · ${row.provisional} label-only",
+                        "${row.verified} کشور تأییدشده · ${row.provisional} برچسب اولیه",
+                    )
+                    row.verified > 0 -> homeTextFor(
+                        persian,
+                        "${row.verified} country-verified configs",
+                        "${row.verified} کانفیگ با کشور تأییدشده",
+                    )
+                    else -> homeTextFor(
+                        persian,
+                        "${row.provisional} label-only configs",
+                        "${row.provisional} کانفیگ با برچسب اولیه",
+                    )
+                }
+                add(PowMenuChoice(row.code, "$name (${row.code})", detail))
+            }
+            if (selectedCountry.isNotBlank() && countryCounts.none { it.code == selectedCountry }) {
+                add(
+                    PowMenuChoice(
+                        selectedCountry,
+                        selectedCountry,
+                        homeTextFor(persian, "No config yet", "هنوز کانفیگی ندارد"),
+                    ),
+                )
+            }
+        }
+    }
 
     PowDirectional {
         Column(verticalArrangement = Arrangement.spacedBy(PowGap)) {
@@ -274,24 +327,7 @@ PowSwitchRow(
                     icon = Icons.Outlined.Public,
                     label = homeText("Exit country", "کشور خروجی"),
                     sheetTitle = homeText("Country from config label, verified after scan", "کشور از اسم کانفیگ، تأییدشده بعد از اسکن"),
-                    choices = buildList {
-                        add(PowMenuChoice("", homeText("Automatic (best anywhere)", "خودکار (بهترین از همه‌جا)"),
-                            homeText("Fastest working config, any country.", "سریع‌ترین کانفیگ سالم، هر کشوری.")))
-                        countryCounts.forEach { row ->
-                            val name = java.util.Locale("", row.code).getDisplayCountry(java.util.Locale("fa"))
-                            val detail = when {
-                                row.verified > 0 && row.provisional > 0 ->
-                                    homeText("${row.verified} verified · ${row.provisional} provisional", "${row.verified} تأییدشده · ${row.provisional} اولیه")
-                                row.verified > 0 -> homeText("${row.verified} verified configs", "${row.verified} کانفیگ تأییدشده")
-                                else -> homeText("${row.provisional} provisional configs", "${row.provisional} کانفیگ اولیه")
-                            }
-                            add(PowMenuChoice(row.code, "$name (${row.code})", detail))
-                        }
-                        if (selectedCountry.isNotBlank() && countryCounts.none { it.code == selectedCountry }) {
-                            add(PowMenuChoice(selectedCountry, selectedCountry,
-                                homeText("No config yet", "هنوز کانفیگی ندارد")))
-                        }
-                    },
+                    choices = countryChoices,
                     selectedId = selectedCountry,
                     accent = accent,
                     onSelect = { id -> selectedCountry = id; autoStore.setSelectedCountry(id) },
@@ -313,13 +349,15 @@ PowSwitchRow(
                         countryRefreshResult = null
                         countryScope.launch {
                             val result = runCatching {
-                                val fetcher = PatternihaFetcher(autoStore, null)
-                                val texts = listOfNotNull(fetcher.load(force = true)) + fetcher.loadExtra(force = true)
-                                val uris = texts.flatMap { PatternihaList.parse(it.text) }.map { it.uri }.distinct()
-                                check(uris.isNotEmpty()) { "no configs" }
-                                autoStore.reconcileCountryCatalog(uris)
+                                withContext(Dispatchers.IO) {
+                                    val fetcher = PatternihaFetcher(autoStore, null)
+                                    val texts = listOfNotNull(fetcher.load(force = true)) + fetcher.loadExtra(force = true)
+                                    val uris = texts.flatMap { PatternihaList.parse(it.text) }.map { it.uri }.distinct()
+                                    check(uris.isNotEmpty()) { "no configs" }
+                                    autoStore.reconcileCountryCatalog(uris)
+                                }
                             }
-                            countryCounts = autoStore.countryCounts()
+                            countryCounts = withContext(Dispatchers.IO) { autoStore.countryCounts() }
                             countryRefreshResult = result.fold(
                                 onSuccess = { r -> homeTextFor(persian,
                                     "Updated · ${countryCounts.size} countries · ${r.newUris.size} new servers queued for testing",

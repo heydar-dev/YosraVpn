@@ -1107,7 +1107,6 @@ pub(crate) async fn run_with_readiness(
     let mut stats_interval = tokio::time::interval(Duration::from_secs(5));
     stats_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut reported_bytes = 0;
-    let mut last_ping = Instant::now();
     let mut last_received = 0;
     let mut last_delivered = 0;
     let mut pow_ping_deferred = false;
@@ -1185,15 +1184,6 @@ pub(crate) async fn run_with_readiness(
                         continue;
                     }
                     pow_ping_deferred = false;
-                } else if crate::wireguard::DIRECT_CORE {
-                    let received = receive_stats.released_bytes.load(Ordering::Relaxed);
-                    let idle = crate::wireguard::DIRECT_IDLE.load(Ordering::Relaxed);
-                    let recently_active = received != last_received;
-                    last_received = received;
-                    if recently_active || (idle && last_ping.elapsed() < Duration::from_secs(60)) {
-                        continue;
-                    }
-                    last_ping = Instant::now();
                 }
                 match ping_pong.send_ping(h2::Ping::opaque()) {
                     Ok(()) => {

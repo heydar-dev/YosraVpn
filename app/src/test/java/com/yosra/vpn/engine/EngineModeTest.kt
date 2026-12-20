@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn engine selection.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -50,15 +50,13 @@ class EngineModeTest {
     }
 
     @Test
-    fun toggledCyclesAllFourEngines() {
+    fun toggledCyclesAllThreeEnginesAndDirectMigratesToEow() {
         assertEquals(EngineMode.TOR_WEBTUNNEL, EngineMode.XRAY_CF.toggled())
         assertEquals(EngineMode.Yosra_POW, EngineMode.TOR_WEBTUNNEL.toggled())
-        assertEquals(EngineMode.Yosra_DIRECT, EngineMode.Yosra_POW.toggled())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.Yosra_DIRECT.toggled())
-        assertEquals(EngineMode.Yosra_DIRECT, EngineMode.fromStored("yosra_direct"))
-        assertEquals(EngineMode.Yosra_DIRECT, EngineMode.fromStored("act_hitch"))
-        assertTrue(EngineMode.Yosra_DIRECT.isDirect)
-        assertFalse(EngineMode.Yosra_DIRECT.isXray)
+        assertEquals(EngineMode.XRAY_CF, EngineMode.Yosra_POW.toggled())
+        assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("yosra_direct"))
+        assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("YOSRA_DIRECT"))
+        assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("act_hitch"))
     }
 
     @Test

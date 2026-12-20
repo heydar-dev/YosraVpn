@@ -135,6 +135,12 @@ object PowNative {
     private const val PREPARE_IDLE_WAIT_MS = 3_000L
     private const val PREPARE_ABORT_WINDOW_MS = 10_000L
 
+    /** Blocking OpenVPN TUN stack for EoW Riseup / VPN Gate exits. */
+    fun gateStack(fd: Int, address: Int, mtu: Int, port: Int): Int {
+        checkAvailable()
+        return nativeGateStack(fd, address, mtu, port)
+    }
+
     fun startProxy(config: String): Int {
         checkAvailable()
         return nativeStartProxy(config)
@@ -173,6 +179,7 @@ object PowNative {
     @JvmStatic private external fun nativePrepare(config: String): Int
     @JvmStatic private external fun nativeLastResult(): String
     @JvmStatic private external fun nativeStartProxy(config: String): Int
+    @JvmStatic private external fun nativeGateStack(fd: Int, address: Int, mtu: Int, port: Int): Int
     @JvmStatic private external fun nativeStop(): Int
     @JvmStatic private external fun nativeCancelPrepare(): Int
     @JvmStatic private external fun nativeIsRunning(): Boolean

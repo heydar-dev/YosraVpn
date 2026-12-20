@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -76,7 +76,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.yosra.vpn.engine.direct.OpenRungDirectory
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +97,9 @@ import com.yosra.vpn.vpn.ExitIpInfoState
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val DialogSurface: Color
     get() = when (com.yosra.vpn.ui.theme.YosraThemeState.theme) {
@@ -656,20 +657,17 @@ internal fun HomePowCountryDialog(
     onSelect: (String) -> Unit,
     onManage: (() -> Unit)?,
     onDismissRequest: () -> Unit,
-    direct: Boolean = false,
-    directProvider: com.yosra.vpn.engine.direct.DirectExitProvider = com.yosra.vpn.engine.direct.DirectExitProvider.AUTOMATIC,
-    openRung: Boolean = false,
+    gateExit: Boolean = false,
+    provider: com.yosra.vpn.engine.exit.ExitProvider = com.yosra.vpn.engine.exit.ExitProvider.AUTOMATIC,
 ) {
     val isPersian = LocalHomePersian.current
     val localizedFont = homeLocalizedFont()
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val current = PowRegions.normalize(selectedCode)
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val available = if (direct) directCountries(directProvider, openRung = openRung, active = visible)
+    val available = if (gateExit) exitCountries(provider)
         else PowRegions.options(com.yosra.vpn.engine.pow.PowEngineStore.get(ctx).availableRegions())
-    val loading by OpenRungDirectory.loading.collectAsStateWithLifecycle()
-    val failed by OpenRungDirectory.failed.collectAsStateWithLifecycle()
-    val codes = remember(current, direct, available) {
+    val codes = remember(current, gateExit, available) {
         val extra = current.takeIf { it.isNotEmpty() && it !in available }
         listOf(PowRegions.AUTOMATIC) + available + listOfNotNull(extra)
     }
@@ -677,11 +675,7 @@ internal fun HomePowCountryDialog(
     AnimatedHomeMetricDialog(
         visible = visible,
         title = homeText("Select country", "انتخاب کشور"),
-        subtitle = if (openRung && loading) {
-            homeText("Updating available countries…", "در حال دریافت کشورهای موجود…")
-        } else if (openRung && failed) {
-            homeText("Could not update countries. Reopen to retry.", "دریافت کشورها ناموفق بود. برای تلاش مجدد دوباره باز کنید.")
-        } else if (isPersian) {
+        subtitle = if (isPersian) {
             "${codes.size} کشور • برای انتخاب ضربه بزن"
         } else {
             "${codes.size} available • tap to select"
@@ -708,7 +702,7 @@ internal fun HomePowCountryDialog(
                     nameLocale = nameLocale,
                     selected = selected,
                     connected = connected && selected,
-                    provider = if (openRung) "OpenDirect" else if (direct) directProviderName(directProvider) else null,
+                    provider = if (gateExit) exitProviderName(provider) else null,
                     onClick = { onSelect(code) },
                     modifier = if (index == 0) Modifier.focusRequester(firstRowFocus) else Modifier,
                 )
@@ -725,8 +719,7 @@ internal fun HomePowCountryDialog(
                 Icon(Icons.Outlined.Tune, null, tint = DialogBlue, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.size(6.dp))
                 Text(
-                    if (openRung) homeText("Direct settings", "تنظیمات دایرکت")
-                    else if (direct) homeText("Exit Provider", "سرویس خروجی") else homeText("Manage countries", "مدیریت کشورها"),
+                    if (gateExit) homeText("Exit Provider", "سرویس خروجی") else homeText("Manage countries", "مدیریت کشورها"),
                     color = DialogBlue,
                     fontSize = 11.sp,
                     fontFamily = localizedFont,
@@ -749,13 +742,20 @@ internal fun HomeXrayCountryDialog(
     val localizedFont = homeLocalizedFont()
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val counts = remember(visible) {
-        if (visible) {
-com.yosra.vpn.auto.AutoConfigStore(ctx).countryCounts()
-        } else {
-            emptyList()
-        }
+    val autoStore = remember(ctx) { com.yosra.vpn.auto.AutoConfigStore(ctx) }
+    // Show the bundled list immediately; the real counts parse every cached
+    // feed, so they load off the UI thread and replace the bundled rows.
+    var counts by remember {
+        mutableStateOf<List<com.yosra.vpn.auto.AutoCountryCatalog.CountryCount>>(emptyList())
     }
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        if (counts.isEmpty()) {
+            counts = withContext(Dispatchers.IO) { autoStore.bundledCountryCounts() }
+        }
+        counts = withContext(Dispatchers.IO) { autoStore.countryCounts() }
+    }
+    val countsByCode = remember(counts) { counts.associateBy { it.code } }
     val current = selectedCode.uppercase(Locale.US)
     val codes = remember(current, counts) {
         val extra = current.takeIf { it.isNotEmpty() && counts.none { entry -> entry.code == it } }
@@ -787,7 +787,7 @@ com.yosra.vpn.auto.AutoConfigStore(ctx).countryCounts()
         ) {
             itemsIndexed(codes, key = { _, code -> code.ifEmpty { "auto" } }) { index, code ->
                 val selected = code == current
-                val row = counts.firstOrNull { it.code == code }
+                val row = countsByCode[code]
                 HomePowCountryDialogRow(
                     code = code,
                     nameLocale = nameLocale,
@@ -799,16 +799,16 @@ com.yosra.vpn.auto.AutoConfigStore(ctx).countryCounts()
                             "سریع‌ترین کانفیگ سالم، هر کشوری",
                         )
                         row != null && row.verified > 0 && row.provisional > 0 -> homeText(
-                            "${row.verified} verified · ${row.provisional} provisional",
-                            "${row.verified} تأییدشده · ${row.provisional} اولیه",
+                            "${row.verified} country-verified · ${row.provisional} label-only",
+                            "${row.verified} کشور تأییدشده · ${row.provisional} برچسب اولیه",
                         )
                         row != null && row.verified > 0 -> homeText(
-                            "${row.verified} verified configs",
-                            "${row.verified} کانفیگ تأییدشده",
+                            "${row.verified} country-verified configs",
+                            "${row.verified} کانفیگ با کشور تأییدشده",
                         )
                         row != null -> homeText(
-                            "${row.provisional} provisional configs",
-                            "${row.provisional} کانفیگ اولیه",
+                            "${row.provisional} label-only configs",
+                            "${row.provisional} کانفیگ با برچسب اولیه",
                         )
                         else -> homeText("No config yet", "هنوز کانفیگی ندارد")
                     },

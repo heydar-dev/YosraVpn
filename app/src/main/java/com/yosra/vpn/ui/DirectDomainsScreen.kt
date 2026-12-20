@@ -143,7 +143,7 @@ internal fun DirectDomainsScreen(onBack: () -> Unit) {
         deleteTargets = null
         selected = emptySet()
         if (removed.isEmpty()) return
-        VpnController.applyDirectWhitelist(context)
+        VpnController.applyDomesticWhitelist(context)
         val count = removed.size
         val message = if (isPersian) localizePersian("$count دامنه حذف شد.")
             else if (count == 1) "1 domain removed." else "$count domains removed."
@@ -152,7 +152,7 @@ internal fun DirectDomainsScreen(onBack: () -> Unit) {
                 message, actionLabel = undoLabel, withDismissAction = true, duration = SnackbarDuration.Long,
             )
             if (result == SnackbarResult.ActionPerformed) {
-                if (store.addHosts(removed) > 0) VpnController.applyDirectWhitelist(context)
+                if (store.addHosts(removed) > 0) VpnController.applyDomesticWhitelist(context)
                 showMessage(restoredMessage)
             }
         }
@@ -168,7 +168,7 @@ internal fun DirectDomainsScreen(onBack: () -> Unit) {
         val changed = if (added) store.addHosts(listOf(host)) > 0 else store.renameHost(original, host)
         if (!changed) return alreadyAdded
         editorTarget = null
-        VpnController.applyDirectWhitelist(context)
+        VpnController.applyDomesticWhitelist(context)
         if (added) showMessage(addedOne)
         return null
     }
@@ -371,7 +371,7 @@ internal fun DirectDomainsScreen(onBack: () -> Unit) {
                     importPreview = null
                     if (count > 0) {
                         query = ""
-                        VpnController.applyDirectWhitelist(context)
+                        VpnController.applyDomesticWhitelist(context)
                     }
                     showMessage(when (count) {
                         0 -> noNewDomains

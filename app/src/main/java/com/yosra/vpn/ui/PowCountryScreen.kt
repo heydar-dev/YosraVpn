@@ -87,12 +87,12 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
     val recommendedSet = remember { PowRegions.RECOMMENDED.toSet() }
     val gateProvider = when (settings.exitMode) {
         com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP ->
-            com.yosra.vpn.engine.direct.DirectExitProvider.RISEUP
+            com.yosra.vpn.engine.exit.ExitProvider.RISEUP
         com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_VPNGATE ->
-            com.yosra.vpn.engine.direct.DirectExitProvider.VPN_GATE
-        else -> com.yosra.vpn.engine.direct.DirectExitProvider.AUTOMATIC
+            com.yosra.vpn.engine.exit.ExitProvider.VPN_GATE
+        else -> com.yosra.vpn.engine.exit.ExitProvider.AUTOMATIC
     }
-    val gateCodes = directCountries(gateProvider)
+    val gateCodes = exitCountries(gateProvider)
     val allCodes = remember(settings, gateCodes) {
         if (settings.usesGateExit) {
             (gateCodes + listOfNotNull(selectedCode.takeIf { it.isNotEmpty() })).distinct()

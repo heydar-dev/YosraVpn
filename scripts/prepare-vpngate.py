@@ -1,18 +1,18 @@
-# YosraVpn Direct Core
+# YosraVpn EoW exit
 # Part of YosraVpn.
 # Licensed under the YosraVpn license; see LICENSE.
 # Copyright (c) 2026 YosraVpn contributors
 # SPDX-License-Identifier: Apache-2.0
 # Third-party rights and attributions are preserved.
 
-"""Install the pinned OpenVPN for Android executable used by the Direct exit."""
+"""Install the pinned OpenVPN for Android executable used by the EoW Riseup / VPN Gate exits."""
 import hashlib
 from pathlib import Path
 import sys
 import urllib.request
 import zipfile
 
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[1]
 version = "0.7.69"
 archive = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "build/gate-deps/openvpn-android.apk"
 if not archive.exists():

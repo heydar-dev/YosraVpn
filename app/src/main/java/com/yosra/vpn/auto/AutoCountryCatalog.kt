@@ -153,17 +153,25 @@ object AutoCountryCatalog {
     ): List<CountryCount> {
         val verifiedByUri = fresh(entries, now).associate { it.uri to it.countryCode.uppercase(Locale.ROOT) }
         val verified = HashMap<String, Int>(); val provisional = HashMap<String, Int>()
-        for (uri in feedUris.distinct()) {
+        val feed = feedUris.toHashSet()
+        for (uri in feed) {
             val v = verifiedByUri[uri]
             if (v != null) verified[v] = (verified[v] ?: 0) + 1
             else provisionalCountry(uri)?.let { provisional[it] = (provisional[it] ?: 0) + 1 }
         }
         // Verified configs no longer in the cached feed still count.
-        for ((uri, cc) in verifiedByUri) if (uri !in feedUris) verified[cc] = (verified[cc] ?: 0) + 1
+        for ((uri, cc) in verifiedByUri) if (uri !in feed) verified[cc] = (verified[cc] ?: 0) + 1
         return (verified.keys + provisional.keys).map { cc ->
             CountryCount(cc, verified[cc] ?: 0, provisional[cc] ?: 0)
         }.sortedWith(compareByDescending<CountryCount> { it.total }.thenBy { it.code })
     }
+
+    /** Uris whose real exit country was verified through the config itself. */
+    fun verifiedUrisForCountry(
+        entries: List<AutoCountryEntry>,
+        countryCode: String,
+        now: Long,
+    ): Set<String> = forCountry(entries, countryCode, now).mapTo(HashSet()) { it.uri }
 
     /** Uris whose effective country (verified first, else provisional) matches [countryCode]. */
     fun urisForCountry(

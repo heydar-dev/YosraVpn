@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -20,10 +20,7 @@ import com.yosra.vpn.engine.EngineMode
 import com.yosra.vpn.engine.EngineModeChangeResult
 import com.yosra.vpn.engine.EngineModeStore
 import com.yosra.vpn.engine.canChangeEngineMode
-import com.yosra.vpn.engine.direct.DirectExitProvider
-import com.yosra.vpn.engine.direct.DirectEngineSettings
-import com.yosra.vpn.engine.direct.DirectEngineStore
-import com.yosra.vpn.engine.direct.DirectScanMode
+import com.yosra.vpn.engine.exit.ExitProvider
 import com.yosra.vpn.engine.pow.PowAdaptiveObfuscation
 import com.yosra.vpn.engine.pow.PowCoreConfig
 import com.yosra.vpn.engine.pow.PowEngineSettings
@@ -175,7 +172,6 @@ object SettingsBackup {
         val advanced = AdvancedSettingsStore(app).snapshot()
         val pow = PowEngineStore.get(app).snapshot()
         val tor = TorEngineStore.get(app).snapshot()
-        val direct = DirectEngineStore.get(app).snapshot()
         val sni = sniPrefs(app)
         val adaptive = app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
             .getBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, false)
@@ -202,27 +198,6 @@ object SettingsBackup {
         putAdvanced(settings, advanced)
         putPow(settings, pow, adaptive)
         putTor(settings, tor)
-        // Older versions know Riseup / VPN Gate only as Direct exits. When
-        // Direct has no exit of its own, mirror the EoW gate exit there so
-        // restoring this backup on an old version keeps the exit (in
-        // Direct) instead of dropping it; a real Direct choice is kept.
-        putDirect(
-            settings,
-            if (direct.exitProvider == DirectExitProvider.AUTOMATIC && pow.usesGateExit) {
-                direct.copy(
-                    exitProvider = if (pow.exitMode == PowEngineSettings.EXIT_RISEUP) {
-                        DirectExitProvider.RISEUP
-                    } else {
-                        DirectExitProvider.VPN_GATE
-                    },
-                    riseupCountry = pow.riseupCountry,
-                    gateCountry = pow.gateCountry,
-                    gateCacheHours = pow.gateCacheHours,
-                )
-            } else {
-                direct
-            },
-        )
         settings.putTyped(SNI_URL, "string", sni.url)
         settings.putTyped(SNI_WORKERS, "int", sni.workers)
         settings.putTyped(SNI_TIMEOUT, "int", sni.timeout)
@@ -261,7 +236,6 @@ object SettingsBackup {
         val adaptiveNow = app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
             .getBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, false)
         val torNow = TorEngineStore.get(app).snapshot()
-        val directNow = DirectEngineStore.get(app).snapshot()
         val sniNow = sniPrefs(app)
         val aiNow = app.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE).getBoolean(AI_ENABLED, true)
         val panelsNow = ConnectPanelStore.get(app)
@@ -304,16 +278,17 @@ object SettingsBackup {
         val powMerged = mergePow(powNow, bag)
         val adaptive = bag.bool(ADAPTIVE, adaptiveNow)
         val tor = mergeTor(torNow, bag)
-        val direct = mergeDirect(directNow, bag)
-        // Backups from before EoW had Riseup / VPN Gate exits only under
-        // Direct: carry that choice into EoW (guarded inside, so a
-        // hand-picked EoW exit in the same backup is never overridden).
+        // Old backups may carry the Riseup / VPN Gate choice only in the
+        // removed Direct section: carry just that gate exit into EoW
+        // (guarded inside, so a hand-picked EoW exit is never overridden).
+        // Every other Direct field is ignored.
+        val legacyGate = readLegacyGateExit(bag)
         val pow = if (!bag.has("${POW}riseup_country") && !bag.has("${POW}gate_country")) {
-            powMerged.withLegacyDirectExit(
-                providerId = direct.exitProvider.id,
-                legacyRiseupCountry = direct.riseupCountry,
-                legacyGateCountry = direct.gateCountry,
-                legacyGateCacheHours = direct.gateCacheHours,
+            powMerged.withLegacyGateExit(
+                providerId = legacyGate.provider.id,
+                legacyRiseupCountry = legacyGate.riseupCountry,
+                legacyGateCountry = legacyGate.gateCountry,
+                legacyGateCacheHours = legacyGate.gateCacheHours,
             )
         } else {
             powMerged
@@ -350,7 +325,7 @@ object SettingsBackup {
         val routing = mergeRouting(context, routingNow, split, tally)
         val iran = when {
             settings.has(IRAN) -> guard.iranDirect
-            settings.has("${DIRECT}iranDirect") -> direct.iranDirect
+            settings.has("${LEGACY_DIRECT}iranDirect") -> legacyGate.iranDirect
             settings.has("${ADV}iranDirect") -> advanced.iranDirect
             else -> guardNow.iranDirect
         }
@@ -367,7 +342,6 @@ object SettingsBackup {
             pow = pow,
             adaptive = adaptive,
             tor = tor,
-            direct = direct.copy(iranDirect = iran),
             sniUrl = sniUrl,
             sniWorkers = sniWorkers,
             sniTimeout = sniTimeout,
@@ -383,7 +357,7 @@ object SettingsBackup {
         return Planned(
             theme = AppTheme.CLASSIC,
             language = DrawerLanguage.PERSIAN,
-            engine = EngineMode.Yosra_DIRECT,
+            engine = EngineMode.Yosra_POW,
             guard = NetworkGuardSettings(),
             domains = emptyList(),
             gps = false,
@@ -393,7 +367,6 @@ object SettingsBackup {
             pow = PowEngineSettings.DEFAULT,
             adaptive = false,
             tor = TorEngineSettings.DEFAULT,
-            direct = DirectEngineSettings.DEFAULT,
             sniUrl = sni.DEFAULT_SUBSCRIPTION_URL,
             sniWorkers = sni.DEFAULT_WORKERS,
             sniTimeout = sni.DEFAULT_TIMEOUT_MS,
@@ -430,7 +403,6 @@ object SettingsBackup {
             .putBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, planned.adaptive)
             .apply()
         TorEngineStore.get(app).save(planned.tor)
-        DirectEngineStore.get(app).save(planned.direct)
         NetworkGuardStore.get(app).replace(planned.guard)
         alignIran(app)
         sniPrefs(app).write(planned.sniUrl, planned.sniWorkers, planned.sniTimeout)
@@ -449,8 +421,6 @@ object SettingsBackup {
         val iran = NetworkGuardStore.get(context).snapshot().iranDirect
         val advanced = AdvancedSettingsStore(context)
         advanced.save(advanced.snapshot().copy(iranDirect = iran))
-        val direct = DirectEngineStore.get(context)
-        direct.save(direct.snapshot().copy(iranDirect = iran))
     }
 
     private data class Planned(
@@ -466,7 +436,6 @@ object SettingsBackup {
         val pow: PowEngineSettings,
         val adaptive: Boolean,
         val tor: TorEngineSettings,
-        val direct: DirectEngineSettings,
         val sniUrl: String,
         val sniWorkers: Int,
         val sniTimeout: Int,
@@ -490,7 +459,6 @@ object SettingsBackup {
         val pow: PowEngineSettings,
         val adaptive: Boolean,
         val tor: TorEngineSettings,
-        val direct: DirectEngineSettings,
         val sniUrl: String,
         val sniWorkers: Int,
         val sniTimeout: Int,
@@ -518,7 +486,6 @@ object SettingsBackup {
             adaptive = app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
                 .getBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, false),
             tor = TorEngineStore.get(app).snapshot(),
-            direct = DirectEngineStore.get(app).snapshot(),
             sniUrl = sni.url,
             sniWorkers = sni.workers,
             sniTimeout = sni.timeout,
@@ -543,7 +510,6 @@ object SettingsBackup {
             .putBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, snap.adaptive)
             .apply()
         TorEngineStore.get(app).save(snap.tor)
-        DirectEngineStore.get(app).save(snap.direct)
         NetworkGuardStore.get(app).replace(snap.guard)
         alignIran(app)
         sniPrefs(app).write(snap.sniUrl, snap.sniWorkers, snap.sniTimeout)
@@ -671,6 +637,7 @@ object SettingsBackup {
             }
             val raw = entry.value.trim()
             val known = raw.equals("act_hitch", ignoreCase = true) ||
+                raw.equals("yosra_direct", ignoreCase = true) ||
                 EngineMode.entries.any { it.id.equals(raw, ignoreCase = true) }
             return if (known) {
                 tally.applied++
@@ -964,67 +931,47 @@ object SettingsBackup {
         ).validated()
     }
 
-    private fun mergeDirect(current: DirectEngineSettings, bag: Bag): DirectEngineSettings {
-        val d = DirectEngineSettings.DEFAULT
-        val p = DIRECT
-        fun lengths(key: String, now: String, fallback: String) = bag.text(key, now) { raw ->
-            val cleaned = DirectEngineSettings.cleanList(raw, fallback)
-            val normalized = raw.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
-            cleaned.takeIf { normalized.isNotEmpty() && cleaned == normalized }
-        } ?: fallback
-        val scanMode = if (bag.has("${p}scanMode") || !bag.has("${p}scanRangesByLatency")) {
-            DirectScanMode.fromStored(bag.choice(
-                "${p}scanMode", current.scanMode.id, d.scanMode.id, DirectScanMode.entries.map { it.id }.toSet(),
+    private data class LegacyGateExit(
+        val provider: ExitProvider,
+        val riseupCountry: String,
+        val gateCountry: String,
+        val gateCacheHours: Int,
+        val iranDirect: Boolean,
+    )
+
+    /**
+     * Reads only the shared Riseup / VPN Gate exit (and the domestic
+     * iranDirect flag) from a pre-removal Direct backup section. All other
+     * Direct settings in an old backup are unknown keys and count ignored.
+     */
+    private fun readLegacyGateExit(bag: Bag): LegacyGateExit {
+        val p = LEGACY_DIRECT
+        val provider = if (bag.has("${p}exitProvider")) {
+            ExitProvider.stored(bag.choice(
+                "${p}exitProvider",
+                ExitProvider.AUTOMATIC.id,
+                ExitProvider.AUTOMATIC.id,
+                ExitProvider.entries.map { it.id }.toSet(),
             ))
+        } else if (bag.has("${p}exitCountryCode")) {
+            ExitProvider.stored(
+                null,
+                bag.country("${p}exitCountryCode", "", PowRegions::normalize),
+            )
         } else {
-            val legacy = bag.bool("${p}scanRangesByLatency", current.scanMode == DirectScanMode.DEEP)
-            DirectScanMode.fromStored(null, legacy)
+            ExitProvider.AUTOMATIC
         }
-        return DirectEngineSettings(
-            exitProvider = if (bag.has("${p}exitProvider")) DirectExitProvider.stored(bag.choice(
-                "${p}exitProvider", current.exitProvider.id, d.exitProvider.id, DirectExitProvider.entries.map { it.id }.toSet()))
-            else if (bag.has("${p}exitCountryCode")) DirectExitProvider.stored(null,
-                bag.country("${p}exitCountryCode", "", PowRegions::normalize)) else current.exitProvider,
-            gateCountry = bag.country("${p}gateCountry", current.gateCountry, PowRegions::normalize),
-            riseupCountry = bag.country("${p}riseupCountry", current.riseupCountry, PowRegions::normalize),
-            gateCacheHours = bag.num("${p}gateCacheHours", current.gateCacheHours, d.gateCacheHours) { it in listOf(1, 6, 24) },
-            wireGuardOverDirect = current.wireGuardOverDirect,
-            openRung = current.openRung,
-            openRungCountry = bag.country("${p}openRungCountry", current.openRungCountry, PowRegions::normalize),
-            scanMode = scanMode,
-            strictDns = bag.bool("${p}strictDns", current.strictDns),
-            learnRoutes = bag.bool("${p}learnRoutes", current.learnRoutes),
-            autoSelectDns = bag.bool("${p}autoSelectDns", current.autoSelectDns),
-            exitCountryCode = bag.country("${p}exitCountryCode", current.exitCountryCode, PowRegions::normalize),
-            fragmentEnabled = bag.bool("${p}fragmentEnabled", current.fragmentEnabled),
-            variant = bag.choice("${p}variant", current.variant, d.variant, setOf(DirectEngineSettings.VARIANT_A, DirectEngineSettings.VARIANT_B), lower = false),
-            helloLengths = lengths("${p}helloLengths", current.helloLengths, d.helloLengths),
-            helloDelays = lengths("${p}helloDelays", current.helloDelays, d.helloDelays),
-            helloMaxSplit = bag.num("${p}helloMaxSplit", current.helloMaxSplit, d.helloMaxSplit) { it in 0..1000 },
-            secondStageEnabled = bag.bool("${p}secondStageEnabled", current.secondStageEnabled),
-            secondLengths = lengths("${p}secondLengths", current.secondLengths, d.secondLengths),
-            secondDelays = lengths("${p}secondDelays", current.secondDelays, d.secondDelays),
-            secondMaxSplit = bag.num("${p}secondMaxSplit", current.secondMaxSplit, d.secondMaxSplit) { it in 0..1000 },
-            tcpFragmentEnabled = bag.bool("${p}tcpFragmentEnabled", current.tcpFragmentEnabled),
-            tcpLengths = lengths("${p}tcpLengths", current.tcpLengths, d.tcpLengths),
-            tcpDelays = lengths("${p}tcpDelays", current.tcpDelays, d.tcpDelays),
-            tcpMaxSplit = bag.num("${p}tcpMaxSplit", current.tcpMaxSplit, d.tcpMaxSplit) { it in 0..1000 },
-            udpNoise = bag.bool("${p}udpNoise", current.udpNoise),
-            blockQuic = bag.bool("${p}blockQuic", current.blockQuic),
-            ipv6 = bag.bool("${p}ipv6", current.ipv6),
-            iranDirect = bag.bool("${p}iranDirect", current.iranDirect),
-            unfilteredDns = bag.text("${p}unfilteredDns", current.unfilteredDns) { raw ->
-                val clean = raw.trim()
-                clean.takeIf {
-                    it.startsWith("https://") || it.startsWith("h2c://") || it.startsWith("tcp://") ||
-                        Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(it) ||
-                        (it.contains(':') && !it.contains('/'))
-                }
-            } ?: d.unfilteredDns,
-            domesticDns = bag.text("${p}domesticDns", current.domesticDns) { raw ->
-                raw.trim().ifBlank { null }
-            } ?: d.domesticDns,
-        ).validated()
+        return LegacyGateExit(
+            provider = provider,
+            riseupCountry = bag.country("${p}riseupCountry", "", PowRegions::normalize),
+            gateCountry = bag.country("${p}gateCountry", "", PowRegions::normalize),
+            gateCacheHours = bag.num(
+                "${p}gateCacheHours",
+                PowEngineSettings.GATE_CACHE_DEFAULT_HOURS,
+                PowEngineSettings.GATE_CACHE_DEFAULT_HOURS,
+            ) { it in listOf(1, 6, 24) },
+            iranDirect = bag.bool("${p}iranDirect", false),
+        )
     }
 
     private fun putAdvanced(settings: JSONObject, value: AdvancedSettingsData) {
@@ -1153,41 +1100,6 @@ object SettingsBackup {
         settings.putTyped("${p}tun_mtu", "int", value.tunMtu)
     }
 
-    private fun putDirect(settings: JSONObject, value: DirectEngineSettings) {
-        val p = DIRECT
-        settings.putTyped("${p}adaptiveClientHello", "bool", value.adaptiveClientHello)
-        settings.putTyped("${p}wireGuardOverDirect", "bool", value.wireGuardOverDirect)
-        settings.putTyped("${p}scanMode", "string", value.scanMode.id)
-        settings.putTyped("${p}strictDns", "bool", value.strictDns)
-        settings.putTyped("${p}learnRoutes", "bool", value.learnRoutes)
-        settings.putTyped("${p}autoSelectDns", "bool", value.autoSelectDns)
-        settings.putTyped("${p}exitProvider", "string", value.exitProvider.id)
-        settings.putTyped("${p}gateCountry", "string", value.gateCountry)
-        settings.putTyped("${p}openRungCountry", "string", value.openRungCountry)
-        settings.putTyped("${p}riseupCountry", "string", value.riseupCountry)
-        settings.putTyped("${p}gateCacheHours", "int", value.gateCacheHours)
-        settings.putTyped("${p}exitCountryCode", "string", value.exitCountryCode)
-        settings.putTyped("${p}fragmentEnabled", "bool", value.fragmentEnabled)
-        settings.putTyped("${p}variant", "string", value.variant)
-        settings.putTyped("${p}helloLengths", "string", value.helloLengths)
-        settings.putTyped("${p}helloDelays", "string", value.helloDelays)
-        settings.putTyped("${p}helloMaxSplit", "int", value.helloMaxSplit)
-        settings.putTyped("${p}secondStageEnabled", "bool", value.secondStageEnabled)
-        settings.putTyped("${p}secondLengths", "string", value.secondLengths)
-        settings.putTyped("${p}secondDelays", "string", value.secondDelays)
-        settings.putTyped("${p}secondMaxSplit", "int", value.secondMaxSplit)
-        settings.putTyped("${p}tcpFragmentEnabled", "bool", value.tcpFragmentEnabled)
-        settings.putTyped("${p}tcpLengths", "string", value.tcpLengths)
-        settings.putTyped("${p}tcpDelays", "string", value.tcpDelays)
-        settings.putTyped("${p}tcpMaxSplit", "int", value.tcpMaxSplit)
-        settings.putTyped("${p}udpNoise", "bool", value.udpNoise)
-        settings.putTyped("${p}blockQuic", "bool", value.blockQuic)
-        settings.putTyped("${p}ipv6", "bool", value.ipv6)
-        settings.putTyped("${p}iranDirect", "bool", value.iranDirect)
-        settings.putTyped("${p}unfilteredDns", "string", value.unfilteredDns)
-        settings.putTyped("${p}domesticDns", "string", value.domesticDns)
-    }
-
     private fun JSONObject.putTyped(key: String, type: String, value: Any) {
         put(key, JSONObject().put("type", type).put("value", value))
     }
@@ -1218,7 +1130,7 @@ object SettingsBackup {
     private const val ADV = "advanced_runtime_settings/"
     private const val POW = "yosra_pow_engine_v1/"
     private const val TOR = "tor_engine_v1/"
-    private const val DIRECT = "engine_direct_v2/"
+    private const val LEGACY_DIRECT = "engine_direct_v2/"
     private const val POW_PREFS = "yosra_pow_engine_v1"
     private const val AI_PREFS = "yosra_ai_clean_hop"
     private const val AI_ENABLED = "enabled"
@@ -1286,13 +1198,8 @@ object SettingsBackup {
         "${TOR}bridge_refresh", "${TOR}bridge_refresh_url", "${TOR}logcat_mirror",
         "${TOR}dual_guards", "${TOR}throughput_scoring", "${TOR}big_buffers", "${TOR}fast_relays",
         "${TOR}multi_circuit", "${TOR}slow_circuit_swap", "${TOR}tun_mtu",
-        "${DIRECT}adaptiveClientHello", "${DIRECT}wireGuardOverDirect", "${DIRECT}exitCountryCode", "${DIRECT}exitProvider", "${DIRECT}riseupCountry", "${DIRECT}gateCountry", "${DIRECT}gateCacheHours", "${DIRECT}openRungCountry",
-        "${DIRECT}strictDns", "${DIRECT}learnRoutes", "${DIRECT}scanMode", "${DIRECT}scanRangesByLatency", "${DIRECT}autoSelectDns",
-        "${DIRECT}fragmentEnabled",
-        "${DIRECT}variant", "${DIRECT}helloLengths", "${DIRECT}helloDelays", "${DIRECT}helloMaxSplit",
-        "${DIRECT}secondStageEnabled", "${DIRECT}secondLengths", "${DIRECT}secondDelays",
-        "${DIRECT}secondMaxSplit", "${DIRECT}tcpFragmentEnabled", "${DIRECT}tcpLengths",
-        "${DIRECT}tcpDelays", "${DIRECT}tcpMaxSplit", "${DIRECT}udpNoise", "${DIRECT}blockQuic",
-        "${DIRECT}ipv6", "${DIRECT}iranDirect", "${DIRECT}unfilteredDns", "${DIRECT}domesticDns",
+        "${LEGACY_DIRECT}exitCountryCode", "${LEGACY_DIRECT}exitProvider",
+        "${LEGACY_DIRECT}riseupCountry", "${LEGACY_DIRECT}gateCountry",
+        "${LEGACY_DIRECT}gateCacheHours", "${LEGACY_DIRECT}iranDirect",
     )
 }

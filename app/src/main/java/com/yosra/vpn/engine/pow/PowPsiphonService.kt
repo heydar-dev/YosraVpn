@@ -76,7 +76,11 @@ open class PowPsiphonService : Service() {
             GoJniLoader.forcePowLibrary()
             val serverEntries = readServerEntries()
             val next = PsiphonTunnel.newPsiphonTunnel(host)
-            next.setVpnMode(false)
+            // Yosra owns the device TUN even though Psiphon itself is only a
+            // local proxy here. VPN mode makes the library track the
+            // underlying Wi-Fi/mobile network instead of treating our TUN
+            // appearing as a network change and terminating the tunnel.
+            next.setVpnMode(true)
             tunnel = next
             next.startTunneling(serverEntries)
             Log.i(TAG, "Psiphon tunneling started entries=${serverEntries.length}")

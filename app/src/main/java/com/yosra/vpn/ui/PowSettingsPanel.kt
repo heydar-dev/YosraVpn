@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -103,9 +105,9 @@ import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.engine.pow.PowIdentityStatus
 import com.yosra.vpn.engine.pow.PowLearnedPathSnapshot
 import com.yosra.vpn.engine.pow.PowPathMemory
-import com.yosra.vpn.engine.direct.DirectExitProvider
-import com.yosra.vpn.engine.direct.GateDirectory
-import com.yosra.vpn.engine.direct.RiseupDirectory
+import com.yosra.vpn.engine.exit.ExitProvider
+import com.yosra.vpn.engine.exit.GateDirectory
+import com.yosra.vpn.engine.exit.RiseupDirectory
 import com.yosra.vpn.engine.pow.PowPhase
 import com.yosra.vpn.engine.pow.PowRegions
 import java.util.Locale
@@ -135,7 +137,7 @@ internal val PowSheetColor get() = YosraColors.SurfaceOverride.orDefault(Color(0
 internal val PowCardBrush get() = ToolCardBrush
 
 @Composable
-internal fun PowSettingsScreen(onBack: () -> Unit) {
+internal fun PowSettingsScreen(onBack: () -> Unit, onOpenCountries: () -> Unit = {}) {
     val accent = YosraColors.DisconnectedBlue
     var pathVisible by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     ToolPageScaffold(
@@ -144,7 +146,7 @@ internal fun PowSettingsScreen(onBack: () -> Unit) {
         header = { PowCompactHeader(accent = accent, onBack = onBack) },
     ) {
         item { PowLivePathButton(accent = accent, onClick = { pathVisible = true }) }
-        item { PowSettingsPanel() }
+        item { PowSettingsPanel(onOpenCountries = onOpenCountries) }
     }
     PowLivePathDialog(visible = pathVisible, onDismissRequest = { pathVisible = false })
 }
@@ -224,7 +226,7 @@ internal fun PowDirectional(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun PowSettingsPanel() {
+private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { PowEngineStore.get(context) }
     val settings by store.settings.collectAsStateWithLifecycle()
@@ -236,16 +238,13 @@ private fun PowSettingsPanel() {
     }
     val accent = YosraColors.DisconnectedBlue
     val persian = LocalHomePersian.current
-    var refreshingCountries by remember { mutableStateOf(false) }
-    var countryRefreshResult by remember { mutableStateOf<String?>(null) }
-    val countryScope = rememberCoroutineScope()
     val carriers = listOf(
         PowMenuChoice(
             PowCoreConfig.CHOICE_AUTO,
             homeText("Automatic", "خودکار"),
             homeText(
-                "MASQUE HTTP/2 and HTTP/3 get an equal test and the first that really carries data wins.",
-                "MASQUE HTTP/2 و HTTP/3 در شرایط برابر تست می‌شوند و اولین حاملی که واقعاً داده رد کند انتخاب می‌شود.",
+                "MASQUE HTTP/3 (the fastest mode) is tried first; HTTP/2 is used only if HTTP/3 fails or carries nothing.",
+                "اول MASQUE HTTP/3 (سریع‌ترین حالت) امتحان می‌شود؛ HTTP/2 فقط وقتی به کار می‌رود که HTTP/3 وصل نشود یا داده رد نکند.",
             ),
         ),
         PowMenuChoice(
@@ -446,66 +445,33 @@ private fun PowSettingsPanel() {
                     accent = accent,
                     onSelect = { store.save(settings.copy(exitMode = it)) },
                 )
-                PowRowDivider()
-                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
-                    PowButton(
-                        text = if (refreshingCountries) homeText("Updating countries…", "در حال به‌روزرسانی کشورها…")
-                        else homeText("Update countries", "به‌روزرسانی کشورها"),
-                        enabled = !refreshingCountries,
-                        accent = accent,
-                        filled = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        refreshingCountries = true
-                        countryRefreshResult = null
-                        countryScope.launch {
-                            val riseupOk = RiseupDirectory.refreshCountries(context)
-                            val gateOk = GateDirectory.refreshCountries(context)
-                            countryRefreshResult = if (riseupOk || gateOk) homeTextFor(persian,
-                                "Updated · Riseup ${RiseupDirectory.countries.value.size} countries · VPN Gate ${GateDirectory.countries.value.size} countries",
-                                "به‌روز شد · Riseup ${RiseupDirectory.countries.value.size} کشور · VPN Gate ${GateDirectory.countries.value.size} کشور",
-                            ) else homeTextFor(persian,
-                                "Update failed; keeping the bundled list.",
-                                "به‌روزرسانی نشد؛ لیست داخل اپ می‌ماند.",
-                            )
-                            refreshingCountries = false
-                        }
+                if (settings.exitMode != PowEngineSettings.EXIT_WARP) {
+                    PowRowDivider()
+                    PowCatalogRow(accent, settings.exitMode)
+                    val nameLocale = if (persian) Locale("fa") else Locale.ENGLISH
+                    val providerName = when (settings.exitMode) {
+                        PowEngineSettings.EXIT_RISEUP -> homeLtr("RiseupVPN")
+                        PowEngineSettings.EXIT_VPNGATE -> homeLtr("VPN Gate")
+                        else -> homeText("Psiphon", "سایفون")
                     }
-                    countryRefreshResult?.let { PowHint(it) }
+                    PowRowDivider()
+                    PowCountryNavRow(
+                        label = homeText("Exit country", "کشور خروجی"),
+                        subtitle = providerName,
+                        value = settings.requestedExitCountry.takeIf { it.isNotBlank() }
+                            ?.let { PowRegions.name(it, nameLocale) }
+                            ?: homeText("Automatic", "خودکار"),
+                        accent = accent,
+                        onClick = onOpenCountries,
+                    )
                 }
                 if (settings.usesGateExit) {
                     val provider = if (settings.exitMode == PowEngineSettings.EXIT_RISEUP) {
-                        DirectExitProvider.RISEUP
+                        ExitProvider.RISEUP
                     } else {
-                        DirectExitProvider.VPN_GATE
+                        ExitProvider.VPN_GATE
                     }
-                    val nameLocale = if (LocalHomePersian.current) Locale("fa") else Locale.ENGLISH
-                    val countries = directCountries(provider)
-                        .map { PowMenuChoice(it, PowRegions.name(it, nameLocale)) }
-                    PowRowDivider()
-                    PowPickerRow(
-                        icon = Icons.Outlined.Public,
-                        label = homeText("Exit country", "کشور خروجی"),
-                        sheetTitle = homeText("Exit country", "کشور خروجی"),
-                        subtitle = directProviderName(provider),
-                        choices = listOf(
-                            PowMenuChoice("", homeText("Automatic", "خودکار")),
-                        ) + countries,
-                        selectedId = settings.requestedExitCountry,
-                        unlistedTitle = settings.requestedExitCountry.takeIf { it.isNotBlank() }
-                            ?.let { PowRegions.name(it, nameLocale) },
-                        accent = accent,
-                        onSelect = { code ->
-                            store.save(
-                                if (provider == DirectExitProvider.RISEUP) {
-                                    settings.copy(riseupCountry = code)
-                                } else {
-                                    settings.copy(gateCountry = code)
-                                },
-                            )
-                        },
-                    )
-                    if (provider == DirectExitProvider.VPN_GATE) {
+                    if (provider == ExitProvider.VPN_GATE) {
                         PowRowDivider()
                         PowPickerRow(
                             icon = Icons.Outlined.Refresh,
@@ -717,8 +683,6 @@ private fun PowAdvancedCard(
                 accent = accent,
                 onCheckedChange = { store.save(settings.copy(psiphonFallback = it)) },
             )
-            PowRowDivider()
-            PowCatalogRow(accent)
             PowRowDivider()
             PowSwitchRow(
                 icon = Icons.Outlined.Bolt,
@@ -1109,6 +1073,46 @@ internal fun PowSwitchRow(
     }
 }
 
+/** Country row that opens the default full-screen country UI, shared by Psiphon, Riseup and VPN Gate. */
+@Composable
+internal fun PowCountryNavRow(
+    label: String,
+    subtitle: String,
+    value: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = PowPad, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(PowGap),
+    ) {
+        PowIconTile(Icons.Outlined.Public, accent)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                label,
+                color = YosraColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                color = YosraColors.TextSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        PowPill(latinDigits(value), accent, chevron = true)
+    }
+}
+
 /** A compact setting row: icon + label at the start, current value pill at the end; tap opens a sheet. */
 @Composable
 internal fun PowPickerRow(
@@ -1469,6 +1473,56 @@ private fun PowMtuChoiceSheet(
     }
 }
 
+@Composable
+private fun PowChoiceRow(
+    choice: PowMenuChoice,
+    chosen: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(PowShape)
+            .background(if (chosen) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.03f))
+            .border(1.dp, if (chosen) accent.copy(alpha = 0.55f) else PowBorder, PowShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = PowPad, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(PowGap),
+    ) {
+        Icon(
+            if (chosen) Icons.Outlined.CheckCircle else choice.icon ?: Icons.Outlined.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (chosen) accent else YosraColors.TextSecondary.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                latinDigits(choice.title),
+                color = if (chosen) accent else YosraColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (choice.hint.isNotBlank()) {
+                Text(
+                    latinDigits(choice.hint),
+                    color = YosraColors.TextSecondary,
+                    fontSize = PowHintSize,
+                    lineHeight = PowHintLine,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PowChoiceSheet(
@@ -1482,6 +1536,12 @@ internal fun PowChoiceSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    fun choose(choice: PowMenuChoice) {
+        onSelect(choice.id)
+        scope.launch { sheetState.hide() }.invokeOnCompletion {
+            if (!sheetState.isVisible) onDismiss()
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1497,70 +1557,53 @@ internal fun PowChoiceSheet(
         },
     ) {
         PowDirectional {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    title,
-                    color = YosraColors.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                )
-                choices.forEach { choice ->
-                    val chosen = choice.id == selectedId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(PowShape)
-                            .background(if (chosen) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.03f))
-                            .border(1.dp, if (chosen) accent.copy(alpha = 0.55f) else PowBorder, PowShape)
-                            .clickable {
-                                onSelect(choice.id)
-                                scope.launch { sheetState.hide() }.invokeOnCompletion {
-                                    if (!sheetState.isVisible) onDismiss()
-                                }
-                            }
-                            .padding(horizontal = PowPad, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(PowGap),
-                    ) {
-                        Icon(
-                            if (chosen) Icons.Outlined.CheckCircle else choice.icon ?: Icons.Outlined.RadioButtonUnchecked,
-                            contentDescription = null,
-                            tint = if (chosen) accent else YosraColors.TextSecondary.copy(alpha = 0.7f),
-                            modifier = Modifier.size(20.dp),
+            if (choices.size > 20) {
+                // Long lists (125 Xray countries) must not compose every row
+                // up front: a plain scrolling Column froze and force-closed
+                // the app. Only visible rows exist in a LazyColumn.
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 620.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "title") {
+                        Text(
+                            title,
+                            color = YosraColors.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                         )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                latinDigits(choice.title),
-                                color = if (chosen) accent else YosraColors.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (choice.hint.isNotBlank()) {
-                                Text(
-                                    latinDigits(choice.hint),
-                                    color = YosraColors.TextSecondary,
-                                    fontSize = PowHintSize,
-                                    lineHeight = PowHintLine,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                    }
+                    items(choices, key = { it.id.ifEmpty { "auto" } }) { choice ->
+                        PowChoiceRow(choice, choice.id == selectedId, accent) { choose(choice) }
+                    }
+                    if (footer != null) {
+                        item(key = "footer") { footer() }
                     }
                 }
-                footer?.invoke()
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        title,
+                        color = YosraColors.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    )
+                    choices.forEach { choice ->
+                        PowChoiceRow(choice, choice.id == selectedId, accent) { choose(choice) }
+                    }
+                    footer?.invoke()
+                }
             }
         }
     }
@@ -2069,10 +2112,24 @@ internal fun PowMemoryLine(title: String, value: String) {
 }
 
 @Composable
-private fun PowCatalogRow(accent: Color) {
+private fun PowCatalogRow(accent: Color, exitMode: String) {
     val context = LocalContext.current
-    val state by PowServerCatalog.state.collectAsStateWithLifecycle()
-    LaunchedEffect(context) { PowServerCatalog.loadReceipt(context) }
+    val scope = rememberCoroutineScope()
+    val psiphonState by PowServerCatalog.state.collectAsStateWithLifecycle()
+    val riseupState by RiseupDirectory.updateState.collectAsStateWithLifecycle()
+    val gateState by GateDirectory.updateState.collectAsStateWithLifecycle()
+    val state = when (exitMode) {
+        PowEngineSettings.EXIT_RISEUP -> riseupState
+        PowEngineSettings.EXIT_VPNGATE -> gateState
+        else -> psiphonState
+    }
+    LaunchedEffect(context, exitMode) {
+        when (exitMode) {
+            PowEngineSettings.EXIT_RISEUP -> RiseupDirectory.loadReceipt(context)
+            PowEngineSettings.EXIT_VPNGATE -> GateDirectory.loadReceipt(context)
+            else -> PowServerCatalog.loadReceipt(context)
+        }
+    }
     var details by remember { mutableStateOf(false) }
     val locale = if (LocalHomePersian.current) java.util.Locale("fa", "IR") else java.util.Locale.ENGLISH
     val numbers = remember(locale) { java.text.NumberFormat.getIntegerInstance(locale) }
@@ -2103,7 +2160,16 @@ private fun PowCatalogRow(accent: Color) {
             ) {
                 PowIconTile(Icons.Outlined.Hub, accent)
                 Column(Modifier.weight(1f, fill = false)) {
-                    Text(homeText("Psiphon servers", "سرورهای سایفون"), color = YosraColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        when (exitMode) {
+                            PowEngineSettings.EXIT_RISEUP -> homeText("Riseup servers", "سرورهای Riseup")
+                            PowEngineSettings.EXIT_VPNGATE -> homeText("VPN Gate servers", "سرورهای VPN Gate")
+                            else -> homeText("Psiphon servers", "سرورهای سایفون")
+                        },
+                        color = YosraColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     Text(subtitle, color = YosraColors.TextSecondary, fontSize = 12.sp)
                 }
                 if (stats != null && step == null) Icon(if (details) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -2114,7 +2180,11 @@ private fun PowCatalogRow(accent: Color) {
                 Modifier.heightIn(min = 48.dp).clip(CircleShape)
                     .clickable(enabled = step == null, role = Role.Button,
                         onClickLabel = homeText("Update server list", "به‌روزرسانی فهرست سرورها")) {
-                        PowServerCatalog.refresh(context)
+                        when (exitMode) {
+                            PowEngineSettings.EXIT_RISEUP -> scope.launch { RiseupDirectory.refreshCountries(context) }
+                            PowEngineSettings.EXIT_VPNGATE -> scope.launch { GateDirectory.refreshCountries(context) }
+                            else -> PowServerCatalog.refresh(context)
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {

@@ -40,7 +40,7 @@ x86_64      494154A10429A43494D14AC1A78F44870206121D6E8AFBEE6ED94CF3CF68999A
 
 ## hev-socks5-tunnel
 
-- Purpose: lightweight TUN-to-SOCKS pipe for Tor and PoW device tunnels
+- Purpose: lightweight TUN-to-SOCKS pipe for Tor and EoW device tunnels
 - License: MIT
 - Bundled license: `third_party/hev-socks5-tunnel-LICENSE.txt`
 - Upstream: https://github.com/heiher/hev-socks5-tunnel
@@ -62,9 +62,9 @@ x86_64      494154A10429A43494D14AC1A78F44870206121D6E8AFBEE6ED94CF3CF68999A
 - Location: `core/quiche/`
 - Upstream: https://github.com/cloudflare/quiche
 
-## Aether transport and PoW core (vendored)
+## Aether transport and EoW core (vendored)
 
-- Purpose: outer WARP / MASQUE / WireGuard hop for the PoW engine
+- Purpose: outer WARP / MASQUE / WireGuard hop for the EoW engine, including the Riseup / VPN Gate OpenVPN TUN stack (`aether_gate_stack`)
 - License: GNU Affero General Public License v3
 - License text and trademark notice: `core/aether/LICENSE` and
   `core/aether/TRADEMARK.md`
@@ -74,55 +74,21 @@ The YosraVpn integration and application-owned additions are licensed under
 Apache-2.0 as stated in the repository `LICENSE`. The upstream license text and
 notices bundled in this component remain applicable to upstream material.
 
-## Direct core
-
-- Artifact: `libDirect.so` for Engine 4, with a separate Android JNI bridge
-- Location: `core/direct/`, with shared transport sources in `core/aether/`
-- Project license: Apache-2.0 (see the repository `LICENSE`)
-- Upstream material: retains its original authorship, copyright notices, and
-  licenses, as documented by the notices and license files bundled in this
-  distribution
-
 ## Psiphon tunnel-core
 
-- Purpose: inner circumvention hop for the PoW engine (`psiphontunnel-2.0.44.aar`)
+- Purpose: inner circumvention hop for the EoW engine (`psiphontunnel-2.0.44.aar`)
 - License: GNU GPL v3
 - Bundled AAR: `app/libs/psiphontunnel-2.0.44.aar`
 - Upstream: https://github.com/Psiphon-Labs/psiphon-tunnel-core
 
-## Direct engine method
-
-The manual ClientHello fragmentation presets are adapted from
-[patterniha/Serverless-for-Iran](https://github.com/patterniha/Serverless-for-Iran).
-The app generates the Xray config in Kotlin.
-
-## ByeDPI
-
-- Version: `v0.17.3` at `7efde1b1296eaaa187b70e951894dde17527489c`
-- Purpose: optional loopback SOCKS outbounds for OOB and SNI-aware TLS record
-  fragmentation in the Direct engine
-- License: MIT
-- Bundled license: `app/src/main/assets/byedpi-LICENSE.txt`
-- Build script: `scripts/vendor-byedpi.ps1`
-- Upstream: https://github.com/hufrea/byedpi
-
 ## OpenVPN for Android
 
-The optional Direct VPN Gate exit uses the unmodified OpenVPN 2 executable and
+The EoW Riseup / VPN Gate exits use the unmodified OpenVPN 2 executable and
 library from [OpenVPN for Android 0.7.69](https://github.com/schwabe/ics-openvpn/releases/tag/v0.7.69).
 The [corresponding source and build configuration](https://github.com/schwabe/ics-openvpn/tree/v0.7.69)
 include OpenVPN and its linked dependencies. The release archive digest is pinned
-in `core/direct/prepare-vpngate.py`. Upstream license texts accompany the app in
+in `scripts/prepare-vpngate.py`. Upstream license texts accompany the app in
 `assets/licenses/openvpn-android.html`.
-
-## Direct preset license compatibility
-
-The upstream [Serverless-for-Iran GPLv3 license](https://github.com/patterniha/Serverless-for-Iran/blob/main/LICENSE)
-and [MITM-DomainFronting GPLv3 license](https://github.com/patterniha/MITM-DomainFronting/blob/main/LICENSE)
-remain applicable to any incorporated material from those projects, including
-historical Direct preset adaptations. Their original authorship is retained.
-Those GPLv3 materials remain under GPLv3 and are not relicensed by the
-Apache-2.0 license applying to YosraVpn's own contributions.
 
 ## lyrebird
 

@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn controller.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -10,8 +10,6 @@ package com.yosra.vpn.core
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
-import com.yosra.vpn.engine.direct.DirectExitProvider
-import com.yosra.vpn.engine.direct.DirectEngineStore
 import com.yosra.vpn.settings.NetworkGuardStore
 import com.yosra.vpn.vpn.YosraVpnService
 
@@ -50,32 +48,6 @@ object VpnController {
         context.startService(intent)
     }
 
-    fun selectDirectExit(context: Context, countryCode: String) {
-        updateDirectExit(context) { current ->
-            if (current.openRung) current.copy(openRungCountry = countryCode) else when (current.exitProvider) {
-                DirectExitProvider.RISEUP -> current.copy(riseupCountry = countryCode)
-                DirectExitProvider.VPN_GATE -> current.copy(gateCountry = countryCode)
-                DirectExitProvider.PSIPHON -> current.copy(exitCountryCode = countryCode)
-                DirectExitProvider.AUTOMATIC -> current
-            }
-        }
-    }
-
-    fun selectDirectProvider(context: Context, provider: DirectExitProvider) =
-        updateDirectExit(context) { it.copy(exitProvider = provider, wireGuardOverDirect = true) }
-
-    private fun updateDirectExit(context: Context, change: (com.yosra.vpn.engine.direct.DirectEngineSettings) -> com.yosra.vpn.engine.direct.DirectEngineSettings) {
-        val store = DirectEngineStore.get(context)
-        val current = store.snapshot()
-        val next = change(current).validated()
-        if (next == current) return
-        store.save(next)
-        val state = ConnectionStateStore.state.value
-        if (state != ConnectionState.CONNECTED && state != ConnectionState.CONNECTING) return
-        val intent = Intent(context, YosraVpnService::class.java).setAction(YosraVpnService.ACTION_APPLY_DIRECT_EXIT)
-        context.startService(intent)
-    }
-
     fun applyNetworkGuard(context: Context) {
         val state = ConnectionStateStore.state.value
         val live = state == ConnectionState.CONNECTED ||
@@ -87,11 +59,11 @@ object VpnController {
         context.startService(intent)
     }
 
-    /** Rebuild routing so newly added/removed direct domains take effect without reconnect. */
-    fun applyDirectWhitelist(context: Context) {
+    /** Rebuild routing so newly added/removed domestic-direct domains take effect without reconnect. */
+    fun applyDomesticWhitelist(context: Context) {
         if (ConnectionStateStore.state.value != ConnectionState.CONNECTED) return
         val intent = Intent(context, YosraVpnService::class.java)
-            .setAction(YosraVpnService.ACTION_APPLY_DIRECT_WHITELIST)
+            .setAction(YosraVpnService.ACTION_APPLY_DOMESTIC_WHITELIST)
         context.startService(intent)
     }
 }

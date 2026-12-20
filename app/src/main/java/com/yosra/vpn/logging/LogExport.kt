@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn log export.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -59,8 +59,7 @@ object LogExport {
     private fun engineLabel(mode: EngineMode): String = when (mode) {
         EngineMode.XRAY_CF -> "Engine 1 - Xray"
         EngineMode.TOR_WEBTUNNEL -> "Engine 2 - Tor WebTunnel"
-        EngineMode.Yosra_POW -> "Engine 3 - Yosra PoW"
-        EngineMode.Yosra_DIRECT -> "Engine 4 - Yosra Direct"
+        EngineMode.Yosra_POW -> "Engine 3 - Yosra EoW"
     }
 
     /** Writes the text to the place the user picked in the system file dialog. */

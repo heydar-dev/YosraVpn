@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn service.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -34,12 +34,6 @@ import com.yosra.vpn.core.ConnectionState
 import com.yosra.vpn.core.ConnectionStateStore
 import com.yosra.vpn.engine.EngineMode
 import com.yosra.vpn.engine.EngineModeStore
-import com.yosra.vpn.engine.direct.DirectHealth
-import com.yosra.vpn.engine.direct.DirectCheck
-import com.yosra.vpn.engine.direct.DirectConnectionCoordinator
-import com.yosra.vpn.engine.direct.DirectEngineStore
-import com.yosra.vpn.engine.direct.DirectPhase
-import com.yosra.vpn.engine.direct.DirectStatusStore
 import com.yosra.vpn.engine.tor.TorConnectionCoordinator
 import com.yosra.vpn.engine.tor.TorDaemon
 import com.yosra.vpn.engine.tor.TorEngineStore
@@ -178,7 +172,6 @@ class YosraVpnService : VpnService() {
     private lateinit var torCoordinator: TorConnectionCoordinator
     private lateinit var powEngineStore: PowEngineStore
     private lateinit var powCoordinator: PowConnectionCoordinator
-    private lateinit var directCoordinator: DirectConnectionCoordinator
     private lateinit var networkGuardStore: NetworkGuardStore
 
     override fun onCreate() {
@@ -212,7 +205,6 @@ class YosraVpnService : VpnService() {
         powCoordinator.notificationSink = { connected ->
             runCatching { updateNotification(connected) }
         }
-        directCoordinator = DirectConnectionCoordinator(this)
         networkGuardStore = NetworkGuardStore.get(this)
         androidx.core.content.ContextCompat.registerReceiver(
             this,
@@ -257,12 +249,11 @@ class YosraVpnService : VpnService() {
             ACTION_SWITCH_PROFILE -> requestSwitchProfile()
             ACTION_APPLY_TOR_EXIT -> requestApplyTorExit()
             ACTION_APPLY_POW_EXIT -> requestApplyPowExit()
-            ACTION_APPLY_DIRECT_EXIT -> requestApplyDirectExit()
             ACTION_REFRESH_LATENCY -> requestLatencyRefresh()
             ACTION_ROUTE_MTU_PROBE -> requestRouteMtuProbe(intent.getStringExtra(EXTRA_ROUTE_PROBE_ID), startId)
             ACTION_CANCEL_ROUTE_MTU_PROBE -> cancelRouteMtuProbe(intent.getStringExtra(EXTRA_ROUTE_PROBE_ID), startId)
             ACTION_APPLY_NETWORK_GUARD -> applyNetworkGuard()
-            ACTION_APPLY_DIRECT_WHITELIST -> requestApplyDirectWhitelist()
+            ACTION_APPLY_DOMESTIC_WHITELIST -> requestApplyDomesticWhitelist()
             ACTION_CONNECT, null -> requestConnect()
         }
         val guard = networkGuardStore.snapshot()
@@ -568,7 +559,7 @@ class YosraVpnService : VpnService() {
         activeConnectionMode = settings.connectionMode
         activeEngine = engineModeStore.snapshot()
         sessionTunBackend = TunBackendStore(this).selected()
-        if (!isProxyMode() && !activeEngine.isDirect) {
+        if (!isProxyMode()) {
             AppLogRepository.info(LogSource.TUN, "[TUN] Selected backend: ${sessionTunBackend.label}")
         }
         ConnectRescueStore.hide()
@@ -603,7 +594,6 @@ class YosraVpnService : VpnService() {
                     when {
                         activeEngine.isTor -> connectTorEngine(token, settings)
                         activeEngine.isPow -> connectPowEngine(token, settings)
-                        activeEngine.isDirect -> connectDirectEngine(token, settings)
                         else -> {
                             val profile = profileStore.selectedProfile()
                             connectXray(token, settings, profile)
@@ -611,7 +601,6 @@ class YosraVpnService : VpnService() {
                     }
                 }
             } catch (_: CancellationException) {
-                if (activeEngine.isDirect && token != generation.get()) return@launch
                 ConnectRescueStore.hide()
                 if (
                     activeEngine.isTor &&
@@ -625,11 +614,7 @@ class YosraVpnService : VpnService() {
                 ) {
                     PowStatusStore.reset()
                 }
-                if (activeEngine.isDirect && ConnectionStateStore.state.value != ConnectionState.CONNECTING) {
-                    DirectStatusStore.reset()
-                }
             } catch (error: Throwable) {
-                if (activeEngine.isDirect && token != generation.get()) return@launch
                 ConnectRescueStore.hide()
                 if (error is TunBackendStartException) {
                     withContext(Dispatchers.Main) {
@@ -641,9 +626,6 @@ class YosraVpnService : VpnService() {
                 }
                 if (activeEngine.isPow) {
                     PowStatusStore.update(PowPhase.FAILED, 0, error.message.orEmpty().ifBlank { "Yosra EoW connect failed" })
-                }
-                if (activeEngine.isDirect) {
-                    DirectStatusStore.update(DirectPhase.FAILED, 0, error.message.orEmpty().ifBlank { "Yosra Direct connect failed" })
                 }
                 Log.e(TAG, "connection worker failed", error)
                 AppLogRepository.error(LogSource.SERVICE, "Connection worker failed", error)
@@ -679,7 +661,7 @@ class YosraVpnService : VpnService() {
 
     /**
      * Apply / lift pause without tearing down the VPN session.
-     * EoW/Tor: SOCKS-layer direct. Xray/Direct: reload core config on the same TUN/process.
+     * EoW/Tor: SOCKS-layer direct. Xray: reload core config on the same TUN/process.
      */
     private suspend fun applyPauseRouting(paused: Boolean) {
         PowSocksConnectOnly.setTrafficPaused(paused)
@@ -690,19 +672,6 @@ class YosraVpnService : VpnService() {
                 AppLogRepository.info(
                     LogSource.SERVICE,
                     if (paused) "Pause applied (EoW/Tor SOCKS direct-only)" else "Resume applied (EoW/Tor tunnel restored)",
-                )
-            }
-            activeEngine.isDirect -> {
-                val settings = advancedSettingsStore.snapshot()
-                if (isProxyMode()) {
-                    // Rebuild process config on the same session path.
-                    directCoordinator.reloadForPause(settings, proxyMode = true)
-                } else {
-                    directCoordinator.reloadKeepingTun(settings)
-                }
-                AppLogRepository.info(
-                    LogSource.SERVICE,
-                    "Direct config reloaded pause=$paused (default route plain/direct)",
                 )
             }
             else -> {
@@ -733,41 +702,33 @@ class YosraVpnService : VpnService() {
     }
 
     /** Live-apply manual direct domains without tearing the VPN down. */
-    private fun requestApplyDirectWhitelist() {
+    private fun requestApplyDomesticWhitelist() {
         if (ConnectionStateStore.state.value != ConnectionState.CONNECTED || !resourcesActive) {
-            AppLogRepository.info(LogSource.SERVICE, "Direct whitelist apply skipped; not connected")
+            AppLogRepository.info(LogSource.SERVICE, "Domestic whitelist apply skipped; not connected")
             return
         }
         serviceScope.launch {
-            runCatching { applyDirectWhitelistRouting() }
+            runCatching { applyDomesticWhitelistRouting() }
                 .onFailure {
-                    AppLogRepository.error(LogSource.SERVICE, "Direct whitelist apply failed", it)
+                    AppLogRepository.error(LogSource.SERVICE, "Domestic whitelist apply failed", it)
                 }
         }
     }
 
     /**
-     * Rebuild Xray/Direct routing on the same TUN so whitelist adds/removes take effect now.
+     * Rebuild Xray routing on the same TUN so whitelist adds/removes take effect now.
      * EoW/Tor already read [DirectDomainWhitelist] / DomesticDirect live per CONNECT.
      */
-    private suspend fun applyDirectWhitelistRouting() {
+    private suspend fun applyDomesticWhitelistRouting() {
         val hosts = com.yosra.vpn.settings.DirectDomainWhitelist.snapshotOrEmpty()
         AppLogRepository.info(
             LogSource.SERVICE,
-            "Applying direct whitelist (${hosts.size}): ${hosts.take(8).joinToString()}",
+            "Applying domestic-direct whitelist (${hosts.size}): ${hosts.take(8).joinToString()}",
         )
         when {
             activeEngine.isPow || activeEngine.isTor -> {
                 // SOCKS match is live; nothing to rebuild.
                 AppLogRepository.info(LogSource.SERVICE, "Whitelist live for EoW/Tor SOCKS (no reload)")
-            }
-            activeEngine.isDirect -> {
-                val settings = advancedSettingsStore.snapshot()
-                if (isProxyMode()) {
-                    directCoordinator.reloadForPause(settings, proxyMode = true)
-                } else {
-                    directCoordinator.reloadKeepingTun(settings)
-                }
             }
             else -> {
                 val edge = activeEdge
@@ -1225,21 +1186,23 @@ class YosraVpnService : VpnService() {
         }
 
         val selectedCountry = autoBootstrapper.store.selectedCountry()
+        // Cached fast path: only configs whose real exit country was already
+        // verified through themselves. Label-only configs go through the
+        // bootstrap batch test below, which checks the exit country live
+        // before accepting one — a German label alone is not proof.
         val countryUris = if (selectedCountry.isBlank()) null else
-            com.yosra.vpn.auto.AutoCountryCatalog.urisForCountry(
+            com.yosra.vpn.auto.AutoCountryCatalog.verifiedUrisForCountry(
                 autoBootstrapper.store.countryCatalog(),
-                autoBootstrapper.store.cachedFeedUris() +
-                    autoBootstrapper.healthy(snapshot).map { it.uri },
                 selectedCountry, System.currentTimeMillis(),
             )
         if (selectedCountry.isNotBlank()) {
             AppLogRepository.info(
                 LogSource.ADAPTIVE,
-                "AUTO selected exit country=$selectedCountry verified=${countryUris?.size ?: 0}",
+                "AUTO selected exit country=$selectedCountry country-verified=${countryUris?.size ?: 0}",
             )
             com.yosra.vpn.auto.XrayLiveFlow.start(
                 com.yosra.vpn.auto.XrayFlowStageId.LIST,
-                "کشور انتخابی $selectedCountry · ${countryUris?.size ?: 0} کانفیگ",
+                "کشور انتخابی $selectedCountry · ${countryUris?.size ?: 0} کانفیگ با کشور تأییدشده",
             )
         }
         val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri)
@@ -1656,45 +1619,6 @@ class YosraVpnService : VpnService() {
         AppLogRepository.success(LogSource.POW, "Yosra EoW engine is active (Exit over WARP)")
     }
 
-    private suspend fun connectDirectEngine(token: Long, settings: AdvancedSettingsData) {
-        coroutineContext.ensureActive()
-        if (token != generation.get()) throw CancellationException("stale connect generation")
-        activeEngine = EngineMode.Yosra_DIRECT
-        DirectStatusStore.reset()
-        // Drop any leftover Tor / EoW / Xray listeners before Direct starts.
-        runCatching { torCoordinator.stop() }
-        chainEntryActive = false
-        runCatching { powCoordinator.stop() }
-        runCatching { nativeTunEngine.stop() }
-        runCatching { proxyCore.stop() }
-        directCoordinator.connect(settings, isProxyMode()) { establishTun(settings) }
-        coroutineContext.ensureActive()
-        if (token != generation.get()) throw CancellationException("stale connect generation")
-        resourcesActive = true
-        if (!ConnectionStateStore.markConnected()) {
-            cleanupRoute()
-            resourcesActive = false
-            return
-        }
-        directCoordinator.markConnected()
-        runCatching { updateNotification(connected = true) }
-            .onFailure { Log.w(TAG, "connected notification update failed", it) }
-        if (!isProxyMode()) startStatsMonitor(token)
-        startHealthMonitor(token)
-        onSessionUp()
-        AppLogRepository.success(LogSource.XRAY, DirectStatusStore.status.value.detail)
-    }
-
-    private fun requestApplyDirectExit() {
-        if (!activeEngine.isDirect || disconnectGate.isStopping()) return
-        val state = ConnectionStateStore.state.value
-        if (state != ConnectionState.CONNECTED && state != ConnectionState.CONNECTING) return
-        scheduleRuntimeRecovery(
-            generation.get(), "Direct exit selection changed",
-            penalizeCandidate = false, replacePendingConnect = true,
-        )
-    }
-
     private fun requestApplyPowExit() {
         if (!engineModeStore.snapshot().isPow) return
         val state = ConnectionStateStore.state.value
@@ -1766,7 +1690,6 @@ class YosraVpnService : VpnService() {
     ): android.os.ParcelFileDescriptor? {
         val routing = AppRoutingPreferences.snapshot(this)
         val torRelay = activeEngine.isTor
-        val openRung = activeEngine.isDirect && directCoordinator.usingOpenRung
         val dns = if (torRelay) TorTunRelayConfig.MAP_DNS else settings.nativeDns
         AppLogRepository.debug(
             LogSource.TUN,
@@ -1779,7 +1702,7 @@ class YosraVpnService : VpnService() {
             .setBlocking(false)
             .setMtu(settings.tunMtu)
             .addAddress(settings.tunAddress, 32)
-            .apply { if (openRung) addRoute("0.0.0.0", 0) else routeAroundPrivateLan(settings.tunRoute) }
+            .apply { routeAroundPrivateLan(settings.tunRoute) }
             .addDnsServer(dns)
             .apply { if (settings.ipv4Only || torRelay) allowFamily(OsConstants.AF_INET) }
         AppRoutingPreferences.applyTo(builder, this)
@@ -1823,10 +1746,7 @@ class YosraVpnService : VpnService() {
     ): ParcelFileDescriptor? {
         val adopted = adoptEstablishedTun(pfd) ?: return null
         TunPacketFilter.applyFlags(networkGuardStore.snapshot())
-        // Reject QUIC at the TUN so browsers can immediately fall back to TCP.
-        val rejectQuic = activeEngine.isDirect && !directCoordinator.usingOpenRung && !VpnPauseStore.isPaused() &&
-            DirectEngineStore.get(this).snapshot().blockQuic
-        return runCatching { TunPacketFilter.attach(adopted, mtu, rejectQuic) }
+        return runCatching { TunPacketFilter.attach(adopted, mtu, rejectQuic = false) }
             .onFailure { error ->
                 AppLogRepository.warning(LogSource.TUN, "Packet filter unavailable; passing TUN through", error)
             }
@@ -1871,7 +1791,6 @@ class YosraVpnService : VpnService() {
         latencyJob?.cancel()
         latencyJob = null
         runCatching { torCoordinator.stop() }
-        runCatching { directCoordinator.stop() }
         if (keepChainEntry && chainEntryActive) {
             // Same Auto connect, next candidate/bootstrap round: the WARP
             // entry stays up so exits keep dialling through it.
@@ -1901,7 +1820,6 @@ class YosraVpnService : VpnService() {
         isProxyMode() -> TunStats.ZERO
         activeEngine.isTor -> torCoordinator.tunStats()
         activeEngine.isPow -> powCoordinator.tunStats()
-        activeEngine.isDirect -> directCoordinator.tunStats()
         else -> nativeTunEngine.stats()
     }
 
@@ -1909,7 +1827,6 @@ class YosraVpnService : VpnService() {
         isProxyMode() -> TunStats.ZERO
         activeEngine.isTor -> TunStats.ZERO
         activeEngine.isPow -> TunStats.ZERO
-        activeEngine.isDirect -> TunStats.ZERO
         else -> nativeTunEngine.probeStats()
     }
 
@@ -1918,7 +1835,6 @@ class YosraVpnService : VpnService() {
         activeEngine.isTor -> torCoordinator.isDaemonRunning() && torCoordinator.isRelayRunning()
         activeEngine.isPow && isProxyMode() -> powCoordinator.isOuterRunning() && powCoordinator.isRunning()
         activeEngine.isPow -> powCoordinator.isRunning()
-        activeEngine.isDirect -> directCoordinator.isRunning()
         isProxyMode() -> proxyCore.isRunning()
         else -> nativeTunEngine.isRunning()
     }
@@ -2150,7 +2066,7 @@ class YosraVpnService : VpnService() {
 
     private fun maybePrewarm(reason: String) {
         if (!resourcesActive || ConnectionStateStore.state.value != ConnectionState.CONNECTED) return
-        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isDirect) return
+        if (activeEngine.isTor || activeEngine.isPow) return
         if (!advancedSettingsStore.snapshot().prewarm) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastPrewarmAt < PREWARM_MIN_GAP_MS) return
@@ -2173,7 +2089,6 @@ class YosraVpnService : VpnService() {
             val guard = RuntimeHealthGuard(MciConfig.RUNTIME_HEALTH_MAX_FAILURES)
             var nextDelayMs = POST_CONNECT_HEALTH_DELAY_MS
             var previousStats = activeStats()
-            val directHealth = DirectHealth()
             while (true) {
                 delay(nextDelayMs)
                 if (token != generation.get() || !resourcesActive) return@launch
@@ -2205,66 +2120,6 @@ class YosraVpnService : VpnService() {
                     nextDelayMs = MciConfig.HEALTH_CHECK_INTERVAL_MS
                     continue
                 }
-                if (activeEngine.isDirect) {
-                    if (directCoordinator.usingOpenRung && !directCoordinator.maintainOpenRungLease()) {
-                        scheduleRuntimeRecovery(token, "OpenDirect relay lease expired or changed", penalizeCandidate = false)
-                        return@launch
-                    }
-                    val background = batterySettings.snapshot().lightDirectChecks && !isScreenInteractive()
-                    directCoordinator.setBackgroundIdle(background)
-                    nextDelayMs = if (background) 15_000L else 10_000L
-                    if (VpnPauseStore.isPaused()) continue
-                    val network = runCatching { fingerprintResolver.capture() }.getOrNull()
-                    val suspended = if (network != null && network.networkHandle >= 0 &&
-                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                        val cm = getSystemService(ConnectivityManager::class.java)
-                        val link = Network.fromNetworkHandle(network.networkHandle)
-                        cm.getNetworkCapabilities(link)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) == false
-                    } else false
-                    if (network != null && (network.networkHandle < 0 || suspended)) {
-                        directHealth.radioUnavailable()
-                        continue
-                    }
-                    val key = network?.takeIf { it.networkHandle >= 0 }?.let { "${it.networkHandle}/${it.key}/${it.validated}/${it.captivePortal}" }
-                    val alive = activeCoreRunning()
-                    val check = directHealth.plan(SystemClock.elapsedRealtime(), key, directCoordinator.foreignTraffic(), background)
-                    if (alive && check == DirectCheck.RECEIVING) {
-                        guard.recordHealthy()
-                        continue
-                    }
-                    if (alive && check == DirectCheck.PASSIVE) continue
-                    val settings = advancedSettingsStore.snapshot()
-                    val result = if (alive) directCoordinator.verify(settings, tryLightCheck = check == DirectCheck.LIGHT)
-                        else DirectConnectionCoordinator.ProbeResult(false, "Direct component exited")
-                    if (token != generation.get() || !resourcesActive) return@launch
-                    directHealth.checked(SystemClock.elapsedRealtime(), check, result.ok, directCoordinator.foreignTraffic(afterProbe = true))
-                    if (result.ok) {
-                        guard.recordHealthy()
-                        continue
-                    }
-                    AppLogRepository.warning(LogSource.XRAY, "Yosra Direct payload check failed: ${result.detail}")
-                    if (guard.recordFailure(coreRunning = alive) == RuntimeHealthAction.RECOVER) {
-                        val repaired = lifecycleMutex.withLock {
-                            if (token != generation.get() || !resourcesActive) return@launch
-                            try { directCoordinator.repair(settings, isProxyMode(), result)?.ok == true }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (e: Exception) {
-                                AppLogRepository.warning(LogSource.XRAY, "Direct layer repair failed", e)
-                                false
-                            }
-                        }
-                        if (repaired) {
-                            guard.recordHealthy()
-                            directHealth.checked(SystemClock.elapsedRealtime(), DirectCheck.FULL, true, directCoordinator.foreignTraffic(afterProbe = true))
-                        } else {
-                            scheduleRuntimeRecovery(token, result.detail, penalizeCandidate = false)
-                            return@launch
-                        }
-                    }
-                    nextDelayMs = 10_000L
-                    continue
-                }
-
                 if (!activeCoreRunning()) {
                     AppLogRepository.warning(LogSource.SERVICE, "Active ${activeModeLabel()} core exited; recovering")
                     scheduleRuntimeRecovery(token, "active ${activeModeLabel()} core exited")
@@ -2397,7 +2252,6 @@ class YosraVpnService : VpnService() {
                     when {
                         activeEngine.isTor -> connectTorEngine(recoveryToken, settings)
                         activeEngine.isPow -> connectPowEngine(recoveryToken, settings)
-                        activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings)
                         else -> connectXray(recoveryToken, settings, profile, recovering = true)
                     }
                 }
@@ -2407,9 +2261,6 @@ class YosraVpnService : VpnService() {
                 Log.e(TAG, "runtime recovery failed", error)
                 AppLogRepository.error(LogSource.SERVICE, "Runtime recovery failed", error)
                 lifecycleMutex.withLock {
-                    if (recoveryToken == generation.get() && activeEngine.isDirect) {
-                        DirectStatusStore.update(DirectPhase.FAILED, 0, error.message.orEmpty())
-                    }
                     failClosedLocked(recoveryToken)
                 }
             }
@@ -2441,7 +2292,7 @@ class YosraVpnService : VpnService() {
                 .setBlocking(true)
                 .setMtu(1280)
                 .addAddress("10.255.255.1", 32)
-                .apply { if (activeEngine.isDirect && directCoordinator.usingOpenRung) addRoute("0.0.0.0", 0) else routeAroundPrivateLan("0.0.0.0/0") }
+                .apply { routeAroundPrivateLan("0.0.0.0/0") }
                 .addDnsServer("192.0.2.1")
                 .allowFamily(OsConstants.AF_INET)
                 .addDisallowedApplication(packageName)
@@ -2512,7 +2363,6 @@ class YosraVpnService : VpnService() {
 
     private fun lanShareUpstreamPort(): Int = when {
         activeEngine.isPow -> powCoordinator.socksPort().takeIf { it > 0 } ?: PowCoreConfig.SOCKS_PORT
-        activeEngine.isDirect -> directCoordinator.socksPort()
         activeEngine.isTor -> torCoordinator.publicSocksPort().takeIf { it > 0 }
             ?: torEngineStore.snapshot().socksPort
         else -> advancedSettingsStore.snapshot().socksPort
@@ -2778,7 +2628,6 @@ class YosraVpnService : VpnService() {
         return when {
             engine.isTor -> "Tor"
             engine.isPow -> "EoW"
-            engine.isDirect -> "Direct"
             else -> "Xray"
         }
     }
@@ -2796,10 +2645,6 @@ class YosraVpnService : VpnService() {
 
     private fun connectedCountry(): CountryMetadata? {
         val engine = engineModeStore.snapshot()
-        if (engine.isDirect) {
-            val verified = DirectStatusStore.status.value.exitCountryCode
-            if (verified.isNotEmpty()) return CountryMetadata.resolve(verified, null)
-        }
         val exitState = ExitIpInfoRepository.get(this).state.value
         if (exitState.profileId == currentExitLookupId()) {
             val fromExit = exitState.info
@@ -2812,7 +2657,6 @@ class YosraVpnService : VpnService() {
                 powEngineStore.snapshot().requestedExitCountry
             }
             engine.isTor -> torEngineStore.snapshot().exitCountryCode
-            engine.isDirect -> ""
             else -> profileStore.selectedProfile().country.countryCode
         }
         return CountryMetadata.resolve(raw, null).takeIf { it.isKnown }
@@ -2833,7 +2677,6 @@ class YosraVpnService : VpnService() {
             exitCountryCode = exitCountry,
             powEngine = engine.isPow,
             powWarpOnly = powWarpOnly,
-            directModeKey = DirectStatusStore.status.value.exitLookupKey.takeIf { engine.isDirect },
         )
     }
 
@@ -2864,9 +2707,8 @@ class YosraVpnService : VpnService() {
         const val ACTION_SWITCH_PROFILE = "com.yosra.vpn.SWITCH_PROFILE"
         const val ACTION_APPLY_TOR_EXIT = "com.yosra.vpn.APPLY_TOR_EXIT"
         const val ACTION_APPLY_POW_EXIT = "com.yosra.vpn.APPLY_POW_EXIT"
-        const val ACTION_APPLY_DIRECT_EXIT = "com.yosra.vpn.APPLY_DIRECT_EXIT"
         const val ACTION_APPLY_NETWORK_GUARD = "com.yosra.vpn.APPLY_NETWORK_GUARD"
-        const val ACTION_APPLY_DIRECT_WHITELIST = "com.yosra.vpn.APPLY_DIRECT_WHITELIST"
+        const val ACTION_APPLY_DOMESTIC_WHITELIST = "com.yosra.vpn.APPLY_DOMESTIC_WHITELIST"
         const val ACTION_ROUTE_MTU_PROBE = "com.yosra.vpn.ROUTE_MTU_PROBE"
         const val ACTION_CANCEL_ROUTE_MTU_PROBE = "com.yosra.vpn.CANCEL_ROUTE_MTU_PROBE"
         const val ACTION_REFRESH_LATENCY = "com.yosra.vpn.REFRESH_LATENCY"

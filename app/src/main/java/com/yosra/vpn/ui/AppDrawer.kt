@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn drawer.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -112,7 +112,6 @@ internal enum class DrawerDestination {
     ADVANCED_SETTINGS,
     POW_SETTINGS,
     TOR_SETTINGS,
-    DIRECT_SETTINGS,
     SUPPORT,
 }
 
@@ -139,7 +138,6 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.SNI_SCANNER -> !mode.isXray
     DrawerDestination.POW_SETTINGS -> mode.isPow
     DrawerDestination.TOR_SETTINGS -> mode.isTor
-    DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
     else -> true
 }
 
@@ -160,7 +158,6 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     when {
         mode.isPow -> add(DrawerItem(DrawerDestination.POW_SETTINGS, "EoW settings", Icons.Outlined.Tune))
         mode.isTor -> add(DrawerItem(DrawerDestination.TOR_SETTINGS, "Tor settings", Icons.Outlined.Tune))
-        mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -500,7 +497,6 @@ private fun DrawerNavItem(
                         DrawerDestination.ADVANCED_SETTINGS -> "تنظیمات Xray"
                         DrawerDestination.POW_SETTINGS -> "تنظیمات EoW"
                         DrawerDestination.TOR_SETTINGS -> "تنظیمات Tor"
-                        DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                     },
                 ),

@@ -1,4 +1,4 @@
-// Yosra Direct integration additions.
+// YosraVpn exit lookup.
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
@@ -6,8 +6,6 @@
 // Pre-existing and third-party authorship, rights, and licenses are preserved.
 
 package com.yosra.vpn.vpn
-
-import com.yosra.vpn.engine.direct.DirectStatusStore
 
 import android.content.Context
 import com.yosra.vpn.engine.EngineModeStore
@@ -81,7 +79,6 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 exitCountryCode = exitCountry,
                 powEngine = engine.isPow,
                 powWarpOnly = powWarpOnly,
-                directModeKey = DirectStatusStore.status.value.exitLookupKey.takeIf { engine.isDirect },
             )
             val now = System.currentTimeMillis()
             val memoryInfo = mutableState.value
@@ -290,7 +287,6 @@ class ExitIpInfoRepository private constructor(context: Context) {
             exitCountryCode: String = "",
             powEngine: Boolean = false,
             powWarpOnly: Boolean = false,
-            directModeKey: String? = null,
         ): String = when {
             torEngine -> {
                 val country = exitCountryCode.trim().lowercase().ifBlank { "auto" }
@@ -301,7 +297,6 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 val country = exitCountryCode.trim().lowercase().ifBlank { "auto" }
                 "$POW_LOOKUP_ID:$country"
             }
-            directModeKey != null -> "engine:yosra_direct:$directModeKey"
             else -> profileId
         }
 

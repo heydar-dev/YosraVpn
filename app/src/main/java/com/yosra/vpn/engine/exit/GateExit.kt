@@ -1,11 +1,11 @@
-// YosraVpn Direct Core
+// YosraVpn EoW exit
 // Part of YosraVpn.
 // Licensed under the YosraVpn license; see LICENSE.
 // Copyright (c) 2026 YosraVpn contributors
 // SPDX-License-Identifier: Apache-2.0
 // Third-party rights and attributions are preserved.
 
-package com.yosra.vpn.engine.direct
+package com.yosra.vpn.engine.exit
 
 import android.content.Context
 import android.os.SystemClock
@@ -19,15 +19,15 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 
-internal class GateExit(private val context: Context, private val provider: DirectExitProvider) {
-    private val label = if (provider == DirectExitProvider.RISEUP) "RiseupVPN" else "VPN Gate"
+internal class GateExit(private val context: Context, private val provider: ExitProvider) {
+    private val label = if (provider == ExitProvider.RISEUP) "RiseupVPN" else "VPN Gate"
     private var connection: GateProcess? = null
 
     var activeRelay: String? = null
         private set
 
     suspend fun start(base: Int, port: Int, country: String, hours: Int, previous: String?, preferred: String?): String = withContext(Dispatchers.IO) {
-        val found = if (provider == DirectExitProvider.RISEUP) RiseupDirectory.candidates(context, base, country, previous, preferred)
+        val found = if (provider == ExitProvider.RISEUP) RiseupDirectory.candidates(context, base, country, previous, preferred)
         else orderExitRelays(GateDirectory.candidates(context, base, country, hours), previous, preferred)
         // A picked country is strict: never dial another country's relay.
         val rows = filterGateRelays(found, country, label)
@@ -46,7 +46,7 @@ internal class GateExit(private val context: Context, private val provider: Dire
                         country.ifBlank { relay.country }
                 }
                 val began = SystemClock.elapsedRealtime()
-                val bytes = withDirectHttps(URL("https://speed.cloudflare.com/__down?bytes=16384"), proxy(port)) { c ->
+                val bytes = withExitHttps(URL("https://speed.cloudflare.com/__down?bytes=16384"), proxy(port)) { c ->
                     c.connectTimeout = 5000; c.readTimeout = 6000; c.useCaches = false
                     c.instanceFollowRedirects = false
                     check(c.responseCode == 200)
@@ -59,7 +59,7 @@ internal class GateExit(private val context: Context, private val provider: Dire
                 }
                 check(bytes == 16384) { "$label HTTPS payload truncated" }
                 GateDirectory.record(context, provider, relay, bytes * 1000L / (SystemClock.elapsedRealtime() - began).coerceAtLeast(1))
-                if (provider == DirectExitProvider.RISEUP) android.util.Log.i("Yosra-Riseup", "Verified $observed changed_ip=true https_bytes=$bytes")
+                if (provider == ExitProvider.RISEUP) android.util.Log.i("Yosra-Riseup", "Verified $observed changed_ip=true https_bytes=$bytes")
                 AppLogRepository.info(LogSource.XRAY, "$label verified country=$observed HTTPS bytes=$bytes")
                 activeRelay = relay.id
                 return@withContext observed
@@ -79,7 +79,7 @@ internal class GateExit(private val context: Context, private val provider: Dire
 
     private fun proxy(port: Int) = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
     private suspend fun trace(port: Int): Pair<String, String> =
-        withDirectHttps(URL("https://www.cloudflare.com/cdn-cgi/trace"), proxy(port)) { c ->
+        withExitHttps(URL("https://www.cloudflare.com/cdn-cgi/trace"), proxy(port)) { c ->
             c.connectTimeout = 6000; c.readTimeout = 6000; c.useCaches = false; c.instanceFollowRedirects = false
             check(c.responseCode == 200) { "Exit lookup HTTP " + c.responseCode }
             val values = c.inputStream.bufferedReader().useLines { rows -> rows.take(48).associate { it.substringBefore('=') to it.substringAfter('=') } }

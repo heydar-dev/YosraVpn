@@ -1,7 +1,7 @@
 package com.yosra.vpn.engine.pow
 
-import com.yosra.vpn.engine.direct.GateRelay
-import com.yosra.vpn.engine.direct.filterGateRelays
+import com.yosra.vpn.engine.exit.GateRelay
+import com.yosra.vpn.engine.exit.filterGateRelays
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test

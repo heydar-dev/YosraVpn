@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Yosra Direct integration additions.
+# YosraVpn EoW core build.
 # Part of YosraVpn.
 # Licensed under the YosraVpn license; see LICENSE.
 # Copyright (c) 2026 YosraVpn contributors
@@ -34,7 +34,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$CORE" in
-  Pow|Direct) ;;
+  Pow) ;;
   *) echo "Unsupported core: $CORE" >&2; exit 2 ;;
 esac
 
@@ -145,14 +145,9 @@ export "BINDGEN_EXTRA_CLANG_ARGS_${RUST_TARGET_SUFFIX}=--target=${CLANG_PREFIX}$
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
 
 cd "$CRATE"
-if [[ "$CORE" == "Direct" ]]; then
-  cargo rustc --manifest-path ../direct/Cargo.toml --locked --release --lib --target "$TARGET_TRIPLE" -- -C link-arg=-Wl,-soname,libDirect.so
-  FILE_NAME="libDirect.so"
-else
-  cargo rustc --locked --release --lib --target "$TARGET_TRIPLE" -- -C link-arg=-Wl,-soname,libyosra.so
-  FILE_NAME="libyosra.so"
-  BUILT_LIBRARY="libaether.so"
-fi
+cargo rustc --locked --release --lib --target "$TARGET_TRIPLE" -- -C link-arg=-Wl,-soname,libyosra.so
+FILE_NAME="libyosra.so"
+BUILT_LIBRARY="libaether.so"
 
 LIBRARY="$TARGET/$TARGET_TRIPLE/release/$FILE_NAME"
 if [[ ! -f "$LIBRARY" && -n "${BUILT_LIBRARY:-}" ]]; then
