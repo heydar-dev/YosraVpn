@@ -167,7 +167,7 @@ class PowEngineStore private constructor(context: Context) {
             .remove(KEY_FIREWALL) // legacy operator profile, removed
             .putString(KEY_LINK_RECIPE, validated.linkRecipe)
             .putString(KEY_CARRIER_CHOICE, validated.carrierChoice)
-            .putBoolean(KEY_SAVED_IPS_ONLY, validated.savedIpsOnly)
+            .remove(KEY_SAVED_IPS_ONLY) // saved-IPs-only option removed; saved IPs are tried first, then scan continues
             .putBoolean(KEY_CHAIN_PSIPHON, validated.chainPsiphon)
             .putString(KEY_EXIT_MODE, validated.exitMode)
             .putString(KEY_RISEUP_COUNTRY, validated.riseupCountry)
@@ -316,7 +316,6 @@ class PowEngineStore private constructor(context: Context) {
         optimizedMode = prefs.getBoolean(KEY_OPTIMIZED_MODE, true),
         linkRecipe = prefs.getString(KEY_LINK_RECIPE, PowCoreConfig.RECIPE_MASQUE_H2).orEmpty(),
         carrierChoice = prefs.getString(KEY_CARRIER_CHOICE, "").orEmpty(),
-        savedIpsOnly = prefs.getBoolean(KEY_SAVED_IPS_ONLY, false),
         chainPsiphon = prefs.getBoolean(KEY_CHAIN_PSIPHON, true),
         // Migration: no exit_mode yet -> derive from the old chain/WARP boolean.
         exitMode = prefs.getString(KEY_EXIT_MODE, null)

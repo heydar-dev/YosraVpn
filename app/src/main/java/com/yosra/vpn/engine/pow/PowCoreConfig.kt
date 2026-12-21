@@ -95,10 +95,9 @@ object PowCoreConfig {
         put("ip_scan", ipScanFor(settings, plan, protocol))
         put("ip_scan_strict", ipScanStrict(settings, protocol))
         put("endpoint_cache_path", masqueCachePath(context).absolutePath)
-        put(
-            "endpoint_discovery",
-            if (plan.savedIpsOnly) "clean" else discovery,
-        )
+        // Saved IPs are always tried first; if none answers the scan
+        // continues to other addresses (no saved-only mode).
+        put("endpoint_discovery", discovery)
         put("masque_transport", when {
             protocol != "masque" -> "h3"
             settings.validated().carrierChoice == CHOICE_MASQUE_H3_EXPERIMENTAL -> NATIVE_H3_EXPERIMENTAL
@@ -320,7 +319,7 @@ object PowCoreConfig {
      * check; HTTP/2 is tried only when H3 fails or carries nothing (see
      * PowConnectionCoordinator), with a flip on blackhole. A manual
      * choice fixes only the protocol/carrier; IP family, H2 fragment and
-     * saved IPs live in their own settings.
+     * fragment lives in its own setting.
      */
     fun outerPlan(settings: PowEngineSettings): PowOuterPlan {
         val s = settings.validated()
@@ -333,9 +332,7 @@ object PowCoreConfig {
                 listOf("gool"), ipChoice ?: "both", "h3", false, true, "WARP-in-WARP",
             )
             CHOICE_MASQUE_H2 -> PowOuterPlan(
-                listOf("masque"), "both", "h2", false, true,
-                if (s.savedIpsOnly) "MASQUE HTTP/2 saved IPs" else "MASQUE HTTP/2",
-                savedIpsOnly = s.savedIpsOnly,
+                listOf("masque"), "both", "h2", false, true, "MASQUE HTTP/2",
             )
             CHOICE_MASQUE_H3 -> PowOuterPlan(listOf("masque"), "v4", "h3", false, true, "MASQUE HTTP/3")
             CHOICE_MASQUE_H3_EXPERIMENTAL -> PowOuterPlan(
@@ -363,8 +360,6 @@ class PowOuterPlan(
     val fragment: Boolean,
     val fixedOrder: Boolean,
     val summary: String,
-    /** MASQUE H2: saved clean addresses only, no scan. */
-    val savedIpsOnly: Boolean = false,
     /** Auto carrier: H3 first, H2 fallback. */
     val autoCarrier: Boolean = false,
 ) {

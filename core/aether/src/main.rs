@@ -157,10 +157,9 @@ impl MasqueTransport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndpointDiscovery {
+    /// Saved addresses first; if none answers, scan other addresses.
     Cache,
     Fresh,
-    /// Dial only addresses that already completed an HTTP/2 tunnel. No scan.
-    CleanOnly,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +181,8 @@ impl EndpointDiscovery {
     pub fn parse(value: &str) -> Self {
         match value.trim().to_lowercase().as_str() {
             "fresh" | "fresh_scan" => Self::Fresh,
-            "clean" | "saved" => Self::CleanOnly,
+            // Legacy "clean"/"saved" (saved-IPs-only, removed) migrates
+            // to the default: saved first, then the scan continues.
             _ => Self::Cache,
         }
     }
@@ -2548,11 +2548,10 @@ async fn run_pow_h2(
     masque_h2::set_preferred(true);
     masque_h2::use_extended_connect(false);
     let forced = masque_h2::h2_peer_override().or(options.forced_peer).map(masque_h2::h2_peer);
-    let saved_only = options.endpoint_discovery == EndpointDiscovery::CleanOnly;
     let mut warm = VecDeque::new();
     if forced.is_some() || options.endpoint_discovery != EndpointDiscovery::Fresh {
         let memory = read_clean_h2(&options.config_path);
-        let use_legacy_peers = saved_only || memory.routes.is_empty();
+        let use_legacy_peers = memory.routes.is_empty();
         let saved = pow_h2_network(options)
             .and_then(|key| memory.saved_route(key, names))
             .filter(|route| forced.map_or_else(|| masque_ip_ok(&route.peer), |peer| route.peer == peer));
@@ -2563,13 +2562,13 @@ async fn run_pow_h2(
             .filter(|_| use_legacy_peers)
             .filter_map(|peer| peer.parse::<SocketAddr>().ok())
             .filter(masque_ip_ok);
-        let fallback_limit = if saved_only { 16 } else { 1 };
+        let fallback_limit = 1;
         let peers: Vec<_> = forced.map(|peer| vec![peer]).unwrap_or_else(|| {
             saved.as_ref().map(|route| route.peer).into_iter().chain(cached_peers)
                 .take(fallback_limit).collect()
         });
         for peer in peers {
-            if saved.is_some() && forced.is_none() && !saved_only {
+            if saved.is_some() && forced.is_none() {
                 break;
             }
             for name in names {
@@ -2614,7 +2613,7 @@ async fn run_pow_h2(
         }
 
         let mut auth_rejections = prober::identity_rejections();
-        if selected.is_none() && forced.is_none() && !saved_only {
+        if selected.is_none() && forced.is_none() {
             hunt_rounds += 1;
             if options.deep_scan_continuation
                 && (hunt_rounds > 3 || attempt_started.elapsed() >= attempt_budget)
@@ -2690,7 +2689,7 @@ async fn run_pow_h2(
         let Some(route) = selected else {
             if certificate_rounds >= CERTIFICATE_ROUNDS
                 || auth_rejections < 2
-                || forced.is_some() || saved_only
+                || forced.is_some()
             {
                 return Err(AetherError::NoCleanEndpoint);
             }
@@ -2725,8 +2724,8 @@ async fn run_pow_h2(
             tokio::time::sleep(masque_reconnect_delay()).await;
         } else {
             let peers = warm.iter().any(|candidate| candidate.peer == route.peer);
-            if forced.is_some() || saved_only {
-                if peers || (saved_only && !warm.is_empty()) {
+            if forced.is_some() {
+                if peers {
                     continue;
                 }
                 return Err(error);
@@ -2836,9 +2835,6 @@ async fn run_masque(
                 .collect();
             prober::reset_identity_rejections();
             if saved.is_empty() {
-                if upstream_h2_pool && options.endpoint_discovery == EndpointDiscovery::CleanOnly {
-                    return Err(AetherError::Other("no saved clean HTTP/2 addresses".into()));
-                }
                 crate::ffi::record_log(
                     "Clean HTTP/2 list is empty. Starting the HTTP/2 scan.",
                 );
@@ -2856,7 +2852,7 @@ async fn run_masque(
                     &mut identity,
                     options,
                     &saved_peers,
-                    options.endpoint_discovery != EndpointDiscovery::CleanOnly,
+                    true,
                     &HashSet::new(),
                 )
                 .await
@@ -2868,13 +2864,6 @@ async fn run_masque(
                         }
                     }
                 }
-            } else if options.endpoint_discovery == EndpointDiscovery::CleanOnly {
-                crate::ffi::record_log(
-                    "Every saved address failed. Scan was not started because the mode is saved-only.",
-                );
-                return Err(AetherError::Other(
-                    "saved clean IPs did not answer".into(),
-                ));
             } else {
                 if upstream_h2_pool || options.deep_scan_continuation {
                     excluded_h2.extend(saved.iter().copied());
@@ -3160,7 +3149,7 @@ async fn run_masque(
                                 &mut identity,
                                 options,
                                 &retry_peers,
-                                options.endpoint_discovery != EndpointDiscovery::CleanOnly,
+                                true,
                                 &excluded_h2,
                             )
                             .await
@@ -3643,9 +3632,9 @@ fn h2_carrier_peers(
 ) -> Vec<SocketAddr> {
     let assigned = assigned_masque_peer(outer_identity)
         .map(|peer| SocketAddr::new(peer.ip(), consts::QUIC_PORT));
-    let generated = (options.endpoint_discovery != EndpointDiscovery::CleanOnly)
-        .then(|| prober::masque_scan_peers(options.scan_mode, &[consts::QUIC_PORT], family));
-    let include_assigned = options.endpoint_discovery != EndpointDiscovery::CleanOnly;
+    let generated =
+        Some(prober::masque_scan_peers(options.scan_mode, &[consts::QUIC_PORT], family));
+    let include_assigned = true;
     unique_scan_peers(
         clean_carriers
             .iter()
@@ -5632,6 +5621,9 @@ mod tests {
         assert_eq!(options.masque_profile(), "firewall");
         assert!(options.forced_peer.is_none());
         assert_eq!(options.endpoint_discovery, EndpointDiscovery::Cache);
+        // Removed saved-IPs-only values migrate to saved-first + scan.
+        assert_eq!(EndpointDiscovery::parse("clean"), EndpointDiscovery::Cache);
+        assert_eq!(EndpointDiscovery::parse("saved"), EndpointDiscovery::Cache);
     }
 
     #[test]

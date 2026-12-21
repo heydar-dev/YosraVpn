@@ -267,8 +267,8 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             PowCoreConfig.CHOICE_MASQUE_H2,
             homeLtr("MASQUE · HTTP/2"),
             homeText(
-                "Only the carrier is fixed. IP type, fragment and saved IPs stay in their own settings.",
-                "فقط حامل ثابت می‌شود؛ نوع IP، تکه‌کردن و آی‌پی ذخیره‌شده در تنظیمات خودشان می‌مانند.",
+                "Only the carrier is fixed. IP type and fragment stay in their own settings; saved IPs are tried first, then the scan continues.",
+                "فقط حامل ثابت می‌شود؛ نوع IP و تکه‌کردن در تنظیمات خودشان می‌مانند و اول آی‌پی‌های ذخیره‌شده امتحان می‌شوند، بعد اسکن ادامه پیدا می‌کند.",
             ), icon = Icons.Outlined.SettingsEthernet,
         ),
         PowMenuChoice(

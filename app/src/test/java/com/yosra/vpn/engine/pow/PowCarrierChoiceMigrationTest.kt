@@ -34,9 +34,12 @@ class PowCarrierChoiceMigrationTest {
         val split = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2_SPLIT).validated()
         assertEquals(PowEngineSettings.H2_FRAG_ON, split.h2FragmentMode)
         assertEquals("v4", split.masqueIpVersion)
+        // Saved-IPs-only was removed: the old recipe becomes plain
+        // MASQUE H2 (saved IPs first, then the scan continues).
         val saved = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2_SAVED).validated()
-        assertTrue(saved.savedIpsOnly)
-        assertTrue(PowCoreConfig.outerPlan(saved).savedIpsOnly)
+        assertEquals(PowCoreConfig.CHOICE_MASQUE_H2, saved.carrierChoice)
+        assertEquals(PowCoreConfig.RECIPE_MASQUE_H2, saved.linkRecipe)
+        assertEquals("MASQUE HTTP/2", PowCoreConfig.outerPlan(saved).summary)
         val warpV6 = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_WARP_V6).validated()
         assertEquals("v6", warpV6.masqueIpVersion)
         assertEquals("v6", PowCoreConfig.outerPlan(warpV6).ipFor("wireguard"))

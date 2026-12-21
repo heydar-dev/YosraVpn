@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,7 +15,7 @@ import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.ui.theme.YosraColors
 
 /**
- * Carrier flip + saved-IPs + idle bridge check, shown under the
+ * Carrier flip + idle bridge check, shown under the
  * protocol/carrier choice. The flip switch only exists in Auto carrier:
  * a manual pin must never be overridden by flipping. Applies from the
  * next connection. Rows use the shared [PowSwitchRow] so their icon
@@ -43,22 +42,6 @@ internal fun PowCarrierSettingsPanel() {
                 accent = accent,
                 onCheckedChange = {
                     store.save(store.snapshot().copy(carrierFlipEnabled = it))
-                },
-            )
-            PowRowDivider()
-        }
-        if (settings.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H2) {
-            PowSwitchRow(
-                icon = Icons.Outlined.History,
-                title = homeText("Saved IPs only", "فقط آی‌پی‌های ذخیره‌شده"),
-                subtitle = homeText(
-                    "Use saved clean addresses only, no scan. Applies next connection.",
-                    "فقط آی‌پی‌های تمیز ذخیره‌شده، بدون اسکن. از اتصال بعدی.",
-                ),
-                checked = settings.savedIpsOnly,
-                accent = accent,
-                onCheckedChange = {
-                    store.save(store.snapshot().copy(savedIpsOnly = it))
                 },
             )
             PowRowDivider()

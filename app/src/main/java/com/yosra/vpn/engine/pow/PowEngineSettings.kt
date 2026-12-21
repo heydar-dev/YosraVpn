@@ -19,8 +19,6 @@ data class PowEngineSettings(
      * validated() derives it from the legacy [linkRecipe].
      */
     val carrierChoice: String = "",
-    /** MASQUE H2 only: saved clean addresses only, no scan (old saved recipe). */
-    val savedIpsOnly: Boolean = false,
     val chainPsiphon: Boolean = true,
     /**
      * EoW (Exit over WARP) exit choice: chain = Psiphon over WARP (default),
@@ -166,14 +164,15 @@ data class PowEngineSettings(
         // Separate carrier choice: migrate the legacy bundled recipe once.
         // Its other parts return to their own settings: IP family to
         // masqueIpVersion (only if still auto), split hello to
-        // h2FragmentMode=on (only if still auto), saved IPs to savedIpsOnly.
+        // h2FragmentMode=on (only if still auto). The old saved-IPs-only
+        // recipe simply becomes plain MASQUE H2: saved IPs are always
+        // tried first and the scan then continues to other addresses.
         val rawChoice = carrierChoice.trim().lowercase()
         val migrating = rawChoice !in PowCoreConfig.CARRIER_CHOICES
         var migratedIp = masqueIpVersion.trim().lowercase()
             .let { if (it in MASQUE_IP_CHOICES) it else MASQUE_IP_AUTO }
         var migratedFrag = h2FragmentMode.trim().lowercase()
             .let { if (it in H2_FRAG_CHOICES) it else H2_FRAG_AUTO }
-        var migratedSaved = savedIpsOnly
         var choice = if (!migrating) rawChoice else when (recipeNorm) {
             PowCoreConfig.RECIPE_AUTO -> PowCoreConfig.CHOICE_AUTO
             PowCoreConfig.RECIPE_MASQUE_H2 -> PowCoreConfig.CHOICE_MASQUE_H2
@@ -185,10 +184,7 @@ data class PowEngineSettings(
                 if (migratedIp == MASQUE_IP_AUTO) migratedIp = "v4"
                 PowCoreConfig.CHOICE_MASQUE_H2
             }
-            PowCoreConfig.RECIPE_MASQUE_H2_SAVED -> {
-                migratedSaved = true
-                PowCoreConfig.CHOICE_MASQUE_H2
-            }
+            PowCoreConfig.RECIPE_MASQUE_H2_SAVED -> PowCoreConfig.CHOICE_MASQUE_H2
             PowCoreConfig.RECIPE_WARP_V6 -> {
                 if (migratedIp == MASQUE_IP_AUTO) migratedIp = "v6"
                 PowCoreConfig.CHOICE_WIREGUARD
@@ -216,7 +212,6 @@ data class PowEngineSettings(
         if (legacyPin) {
             choice = if (carrier == CARRIER_H3) PowCoreConfig.CHOICE_MASQUE_H3 else PowCoreConfig.CHOICE_MASQUE_H2
         }
-        if (choice != PowCoreConfig.CHOICE_MASQUE_H2) migratedSaved = false
         // Keep the legacy recipe in sync for code paths that still read it.
         val syncedRecipe = when (choice) {
             PowCoreConfig.CHOICE_AUTO -> PowCoreConfig.RECIPE_AUTO
@@ -227,10 +222,10 @@ data class PowEngineSettings(
                 if (migratedIp == "v6") PowCoreConfig.RECIPE_WARP_V6 else PowCoreConfig.RECIPE_WARP_ANY
             PowCoreConfig.CHOICE_WOW ->
                 if (migratedIp == "v6") PowCoreConfig.RECIPE_WOW_V6 else PowCoreConfig.RECIPE_WOW_ANY
-            else -> when {
-                migratedSaved -> PowCoreConfig.RECIPE_MASQUE_H2_SAVED
-                migratedFrag == H2_FRAG_ON -> PowCoreConfig.RECIPE_MASQUE_H2_SPLIT
-                else -> PowCoreConfig.RECIPE_MASQUE_H2
+            else -> if (migratedFrag == H2_FRAG_ON) {
+                PowCoreConfig.RECIPE_MASQUE_H2_SPLIT
+            } else {
+                PowCoreConfig.RECIPE_MASQUE_H2
             }
         }
         val syncedOuter = when (choice) {
@@ -247,7 +242,6 @@ data class PowEngineSettings(
             scanMode = PowCoreConfig.normalizeScanMode(scanMode),
             linkRecipe = syncedRecipe,
             carrierChoice = choice,
-            savedIpsOnly = migratedSaved,
             keyFetch = if (fetch in PowCoreConfig.KEY_FETCHES) fetch else PowCoreConfig.KEY_AUTO,
             h2Obfuscation = h2Obfuscation.trim().lowercase().let { if (it in H2_OBFS_CHOICES) it else H2_OBFS_UNCHANGED },
             exitMode = exitMode.trim().lowercase().let { if (it in EXIT_MODES) it else EXIT_CHAIN },

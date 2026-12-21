@@ -838,7 +838,6 @@ object SettingsBackup {
             linkRecipe = bag.choice("${p}link_recipe", current.linkRecipe, d.linkRecipe, PowCoreConfig.RECIPES),
             // Old backups have no carrier_choice: blank re-derives it from link_recipe.
             carrierChoice = bag.choice("${p}carrier_choice", "", "", PowCoreConfig.CARRIER_CHOICES),
-            savedIpsOnly = bag.bool("${p}saved_ips_only", current.savedIpsOnly),
             chainPsiphon = current.chainPsiphon,
             exitMode = bag.choice("${p}exit_mode", current.exitMode, d.exitMode, PowEngineSettings.EXIT_MODES),
             riseupCountry = bag.country("${p}riseup_country", current.riseupCountry, PowRegions::normalize),
@@ -1046,7 +1045,6 @@ object SettingsBackup {
         settings.putTyped("${p}optimized_mode", "bool", value.optimizedMode)
         settings.putTyped("${p}link_recipe", "string", value.linkRecipe)
         settings.putTyped("${p}carrier_choice", "string", value.carrierChoice)
-        settings.putTyped("${p}saved_ips_only", "bool", value.savedIpsOnly)
         settings.putTyped("${p}chain_psiphon", "bool", value.chainPsiphon)
         settings.putTyped("${p}exit_mode", "string", value.exitMode)
         settings.putTyped("${p}riseup_country", "string", value.riseupCountry)
