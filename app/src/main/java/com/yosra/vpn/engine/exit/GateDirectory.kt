@@ -37,9 +37,11 @@ internal object GateDirectory {
     fun loadCountries(ctx: Context) {
         val p = prefs(ctx)
         val cached = p.getStringSet("countries", emptySet()).orEmpty()
-        // Seed countries stay visible until a live directory replaces them;
-        // expiring the seed left the picker empty before the first connect.
-        countries.value = (cached + EowCountrySeed.codes(ctx, "vpngate", SEED_COUNTRIES)).distinct().sorted()
+        // Once a live directory has been fetched its country set is the
+        // truth; unioning the seed back in kept promising countries the
+        // directory no longer lists (India, 21 Dec 2026). The seed is
+        // only the pre-first-refresh fallback so the picker is not empty.
+        countries.value = gateCountryList(cached, EowCountrySeed.codes(ctx, "vpngate", SEED_COUNTRIES))
     }
 
     /** Refresh the country list straight from the live VPN Gate directory. */
@@ -325,7 +327,7 @@ internal object GateDirectory {
         }.distinctBy { it.id }.toList()
     }
 
-    private val SEED_COUNTRIES = listOf("in", "jp", "kr", "ro", "ru", "th", "us", "vn")
+    private val SEED_COUNTRIES = listOf("hk", "hr", "jp", "kr", "ru", "th", "us", "vn")
 }
 
 /**
@@ -336,6 +338,11 @@ internal object GateDirectory {
  */
 internal fun normalizeGateCountry(country: String): String =
     country.trim().lowercase(java.util.Locale.US).let { if (it == "uk") "gb" else it }
+
+/** Live directory countries win; the bundled seed is pre-refresh only. */
+internal fun gateCountryList(cached: Set<String>, seed: List<String>): List<String> =
+    (if (cached.isNotEmpty()) cached else seed.toSet()).map { normalizeGateCountry(it) }
+        .filter { it.length == 2 }.distinct().sorted()
 
 /** Strict-country filter: blank means automatic, anything else matches only itself. */
 internal fun gateRowsForCountry(rows: List<GateRelay>, country: String): List<GateRelay> {

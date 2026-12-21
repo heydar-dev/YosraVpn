@@ -39,6 +39,13 @@ class GateRelayOrderTest {
         }
     }
 
+    @Test fun liveCountriesReplaceSeedInsteadOfUnioning() {
+        val live = setOf("hk", "hr", "jp", "kr", "ru", "th", "us", "vn")
+        val seed = listOf("in", "jp", "kr", "ro", "ru", "th", "us", "vn")
+        assertEquals(live.sorted(), gateCountryList(live, seed))
+        assertEquals(seed.sorted(), gateCountryList(emptySet(), seed))
+    }
+
     @Test fun noRelayMessageNamesTheCheckedSourceAndStrictness() {
         val message = gateNoRelayMessage(
             "gb",

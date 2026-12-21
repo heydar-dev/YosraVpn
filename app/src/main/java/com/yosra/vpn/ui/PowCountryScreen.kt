@@ -95,7 +95,10 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
     val gateCodes = exitCountries(gateProvider)
     val allCodes = remember(settings, gateCodes) {
         if (settings.usesGateExit) {
-            (gateCodes + listOfNotNull(selectedCode.takeIf { it.isNotEmpty() })).distinct()
+            // Never re-add a stale selected country the live directory
+            // no longer lists; it stays selected (strict) but unlisted
+            // until the user picks an available country or Auto.
+            gateCodes
         } else {
             PowRegions.options(store.availableRegions())
         }

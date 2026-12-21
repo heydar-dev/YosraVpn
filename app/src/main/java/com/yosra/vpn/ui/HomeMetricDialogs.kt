@@ -668,7 +668,9 @@ internal fun HomePowCountryDialog(
     val available = if (gateExit) exitCountries(provider)
         else PowRegions.options(com.yosra.vpn.engine.pow.PowEngineStore.get(ctx).availableRegions())
     val codes = remember(current, gateExit, available) {
-        val extra = current.takeIf { it.isNotEmpty() && it !in available }
+        // Gate exits: a stale selected country the live directory no
+        // longer lists must not be re-added as if available.
+        val extra = current.takeIf { !gateExit && it.isNotEmpty() && it !in available }
         listOf(PowRegions.AUTOMATIC) + available + listOfNotNull(extra)
     }
     val firstRowFocus = remember { FocusRequester() }
