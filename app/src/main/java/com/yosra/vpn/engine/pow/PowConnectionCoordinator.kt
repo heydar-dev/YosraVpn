@@ -1655,7 +1655,7 @@ class PowConnectionCoordinator(
         var bestPeer = initial
         var bestSample = baseline
         var livePeer: String? = initial
-        for candidate in candidates) {
+        for (candidate in candidates) {
             coroutineContext.ensureActive()
             livePeer = null
             if (raiseOuterLeg(silent = true, forcedPeer = candidate, parallelOverride = false) == null) {
@@ -1680,7 +1680,7 @@ class PowConnectionCoordinator(
         val parallelFinal = currentSettings.parallelMasqueCarriers
         if (livePeer != bestPeer || parallelFinal) {
             var restored = false
-            for peer in listOf(bestPeer, initial).distinct()) {
+            for (peer in listOf(bestPeer, initial).distinct()) {
                 if (raiseOuterLeg(silent = true, forcedPeer = peer, parallelOverride = parallelFinal) != null) {
                     bestPeer = peer
                     restored = true
