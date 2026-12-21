@@ -10,7 +10,10 @@ internal object PowTunRelayConfig {
     const val FAKE_MASK = "255.192.0.0"
     // Isolated to PoW — does not affect TorTunRelayConfig (its own yaml is untouched).
     const val CONNECT_TIMEOUT_MS = 2_000
-    const val TCP_BUFFER_SIZE = 262_144
+    // 1 MiB per flow: at the ~620 ms path baseline measured on MCI
+    // (21 Dec log) a 256 KiB buffer caps one download near 400 KB/s
+    // before loss; 1 MiB raises that ceiling above 1.6 MB/s.
+    const val TCP_BUFFER_SIZE = 1_048_576
     const val UDP_TIMEOUT_MS = 20_000
     // hev mapdns: LRU of name -> fake IP. The answer TTL is fixed at 1s inside
     // hev and is answered locally, so re-asks cost nothing; what matters is

@@ -2191,7 +2191,10 @@ async fn dial_masque_pass_from(
         };
     }
 
-    let conc = crate::sysprofile::cap_concurrency(8).clamp(1, candidates.len());
+    // 12, not 8: the known-gateway pass has 9 candidates, and at 8 the
+    // ninth waited for a whole second 5 s verify wave (21 Dec MCI log:
+    // 10 s wasted before the scan found a gateway in 1.2 s).
+    let conc = crate::sysprofile::cap_concurrency(12).clamp(1, candidates.len());
     let mut in_flight = futures::stream::FuturesUnordered::new();
     let mut next = 0usize;
 

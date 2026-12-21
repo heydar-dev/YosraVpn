@@ -423,7 +423,7 @@ class PowTunRelayConfigTest {
         assertEquals("off", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "masque", h2Plan))
         assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "wireguard", h2Plan))
         assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(), "masque", h2Plan))
-        assertTrue(yaml.contains("tcp-buffer-size: 262144"))
+        assertTrue(yaml.contains("tcp-buffer-size: 1048576"))
         assertTrue(yaml.contains("task-stack-size: 262144"))
         assertTrue(yaml.contains("connect-timeout: 2000"))
         assertTrue(yaml.contains("port: ${PowCoreConfig.SOCKS_PORT}"))
