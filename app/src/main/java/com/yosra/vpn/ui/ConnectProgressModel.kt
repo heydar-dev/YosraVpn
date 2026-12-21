@@ -55,7 +55,7 @@ object ConnectProgressModel {
             val detail = (stages.lastOrNull { it.state == TorFlowState.FAILED }
                 ?: stages.lastOrNull { it.state == TorFlowState.RUNNING }
                 ?: stages.lastOrNull { it.state == TorFlowState.DONE })?.detail.orEmpty()
-            MiniStep(g.key, g.english, g.persian, state, detail)
+            MiniStep(g.key, g.english, g.persian, state, ConciseStepCopy.shortenDetail(detail))
         }
         // Partial group (some done, rest pending) counts as done once a later group has started.
         val lastStarted = raw.indexOfLast { it.state != MiniStepState.PENDING && it.state != MiniStepState.SKIPPED }
@@ -102,7 +102,10 @@ object ConnectProgressModel {
             AutoStageState.FAILED -> MiniStepState.FAILED
             AutoStageState.SKIPPED -> MiniStepState.SKIPPED
         }
-        MiniStep(stage.key, stage.english, stage.persian, state, snap.details[stage].orEmpty())
+        MiniStep(
+            stage.key, stage.english, stage.persian, state,
+            ConciseStepCopy.shortenDetail(snap.details[stage].orEmpty()),
+        )
     }
 
     /** Index of the step the card highlights. */

@@ -126,6 +126,10 @@ pub struct StartOptions {
     /// Auto carrier (H3 first, H2 fallback). A manual H3 pin keeps the
     /// scan on H3; Auto may use the clean-edge/H2 fallback stages.
     pub masque_auto_carrier: bool,
+    /// STUN opener before the MASQUE H3 handshake: two ICE-check-shaped
+    /// STUN binding requests from the QUIC socket to the gateway peer.
+    /// Default OFF; only the user's explicit setting turns it on.
+    pub masque_stun_opener: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +262,7 @@ impl StartOptions {
             ip_scan_strict: false,
             deep_scan_continuation: true,
             masque_auto_carrier: false,
+            masque_stun_opener: false,
         }
     }
 
@@ -341,6 +346,11 @@ pub async fn run_cli() -> Result<()> {
     // into the options so apply_runtime_options writes back the same values
     // instead of clobbering them with defaults.
     options.masque_data_check = std::env::var_os("AETHER_MASQUE_NO_DATA_CHECK").is_none();
+    // CLI: the STUN opener the Android FFI gets as JSON (default off).
+    options.masque_stun_opener = matches!(
+        std::env::var("AETHER_MASQUE_STUN_OPENER").ok().as_deref().map(str::trim),
+        Some("1" | "true" | "yes" | "on")
+    );
     let env_secs = |key: &str, default: u64| {
         std::env::var(key)
             .ok()
@@ -519,6 +529,14 @@ pub fn apply_runtime_options(options: &StartOptions) {
         "AETHER_MASQUE_H2_KEEPALIVE_SECS",
         options.h2_keepalive_secs.clamp(3, 120).to_string(),
     );
+    // STUN opener: stun_opener.rs reads this at every H3 dial (scan probe,
+    // real connection, migration, idle resend). Written on every start so a
+    // previous session's on-value can never leak into an off session.
+    if options.masque_stun_opener {
+        std::env::set_var("AETHER_MASQUE_STUN_OPENER", "1");
+    } else {
+        std::env::remove_var("AETHER_MASQUE_STUN_OPENER");
+    }
     std::env::set_var(
         "AETHER_MASQUE_H2_KEEPALIVE_TIMEOUT_SECS",
         options.h2_keepalive_timeout_secs.clamp(3, 120).to_string(),
@@ -1495,7 +1513,7 @@ fn pow_h2_snis(raw: &str) -> Result<Vec<String>> {
         .filter(|token| !token.is_empty())
         .collect();
     if tokens.len() == 1 && tokens[0] == "auto" {
-        return Ok(["chatgpt.com", "cdnjs.cloudflare.com", POW_H2_SERVICE_SNI]
+        return Ok(["www.chess.com", "chatgpt.com", "cdnjs.cloudflare.com", POW_H2_SERVICE_SNI]
             .map(str::to_owned)
             .into());
     }
@@ -5532,7 +5550,7 @@ mod tests {
     fn pow_h2_auto_uses_alternatives_and_validates_manual_names() {
         assert_eq!(
             pow_h2_snis("auto").unwrap(),
-            ["chatgpt.com", "cdnjs.cloudflare.com", "consumer-masque.cloudflareclient.com"]
+            ["www.chess.com", "chatgpt.com", "cdnjs.cloudflare.com", "consumer-masque.cloudflareclient.com"]
         );
         assert_eq!(pow_h2_snis(" CDNJS.Cloudflare.COM. ").unwrap(), ["cdnjs.cloudflare.com"]);
         for invalid in ["", "*.example.com", "192.0.2.1", "https://example.com", "bad..example.com", "bad\\.example.com", "-bad.example.com"] {

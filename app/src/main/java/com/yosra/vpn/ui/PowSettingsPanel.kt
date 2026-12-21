@@ -34,6 +34,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material.icons.outlined.PhoneIphone
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SettingsEthernet
@@ -127,11 +143,11 @@ internal data class PowMenuChoice(val id: String, val title: String, val hint: S
 
 /** One radius everywhere on this screen; pills are capsules. */
 internal val PowShape = RoundedCornerShape(12.dp)
-internal val PowTileShape = RoundedCornerShape(10.dp)
+internal val PowTileShape = RoundedCornerShape(9.dp)
 internal val PowPad = 12.dp
 internal val PowGap = 10.dp
-internal val PowHintSize = 12.sp
-internal val PowHintLine = 17.sp
+internal val PowHintSize = 13.sp
+internal val PowHintLine = 19.sp
 internal val PowBorder = Color.White.copy(alpha = 0.08f)
 internal val PowSheetColor get() = YosraColors.SurfaceOverride.orDefault(Color(0xFF101C29))
 internal val PowCardBrush get() = ToolCardBrush
@@ -245,7 +261,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "MASQUE HTTP/3 (the fastest mode) is tried first; HTTP/2 is used only if HTTP/3 fails or carries nothing.",
                 "اول MASQUE HTTP/3 (سریع‌ترین حالت) امتحان می‌شود؛ HTTP/2 فقط وقتی به کار می‌رود که HTTP/3 وصل نشود یا داده رد نکند.",
-            ),
+            ), icon = Icons.Outlined.Radar,
         ),
         PowMenuChoice(
             PowCoreConfig.CHOICE_MASQUE_H2,
@@ -253,12 +269,12 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Only the carrier is fixed. IP type, fragment and saved IPs stay in their own settings.",
                 "فقط حامل ثابت می‌شود؛ نوع IP، تکه‌کردن و آی‌پی ذخیره‌شده در تنظیمات خودشان می‌مانند.",
-            ),
+            ), icon = Icons.Outlined.SettingsEthernet,
         ),
         PowMenuChoice(
             PowCoreConfig.CHOICE_MASQUE_H3,
             homeLtr("MASQUE · HTTP/3"),
-            homeText("MASQUE over QUIC/UDP only.", "فقط MASQUE روی QUIC/UDP."),
+            homeText("MASQUE over QUIC/UDP only.", "فقط MASQUE روی QUIC/UDP."), icon = Icons.Outlined.Bolt,
         ),
         PowMenuChoice(
             PowCoreConfig.CHOICE_MASQUE_H3_OVER_H2,
@@ -266,7 +282,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "A new MASQUE connection method for HTTP/3.",
                 "روش جدید MASQUE برای اتصال HTTP/3.",
-            ),
+            ), icon = Icons.AutoMirrored.Outlined.AltRoute,
         ),
         PowMenuChoice(
             PowCoreConfig.CHOICE_WIREGUARD,
@@ -274,7 +290,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Plain WireGuard WARP. IP type comes from the IP setting below.",
                 "WARP با WireGuard ساده؛ نوع IP از تنظیم IP پایین می‌آید.",
-            ),
+            ), icon = Icons.Outlined.Shield,
         ),
         PowMenuChoice(
             PowCoreConfig.CHOICE_WOW,
@@ -282,24 +298,24 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "WARP inside WARP. IP type comes from the IP setting below.",
                 "WARP داخل WARP؛ نوع IP از تنظیم IP پایین می‌آید.",
-            ),
+            ), icon = Icons.Outlined.Layers,
         ),
     )
     val scans = listOf(
         PowMenuChoice(
             PowCoreConfig.SCAN_TURBO,
             homeText("Fast", "سریع"),
-            homeText("Short scan, quickest connect.", "اسکن کوتاه و اتصال سریع‌تر."),
+            homeText("Short scan, quickest connect.", "اسکن کوتاه و اتصال سریع‌تر."), icon = Icons.Outlined.Bolt,
         ),
         PowMenuChoice(
             PowCoreConfig.SCAN_BALANCED,
             homeText("Balanced", "متعادل"),
-            homeText("A balance of speed and coverage.", "تعادل بین سرعت و تعداد آی‌پی‌های بررسی‌شده."),
+            homeText("A balance of speed and coverage.", "تعادل بین سرعت و تعداد آی‌پی‌های بررسی‌شده."), icon = Icons.Outlined.Speed,
         ),
         PowMenuChoice(
             PowCoreConfig.SCAN_THOROUGH,
             homeText("Thorough", "دقیق"),
-            homeText("Checks more addresses, takes longer.", "آی‌پی‌های بیشتری بررسی می‌شود و زمان بیشتری می‌برد."),
+            homeText("Checks more addresses, takes longer.", "آی‌پی‌های بیشتری بررسی می‌شود و زمان بیشتری می‌برد."), icon = Icons.Outlined.Search,
         ),
     )
     val exits = listOf(
@@ -309,7 +325,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Default. Traffic goes through WARP, then exits via Psiphon. Works best with WireGuard or MASQUE HTTP/2.",
                 "پیش‌فرض. ترافیک از WARP وارد Psiphon می‌شود. با WireGuard یا MASQUE HTTP/2 بهتر کار می‌کند.",
-            ),
+            ), icon = Icons.AutoMirrored.Outlined.AltRoute,
         ),
         PowMenuChoice(
             PowEngineSettings.EXIT_RISEUP,
@@ -317,7 +333,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Traffic goes through WARP, then exits via a RiseupVPN gateway in the country below.",
                 "ترافیک از WARP وارد درگاه RiseupVPN در کشور پایین می‌شود و از آنجا خارج می‌شود.",
-            ),
+            ), icon = Icons.Outlined.Hub,
         ),
         PowMenuChoice(
             PowEngineSettings.EXIT_VPNGATE,
@@ -325,7 +341,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Traffic goes through WARP, then exits via a volunteer VPN Gate relay. Volunteer relays log connections.",
                 "ترافیک از WARP وارد سرور داوطلب VPN Gate می‌شود. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
-            ),
+            ), icon = Icons.Outlined.Public,
         ),
         PowMenuChoice(
             PowEngineSettings.EXIT_WARP,
@@ -333,7 +349,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Traffic exits straight through WARP. No exit service on top.",
                 "ترافیک مستقیم از WARP خارج می‌شود و هیچ سرویس خروجی روی آن نیست.",
-            ),
+            ), icon = Icons.Outlined.Shield,
         ),
         PowMenuChoice(
             PowEngineSettings.EXIT_PSIPHON,
@@ -341,7 +357,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Psiphon connects on its own; WARP is never started. Lighter on battery, harder through DPI.",
                 "Psiphon بدون WARP وصل می‌شود. مصرف باتری کمتر، ولی عبور از DPI سخت‌تر.",
-            ),
+            ), icon = Icons.Outlined.Route,
         ),
     )
     val fetches = listOf(
@@ -351,7 +367,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "First the three OOB methods, one at a time (disoob-byte0-ttl1, then oob-insni+5-ttl1, then oob-byte0-nottl). Only if all three fail: relay, ECH, split ClientHello and the current network together; the first ready route sends the request.",
                 "اول سه روش OOB یکی‌یکی امتحان می‌شود (disoob-byte0-ttl1، بعد oob-insni+5-ttl1، بعد oob-byte0-nottl). فقط اگر هر سه ناموفق باشند، رله، ECH، تکه‌کردن ClientHello و شبکه فعلی با هم امتحان می‌شوند و اولین مسیر آماده درخواست را می‌فرستد.",
-            ),
+            ), icon = Icons.Outlined.Radar,
         ),
         PowMenuChoice(
             PowCoreConfig.KEY_OOB,
@@ -359,7 +375,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Only the OOB desync (Android: oob-byte0-nottl first, then ttl1 variants; TLS 1.2 then 1.3). Winning method tried first next time. No relay, ECH or split hello.",
                 "فقط روش OOB، یکی‌یکی: disoob-byte0-ttl1، بعد oob-insni+5-ttl1، بعد oob-byte0-nottl (اول TLS 1.3، بعد TLS 1.2). روش برنده برای درخواست بعدی اول امتحان می‌شود. بدون رله، ECH یا تکه‌کردن ClientHello.",
-            ),
+            ), icon = Icons.Outlined.VisibilityOff,
         ),
         PowMenuChoice(
             PowCoreConfig.KEY_ECH,
@@ -367,7 +383,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Only ECH on a clean Cloudflare edge. No split hello and no direct route.",
                 "فقط ECH روی آی‌پی تمیز Cloudflare؛ بدون تکه‌کردن ClientHello و بدون مسیر مستقیم.",
-            ),
+            ), icon = Icons.Outlined.Lock,
         ),
         PowMenuChoice(
             PowCoreConfig.KEY_FRAGMENT,
@@ -375,7 +391,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Only split ClientHello on a clean Cloudflare edge. No ECH and no direct route.",
                 "فقط ClientHello تکه‌تکه روی آی‌پی تمیز Cloudflare؛ بدون ECH و بدون مسیر مستقیم.",
-            ),
+            ), icon = Icons.Outlined.ContentCut,
         ),
         PowMenuChoice(
             PowCoreConfig.KEY_EXTERNAL,
@@ -383,7 +399,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeText(
                 "Uses this network as-is (or another VPN you already turned on). No edge probe.",
                 "از همین شبکه (یا VPN دیگری که روشن کرده‌ای) مستقیم می‌رود؛ آی‌پی تمیز اسکن نمی‌شود.",
-            ),
+            ), icon = Icons.Outlined.Wifi,
         ),
     )
     val usesCleanH2 = settings.carrierChoice in setOf(
@@ -425,6 +441,18 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                 )
                 PowRowDivider()
                 PowCarrierSettingsPanel()
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.Call,
+                    title = homeText("STUN opener", "بازکننده STUN"),
+                    subtitle = homeText(
+                        "Before MASQUE HTTP/3, send a short call-like UDP (STUN) opener so the path looks like a voice call. Off by default; applies next connection.",
+                        "قبل از MASQUE HTTP/3 یک بازکنندهٔ کوتاه UDP شبیه تماس (STUN) می‌فرستد تا مسیر شبیه تماس صوتی دیده شود. پیش‌فرض خاموش است؛ از اتصال بعدی اعمال می‌شود.",
+                    ),
+                    checked = settings.masqueStunOpener,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(masqueStunOpener = it)) },
+                )
                 PowRowDivider()
                 PowPickerRow(
                     icon = Icons.Outlined.Radar,
@@ -482,7 +510,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                                 "هنگام اتصال. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
                             ),
                             choices = PowEngineSettings.GATE_CACHE_CHOICES.map {
-                                PowMenuChoice(it.toString(), homeText("$it h", "$it ساعت"))
+                                PowMenuChoice(it.toString(), homeText("$it h", "$it ساعت"), icon = Icons.Outlined.Refresh)
                             },
                             selectedId = settings.gateCacheHours.toString(),
                             accent = accent,
@@ -537,77 +565,77 @@ private fun PowAdvancedCard(
         PowMenuChoice(
             PowEngineSettings.H2_OBFS_UNCHANGED,
             homeText("Unchanged", "بدون تغییر"),
-            homeText("Same obfuscation as other methods.", "همان مبهم‌سازی بقیه روش‌ها."),
+            homeText("Same obfuscation as other methods.", "همان مبهم‌سازی بقیه روش‌ها."), icon = Icons.Outlined.Tune,
         ),
         PowMenuChoice(
             "light",
             homeText("Light", "سبک"),
-            homeText("Less overhead; HTTP/2 already hides in TLS.", "سربار کمتر؛ HTTP/2 خودش داخل TLS پنهان است."),
+            homeText("Less overhead; HTTP/2 already hides in TLS.", "سربار کمتر؛ HTTP/2 خودش داخل TLS پنهان است."), icon = Icons.Outlined.Bolt,
         ),
         PowMenuChoice(
             "off",
             homeText("Off", "خاموش"),
-            homeText("Fastest, least CPU. Use if the link is stable.", "سریع‌ترین و کم‌مصرف‌ترین؛ اگر اتصال پایدار است."),
+            homeText("Fastest, least CPU. Use if the link is stable.", "سریع‌ترین و کم‌مصرف‌ترین؛ اگر اتصال پایدار است."), icon = Icons.Outlined.Block,
         ),
     )
     val fragments = listOf(
         PowMenuChoice(
             PowEngineSettings.H2_FRAG_AUTO,
             homeText("Auto", "خودکار"),
-            homeText("Turns on by itself when DPI is suspected.", "اگه DPI حس بشه خودش روشن می‌شه."),
+            homeText("Turns on by itself when DPI is suspected.", "اگه DPI حس بشه خودش روشن می‌شه."), icon = Icons.Outlined.Radar,
         ),
         PowMenuChoice(
             PowEngineSettings.H2_FRAG_ON,
             homeText("On", "روشن"),
-            homeText("Always split the ClientHello. A bit slower.", "همیشه ClientHello تکه می‌شه. کمی کندتر."),
+            homeText("Always split the ClientHello. A bit slower.", "همیشه ClientHello تکه می‌شه. کمی کندتر."), icon = Icons.Outlined.ContentCut,
         ),
         PowMenuChoice(
             PowEngineSettings.H2_FRAG_OFF,
             homeText("Off", "خاموش"),
-            homeText("Never split. Fastest.", "هیچ‌وقت تکه نمی‌شه. سریع‌ترین."),
+            homeText("Never split. Fastest.", "هیچ‌وقت تکه نمی‌شه. سریع‌ترین."), icon = Icons.Outlined.Block,
         ),
     )
     val fingerprints = listOf(
         PowMenuChoice(
             PowEngineSettings.H2_FP_DEFAULT,
             homeText("Default", "پیش‌فرض"),
-            homeText("The one it always used", "همونی که تا حالا بود"),
+            homeText("The one it always used", "همونی که تا حالا بود"), icon = Icons.Outlined.Fingerprint,
         ),
-        PowMenuChoice("chrome", homeText("Chrome", "کروم"), homeText("Looks like Chrome", "شبیه مرورگر کروم")),
-        PowMenuChoice("firefox", homeText("Firefox", "فایرفاکس"), homeText("Looks like Firefox", "شبیه مرورگر فایرفاکس")),
-        PowMenuChoice("safari", homeText("Safari / iPhone", "سافاری / آیفون"), homeText("Looks like an iPhone", "شبیه گوشی آیفون")),
-        PowMenuChoice("android", homeText("Android", "اندروید"), homeText("Looks like an Android app", "شبیه برنامه‌های اندروید")),
-        PowMenuChoice("random", homeText("Random", "تصادفی"), homeText("Picks one each time", "هر بار خودش یکی رو برمی‌داره")),
+        PowMenuChoice("chrome", homeText("Chrome", "کروم"), homeText("Looks like Chrome", "شبیه مرورگر کروم"), icon = Icons.Outlined.Language),
+        PowMenuChoice("firefox", homeText("Firefox", "فایرفاکس"), homeText("Looks like Firefox", "شبیه مرورگر فایرفاکس"), icon = Icons.Outlined.Explore),
+        PowMenuChoice("safari", homeText("Safari / iPhone", "سافاری / آیفون"), homeText("Looks like an iPhone", "شبیه گوشی آیفون"), icon = Icons.Outlined.PhoneIphone),
+        PowMenuChoice("android", homeText("Android", "اندروید"), homeText("Looks like an Android app", "شبیه برنامه‌های اندروید"), icon = Icons.Outlined.PhoneAndroid),
+        PowMenuChoice("random", homeText("Random", "تصادفی"), homeText("Picks one each time", "هر بار خودش یکی رو برمی‌داره"), icon = Icons.Outlined.Shuffle),
     )
     val ipVersions = listOf(
         PowMenuChoice(
             PowEngineSettings.MASQUE_IP_AUTO,
             homeText("Auto", "خودکار"),
-            homeText("Same as before; the app decides", "مثل قبل، خود برنامه انتخاب می‌کنه"),
+            homeText("Same as before; the app decides", "مثل قبل، خود برنامه انتخاب می‌کنه"), icon = Icons.Outlined.Radar,
         ),
-        PowMenuChoice("v4", homeLtr("IPv4"), homeText("Regular addresses", "آدرس‌های معمولی")),
-        PowMenuChoice("v6", homeLtr("IPv6"), homeText("If your internet has no IPv6, it uses IPv4", "اگه اینترنتت IPv6 نداشت، با IPv4 وصل می‌شه")),
-        PowMenuChoice("both", homeText("Both", "هر دو"), homeText("Tries both", "هر دو رو امتحان می‌کنه")),
+        PowMenuChoice("v4", homeLtr("IPv4"), homeText("Regular addresses", "آدرس‌های معمولی"), icon = Icons.Outlined.Public),
+        PowMenuChoice("v6", homeLtr("IPv6"), homeText("If your internet has no IPv6, it uses IPv4", "اگه اینترنتت IPv6 نداشت، با IPv4 وصل می‌شه"), icon = Icons.Outlined.Dns),
+        PowMenuChoice("both", homeText("Both", "هر دو"), homeText("Tries both", "هر دو رو امتحان می‌کنه"), icon = Icons.Outlined.Hub),
     )
     val mtus = listOf(
-        PowMenuChoice("1280", homeLtr("1280"), homeText("Safest on every network.", "امن‌ترین روی همه شبکه‌ها.")),
-        PowMenuChoice("1350", homeLtr("1350"), homeText("Bigger packets, less overhead.", "بسته‌های بزرگ‌تر، سربار کمتر.")),
+        PowMenuChoice("1280", homeLtr("1280"), homeText("Safest on every network.", "امن‌ترین روی همه شبکه‌ها."), icon = Icons.Outlined.Shield),
+        PowMenuChoice("1350", homeLtr("1350"), homeText("Bigger packets, less overhead.", "بسته‌های بزرگ‌تر، سربار کمتر."), icon = Icons.Outlined.Speed),
         PowMenuChoice(
             PowEngineSettings.TUN_MTU_DEFAULT.toString(),
             homeLtr(PowEngineSettings.TUN_MTU_DEFAULT.toString()),
-            homeText("Default tunnel MTU.", "MTU پیش‌فرض تونل."),
+            homeText("Default tunnel MTU.", "MTU پیش‌فرض تونل."), icon = Icons.Outlined.Tune,
         ),
     ).let { list ->
         val id = settings.tunMtu.toString()
         if (list.none { it.id == id }) {
-            list + PowMenuChoice(id, homeLtr(id), homeText("Custom value", "مقدار دلخواه"))
+            list + PowMenuChoice(id, homeLtr(id), homeText("Custom value", "مقدار دلخواه"), icon = Icons.Outlined.Edit)
         } else {
             list
         }
     }
-    val validateSecs = PowEngineSettings.MASQUE_VALIDATE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "") }
-    val keepaliveSecs = PowEngineSettings.H2_KEEPALIVE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "") }
-    val keepaliveTimeoutSecs = PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "") }
+    val validateSecs = PowEngineSettings.MASQUE_VALIDATE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "", icon = Icons.Outlined.CheckCircle) }
+    val keepaliveSecs = PowEngineSettings.H2_KEEPALIVE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "", icon = Icons.Outlined.Sync) }
+    val keepaliveTimeoutSecs = PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "", icon = Icons.Outlined.Timer) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -618,26 +646,28 @@ private fun PowAdvancedCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .heightIn(min = 66.dp)
                 .clickable { expanded = !expanded }
-                .padding(horizontal = PowPad, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PowGap),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PowIconTile(Icons.Outlined.Tune, accent)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     homeText("Advanced settings", "تنظیمات پیشرفته"),
                     color = YosraColors.TextPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
+                    lineHeight = 22.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     homeText("HTTP/2, MTU, tunnels, logs", "HTTP/2، MTU، تونل، لاگ"),
                     color = YosraColors.TextSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -967,7 +997,7 @@ internal fun PowRowDivider() {
     HorizontalDivider(
         color = YosraColors.Divider.copy(alpha = 0.45f),
         thickness = 1.dp,
-        modifier = Modifier.padding(start = PowPad + 32.dp + PowGap, end = PowPad),
+        modifier = Modifier.padding(start = 58.dp, end = 14.dp),
     )
 }
 
@@ -976,8 +1006,7 @@ internal fun PowIconTile(icon: ImageVector, tint: Color) {
     Box(
         modifier = Modifier
             .size(32.dp)
-            .background(tint.copy(alpha = 0.12f), PowTileShape)
-            .border(1.dp, tint.copy(alpha = 0.18f), PowTileShape),
+            .background(tint.copy(alpha = 0.13f), PowTileShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
@@ -1035,19 +1064,20 @@ internal fun PowSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 60.dp)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(horizontal = PowPad, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(PowGap),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PowIconTile(icon, accent)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
                 color = YosraColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 22.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1055,7 +1085,8 @@ internal fun PowSwitchRow(
                 Text(
                     subtitle,
                     color = YosraColors.TextSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1085,26 +1116,28 @@ internal fun PowCountryNavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 60.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = PowPad, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(PowGap),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PowIconTile(Icons.Outlined.Public, accent)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 label,
                 color = YosraColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 22.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 subtitle,
                 color = YosraColors.TextSecondary,
-                fontSize = 11.5.sp,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1134,19 +1167,20 @@ internal fun PowPickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 60.dp)
             .clickable { open = true }
-            .padding(horizontal = PowPad, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(PowGap),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PowIconTile(icon, tileTint)
         if (subtitle.isNullOrBlank()) {
             Text(
                 label,
                 color = YosraColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 22.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -1156,15 +1190,17 @@ internal fun PowPickerRow(
                 Text(
                     label,
                     color = YosraColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 22.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     subtitle,
                     color = YosraColors.TextSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1202,18 +1238,19 @@ internal fun PowMtuPickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 60.dp)
             .clickable { open = true }
-            .padding(horizontal = PowPad, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(PowGap),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PowIconTile(icon, tileTint)
         Text(
             label,
             color = YosraColors.TextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 22.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -1312,15 +1349,13 @@ private fun PowMtuChoiceSheet(
                             .clickable(enabled = !scanning) {
                                 closeAfterSelect(choice.id)
                             }
-                            .padding(horizontal = PowPad, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(PowGap),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
+                        PowIconTile(
                             if (chosen) Icons.Outlined.CheckCircle else choice.icon ?: Icons.Outlined.RadioButtonUnchecked,
-                            contentDescription = null,
-                            tint = if (chosen) accent else YosraColors.TextSecondary.copy(alpha = 0.7f),
-                            modifier = Modifier.size(20.dp),
+                            if (chosen) accent else YosraColors.TextSecondary,
                         )
                         Column(
                             modifier = Modifier.weight(1f),
@@ -1329,8 +1364,9 @@ private fun PowMtuChoiceSheet(
                             Text(
                                 latinDigits(choice.title),
                                 color = if (chosen) accent else YosraColors.TextPrimary,
-                                fontSize = 14.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                lineHeight = 22.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1371,7 +1407,7 @@ private fun PowMtuChoiceSheet(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(PowGap),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (scanning) {
                         CircularProgressIndicator(
@@ -1414,14 +1450,15 @@ private fun PowMtuChoiceSheet(
                     Text(
                         latinDigits(scannedLabelPrefix + homeLtr(scannedMtu.toString())),
                         color = YosraColors.ConnectedGreen,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
+                        lineHeight = 22.sp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(PowShape)
                             .background(YosraColors.ConnectedGreen.copy(alpha = 0.10f))
                             .border(1.dp, YosraColors.ConnectedGreen.copy(alpha = 0.35f), PowShape)
-                            .padding(horizontal = PowPad, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
 
@@ -1487,15 +1524,13 @@ private fun PowChoiceRow(
             .background(if (chosen) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.03f))
             .border(1.dp, if (chosen) accent.copy(alpha = 0.55f) else PowBorder, PowShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = PowPad, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(PowGap),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
+        PowIconTile(
             if (chosen) Icons.Outlined.CheckCircle else choice.icon ?: Icons.Outlined.RadioButtonUnchecked,
-            contentDescription = null,
-            tint = if (chosen) accent else YosraColors.TextSecondary.copy(alpha = 0.7f),
-            modifier = Modifier.size(20.dp),
+            if (chosen) accent else YosraColors.TextSecondary,
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -1504,8 +1539,9 @@ private fun PowChoiceRow(
             Text(
                 latinDigits(choice.title),
                 color = if (chosen) accent else YosraColors.TextPrimary,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
+                lineHeight = 22.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1624,19 +1660,20 @@ internal fun PowExpandRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 66.dp)
             .clickable(onClick = onToggle)
-            .padding(horizontal = PowPad, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(PowGap),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PowIconTile(icon, tint)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
                 color = YosraColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 22.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1644,7 +1681,8 @@ internal fun PowExpandRow(
                 Text(
                     subtitle,
                     color = YosraColors.TextSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2167,10 +2205,11 @@ private fun PowCatalogRow(accent: Color, exitMode: String) {
                             else -> homeText("Psiphon servers", "سرورهای سایفون")
                         },
                         color = YosraColors.TextPrimary,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
+                        lineHeight = 22.sp,
                     )
-                    Text(subtitle, color = YosraColors.TextSecondary, fontSize = 12.sp)
+                    Text(subtitle, color = YosraColors.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
                 }
                 if (stats != null && step == null) Icon(if (details) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     null, Modifier.size(16.dp), tint = YosraColors.TextSecondary)

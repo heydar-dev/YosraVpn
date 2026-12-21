@@ -190,6 +190,9 @@ struct NativeStartOptions {
     /// HTTP/2 keepalive PONG wait, seconds. Missing = 20.
     #[serde(default = "default_keepalive_timeout_secs")]
     h2_keepalive_timeout_secs: u64,
+    /// STUN opener before the MASQUE H3 handshake. Missing = off.
+    #[serde(default)]
+    masque_stun_opener: Option<bool>,
 }
 
 fn default_validate_secs() -> u64 {
@@ -260,6 +263,7 @@ impl Default for NativeStartOptions {
             masque_validate_secs: default_validate_secs(),
             h2_keepalive_secs: default_keepalive_secs(),
             h2_keepalive_timeout_secs: default_keepalive_timeout_secs(),
+            masque_stun_opener: None,
         }
     }
 }
@@ -344,6 +348,7 @@ impl TryFrom<NativeStartOptions> for StartOptions {
         options.masque_validate_secs = value.masque_validate_secs.clamp(3, 60);
         options.h2_keepalive_secs = value.h2_keepalive_secs.clamp(3, 120);
         options.h2_keepalive_timeout_secs = value.h2_keepalive_timeout_secs.clamp(3, 120);
+        options.masque_stun_opener = value.masque_stun_opener.unwrap_or(false);
         options.http_proxy = match value.http_proxy.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(raw) => Some(parse_address("http_proxy", raw)?),
@@ -937,6 +942,8 @@ mod tests {
         assert!(!options.masque_auto_carrier);
         assert_eq!(options.tls_curve_preset, TlsCurvePreset::Chrome);
         assert!(options.wireguard_data_check);
+        // Missing key: the STUN opener stays off.
+        assert!(!options.masque_stun_opener);
     }
 
     #[test]
@@ -958,6 +965,12 @@ mod tests {
         assert_eq!(options.route_block.as_deref(), Some("ads.example"));
         assert_eq!(options.team.as_deref(), Some("acme"));
         assert!(options.gateway);
+
+        let opener = serde_json::from_str::<NativeStartOptions>(
+            r#"{"config_path":"aether.toml","masque_stun_opener":true}"#,
+        )
+        .unwrap();
+        assert!(StartOptions::try_from(opener).unwrap().masque_stun_opener);
     }
 
     #[test]

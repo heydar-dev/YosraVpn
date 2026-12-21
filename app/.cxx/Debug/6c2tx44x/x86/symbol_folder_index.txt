@@ -1,0 +1,1 @@
+/home/hatch/workspace/yosravpn/src/app/build/intermediates/cxx/Debug/6c2tx44x/obj/x86

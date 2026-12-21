@@ -198,8 +198,8 @@ internal fun ConnectProgressOverlay(
                 OverlayData(
                     steps,
                     homeText(
-                        PowStatusCopy.h3ScanStage(false, detail) ?: detail,
-                        PowStatusCopy.h3ScanStage(true, detail) ?: detail,
+                        PowStatusCopy.connectingHint(false, status.progressPercent, status.phase, detail, false),
+                        PowStatusCopy.connectingHint(true, status.progressPercent, status.phase, detail, false),
                     ),
                     0L,
                 )
@@ -209,7 +209,11 @@ internal fun ConnectProgressOverlay(
                 if (auto.active) {
                     val steps = ConnectProgressModel.autoSteps(auto)
                     val focused = steps.getOrNull(ConnectProgressModel.focusIndex(steps))?.detail.orEmpty()
-                    val detail = if (mode == OverlayMode.FAILED && auto.error.isNotBlank()) auto.error else focused
+                    val detail = if (mode == OverlayMode.FAILED && auto.error.isNotBlank()) {
+                        ConciseStepCopy.shortenDetail(auto.error, maxChars = 96)
+                    } else {
+                        focused
+                    }
                     OverlayData(steps, detail, auto.startedAt, bootstrapping = true)
                 } else {
                     OverlayData(emptyList(), "", 0L)

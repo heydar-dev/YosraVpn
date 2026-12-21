@@ -37,6 +37,7 @@ mod quic;
 mod relay;
 mod routing;
 mod socks;
+mod stun_opener;
 #[cfg(unix)]
 pub(crate) mod socks_upstream;
 /// Windows stub: the TUN-fd bridge is Unix-only by nature (AsyncFd, fcntl).

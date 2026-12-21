@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal object SniCatalog {
-    val initial = listOf(DEFAULT_MASQUE_SNI) + """
+    // www.chess.com first, mirroring the core's MASQUE H2 auto SNI order.
+    val initial = listOf("www.chess.com", DEFAULT_MASQUE_SNI) + """
         openlibrary.org
         www.hcaptcha.com
         dash.cloudflare.com

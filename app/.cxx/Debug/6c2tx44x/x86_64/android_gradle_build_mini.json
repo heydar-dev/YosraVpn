@@ -1,0 +1,35 @@
+{
+  "buildFiles": [
+    "/home/hatch/workspace/yosravpn/src/app/src/main/cpp/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/hatch/workspace/tools/android-sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/x86_64",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/hatch/workspace/tools/android-sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/x86_64",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "direct_jni::@6890427a1f51a3e7e1df": {
+      "artifactName": "direct_jni",
+      "abi": "x86_64",
+      "output": "/home/hatch/workspace/yosravpn/src/app/build/intermediates/cxx/Debug/6c2tx44x/obj/x86_64/libdirect_jni.so",
+      "runtimeFiles": [
+        "/home/hatch/workspace/yosravpn/src/app/src/main/jniLibs/x86_64/libDirect.so"
+      ]
+    },
+    "pow_jni::@6890427a1f51a3e7e1df": {
+      "artifactName": "pow_jni",
+      "abi": "x86_64",
+      "output": "/home/hatch/workspace/yosravpn/src/app/build/intermediates/cxx/Debug/6c2tx44x/obj/x86_64/libpow_jni.so",
+      "runtimeFiles": []
+    }
+  }
+}

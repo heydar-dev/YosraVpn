@@ -15,22 +15,19 @@ internal object TorStageCopy {
             val choice = m.groupValues[1]
             val fallback = m.groupValues[2]
             val count = m.groupValues[3]
-            val counts = m.groupValues[4]
             return if (fallback.isNotBlank()) {
-                "Transport $choice unavailable, using automatic · $count bridges · $counts" to
-                    "پل $choice در دسترس نیست؛ انتخاب خودکار · $count پل · $counts"
+                "Transport $choice unavailable, using automatic · $count bridges" to
+                    "پل $choice در دسترس نیست؛ انتخاب خودکار · $count پل"
             } else {
-                "Transport ${choiceLabel(choice, false)} · $count bridges · $counts" to
-                    "نوع پل: ${choiceLabel(choice, true)} · $count پل · $counts"
+                "Transport ${choiceLabel(choice, false)} · $count bridges" to
+                    "نوع پل: ${choiceLabel(choice, true)} · $count پل"
             }
         }
         // "71% · Loading relay descriptors · stall budget 120s"
         Regex("""(\d+)% · (.+?) · stall budget (\d+)s""").matchEntire(t)?.let { m ->
             val pct = m.groupValues[1]
             val phase = phase(m.groupValues[2])
-            val budget = m.groupValues[3]
-            return "$pct% · ${phase.first} · stall budget ${budget}s" to
-                "$pct٪ · ${phase.second} · مهلت سکون $budget ثانیه"
+            return "$pct% · ${phase.first}" to "$pct٪ · ${phase.second}"
         }
         Regex("""(\d+)% · (.+)""").matchEntire(t)?.let { m ->
             val phase = phase(m.groupValues[2])
@@ -47,24 +44,29 @@ internal object TorStageCopy {
         // Failure reasons keep the real transport name visible in both languages.
         Regex("""Tor stuck at (\d+)% after (\d+)s stall budget\. (.+) bridge is not completing the circuit\.""")
             .matchEntire(t)?.let { m ->
-                return t to "Tor در ${m.groupValues[1]}٪ بعد از مهلت سکون ${m.groupValues[2]} ثانیه گیر کرد؛ " +
+                return "Tor stuck at ${m.groupValues[1]}% · ${m.groupValues[3]} bridge" to
+                    "Tor در ${m.groupValues[1]}٪ بعد از مهلت سکون ${m.groupValues[2]} ثانیه گیر کرد؛ " +
                     "پل ${m.groupValues[3]} مدار را کامل نمی‌کند."
             }
         Regex("""Tor stuck at (\d+)%\. (.+) bridge is not completing the circuit\.""")
             .matchEntire(t)?.let { m ->
-                return t to "Tor در ${m.groupValues[1]}٪ گیر کرد؛ پل ${m.groupValues[2]} مدار را کامل نمی‌کند."
+                return "Tor stuck at ${m.groupValues[1]}% · ${m.groupValues[2]} bridge" to
+                    "Tor در ${m.groupValues[1]}٪ گیر کرد؛ پل ${m.groupValues[2]} مدار را کامل نمی‌کند."
             }
         Regex("""Tor bootstrap timed out at (\d+)% after (\d+)s \((.+), cap (\d+)s\)""")
             .matchEntire(t)?.let { m ->
-                return t to "مهلت اتصال اولیه Tor در ${m.groupValues[1]}٪ تمام شد " +
+                return "Tor bootstrap timed out at ${m.groupValues[1]}%" to
+                    "مهلت اتصال اولیه Tor در ${m.groupValues[1]}٪ تمام شد " +
                     "(${m.groupValues[3]}، سقف ${m.groupValues[4]} ثانیه)."
             }
         Regex("""Tor handshake not done in (\d+)s \((.+), stage timeout, at (\d+)%\)""")
             .matchEntire(t)?.let { m ->
-                return t to "دست‌دهی Tor با پل ${m.groupValues[2]} در ${m.groupValues[1]} ثانیه تمام نشد " +
+                return "Tor handshake timed out · ${m.groupValues[2]} · ${m.groupValues[3]}%" to
+                    "دست‌دهی Tor با پل ${m.groupValues[2]} در ${m.groupValues[1]} ثانیه تمام نشد " +
                     "(در ${m.groupValues[3]}٪)."
             }
-        return t to t
+        val short = ConciseStepCopy.shortenDetail(t, maxChars = 80)
+        return short to short
     }
 
     /** Tor bootstrap phase text from the daemon log line. */

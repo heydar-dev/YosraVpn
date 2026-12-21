@@ -389,7 +389,11 @@ private fun FlowNode(
                 val suffix = ""
                 Text(stage.id.title() + suffix, color = YosraColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = font)
                 Text(
-                    tech(stage.detail.takeIf { it.isNotBlank() } ?: stage.id.hint()),
+                    tech(
+                        stage.detail.takeIf { it.isNotBlank() }
+                            ?.let { ConciseStepCopy.shortenDetail(it) }
+                            ?.takeIf { it.isNotBlank() } ?: stage.id.hint(),
+                    ),
                     color = YosraColors.TextSecondary, fontSize = 11.sp, fontFamily = font, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -447,7 +451,11 @@ private fun FlowBranchCard(branch: XrayFlowBranch) {
                 tech("${branch.title} ✕  ·  ${clock(branch.at)}"),
                 color = YosraColors.ErrorRed, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = font,
             )
-            Text(tech(branch.reason), color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                tech(ConciseStepCopy.shortenDetail(branch.reason, maxChars = 96)),
+                color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
             Text(tech("↻ " + homeText("retry: ", "تلاش بعدی: ") + branch.retry), color = FlowRunning, fontSize = 10.5.sp, fontFamily = font)
         }
     }

@@ -7,12 +7,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -61,7 +67,7 @@ private data class SettingField(val key:String,val label:String,val value:String
         item{Group("Routing & keepalive",fields("domainStrategy" to "Domain strategy","routingDomainStrategy" to "Routing strategy","keepAliveIdleSeconds" to "Idle (sec)","keepAliveIntervalSeconds" to "Interval (sec)"),::update)}
         item{Group("SOCKS",fields("socksAddress" to "Address","socksPort" to "Port"),::update)}
         item{Group("TUN & DNS",fields("tunMtu" to "MTU","tunAddress" to "TUN address","nativeDns" to "DNS trap address","dnsResolverUrl" to "Preferred DoH resolver","tunRoute" to "Route"),::update)}
-        item{Column(Modifier.fillMaxWidth().background(ToolCardBrush,ToolCardShape).border(1.dp,Color.White.copy(.08f),ToolCardShape).padding(14.dp)){SectionLabel("Transport switches");Toggle("Mux",data.muxEnabled){data=data.copy(muxEnabled=it)};if(data.muxEnabled) MiniField("Mux concurrency",text["muxConcurrency"].orEmpty(),change={update("muxConcurrency",it)});Toggle("IPv4 only",data.ipv4Only){data=data.copy(ipv4Only=it)};Toggle("SOCKS UDP",data.socksUdp){data=data.copy(socksUdp=it)}}}
+        item{Column(Modifier.fillMaxWidth().background(ToolCardBrush,ToolCardShape).border(1.dp,Color.White.copy(.08f),ToolCardShape).padding(14.dp)){SectionLabel("Transport switches");Toggle(Icons.AutoMirrored.Outlined.AltRoute,"Mux",data.muxEnabled){data=data.copy(muxEnabled=it)};if(data.muxEnabled) MiniField("Mux concurrency",text["muxConcurrency"].orEmpty(),change={update("muxConcurrency",it)});Toggle(Icons.Outlined.Public,"IPv4 only",data.ipv4Only){data=data.copy(ipv4Only=it)};Toggle(Icons.Outlined.Call,"SOCKS UDP",data.socksUdp){data=data.copy(socksUdp=it)}}}
         item{Text(notice,color=if(notice.startsWith("Check"))YosraColors.ErrorRed else accent,fontSize=12.sp,modifier=Modifier.fillMaxWidth().background(accent.copy(.08f),RoundedCornerShape(12.dp)).border(1.dp,accent.copy(.2f),RoundedCornerShape(12.dp)).padding(12.dp))}
         item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){OutlinedButton({resetDialog=true},Modifier.weight(1f)){Icon(Icons.Outlined.RestartAlt,null);Spacer(Modifier.width(5.dp));Text("Reset")};Button({val parsed=parse(text,data);if(parsed==null)notice="Check numeric fields: ports, splits and MTU" else {data=store.save(parsed);text=toText(data);notice="Saved — used on the next connection"}},Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=accent)){Icon(Icons.Outlined.Save,null);Spacer(Modifier.width(5.dp));Text("Save")}}}
         item{Spacer(Modifier.height(20.dp))}
@@ -71,7 +77,7 @@ private data class SettingField(val key:String,val label:String,val value:String
 
 @Composable private fun Group(title:String,fields:List<SettingField>,change:(String,String)->Unit){Column(Modifier.fillMaxWidth().background(ToolCardBrush,ToolCardShape).border(1.dp,Color.White.copy(.08f),ToolCardShape).padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){SectionLabel(title);fields.chunked(2).forEach{r->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){r.forEach{f->MiniField(f.label,f.value,{change(f.key,it)},f.secret,Modifier.weight(1f))};if(r.size==1)Spacer(Modifier.weight(1f))}}}}
 @Composable private fun MiniField(label:String,value:String,change:(String)->Unit,secret:Boolean=false,modifier:Modifier=Modifier){OutlinedTextField(value,change,modifier=modifier,label={Text(label)},singleLine=true,visualTransformation=if(secret)PasswordVisualTransformation()else VisualTransformation.None,colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedBorderColor=YosraColors.DisconnectedBlue,unfocusedBorderColor=Color.White.copy(.14f)))}
-@Composable private fun Toggle(label:String,v:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,color=Color.White,modifier=Modifier.padding(top=12.dp));Switch(v,change)}}
+@Composable private fun Toggle(icon:ImageVector,label:String,v:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth().defaultMinSize(minHeight=60.dp).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){SettingsRowIcon(icon,v);Text(label,color=YosraColors.TextPrimary,fontSize=15.sp,fontWeight=FontWeight.SemiBold,lineHeight=22.sp,modifier=Modifier.weight(1f));Switch(v,change,colors=SwitchDefaults.colors(checkedTrackColor=YosraColors.ConnectedGreen,checkedThumbColor=Color.White,uncheckedTrackColor=Color.White.copy(alpha=0.12f),uncheckedThumbColor=Color.White.copy(alpha=0.88f),uncheckedBorderColor=Color.Transparent))}}
 
 @Composable private fun ConnectionModeSelector(mode:String,change:(String)->Unit){Column(Modifier.fillMaxWidth().background(ToolCardBrush,ToolCardShape).border(1.dp,Color.White.copy(.08f),ToolCardShape).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){SectionLabel("Connection mode");Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){ModeButton("Tunnel",mode==CONNECTION_MODE_TUNNEL,{change(CONNECTION_MODE_TUNNEL)},Modifier.weight(1f));ModeButton("Proxy",mode==CONNECTION_MODE_PROXY,{change(CONNECTION_MODE_PROXY)},Modifier.weight(1f))};Text(if(mode==CONNECTION_MODE_PROXY)"Local SOCKS5 only · no device VPN route · apps must use the SOCKS address below" else "System-wide VPN route for the whole device",color=YosraColors.TextSecondary,fontSize=11.sp)}}
 @Composable private fun ModeButton(label:String,selected:Boolean,click:()->Unit,modifier:Modifier=Modifier){if(selected)Button(click,modifier=modifier,colors=ButtonDefaults.buttonColors(containerColor=YosraColors.DisconnectedBlue)){Text(label)}else OutlinedButton(click,modifier=modifier){Text(label)}}

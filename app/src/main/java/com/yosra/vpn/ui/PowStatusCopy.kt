@@ -7,16 +7,18 @@ internal object PowStatusCopy {
     fun h3ScanStage(persian: Boolean, text: String): String? {
         val stage = text.removePrefix("${PowCoreConfig.H3_NEW_METHOD_LABEL}: ")
         if (stage == text) return null
-        if (!persian) return stage
+        if (!persian) return when {
+            stage.startsWith("Selected IP ") -> "Selected IP"
+            stage.startsWith("H2 carrier ") -> "H2 carrier · inner H3"
+            else -> ConciseStepCopy.shortenDetail(stage, maxChars = 80)
+        }
         return when {
             stage == "Scanning IP addresses" -> "در حال جست‌وجوی آی‌پی"
             stage == "Testing tunnel traffic" -> "در حال آزمایش ترافیک تونل"
             stage == "Comparing responsive IPs" -> "در حال مقایسهٔ آی‌پی‌های پاسخ‌گو"
-            stage.startsWith("Selected IP ") ->
-                "آی‌پی انتخاب شد ${homeLtr(stage.removePrefix("Selected IP "))}"
+            stage.startsWith("Selected IP ") -> "آی‌پی انتخاب شد"
             stage.startsWith("H2 carrier ") ->
-                "حامل ${homeLtr("H2")}: ${homeLtr(stage.removePrefix("H2 carrier ").substringBefore(" ·"))} · " +
-                    "${homeLtr("H3")} داخلی: ${homeLtr(stage.substringAfter("inner H3 ", ""))}"
+                "حامل ${homeLtr("H2")} · ${homeLtr("H3")} داخلی"
             stage.startsWith("No usable IP found") -> when {
                 stage.contains("stage C IP payload") ->
                     "تونل داخلی وصل شد، ولی ترافیک واقعی رد نشد"
@@ -39,7 +41,7 @@ internal object PowStatusCopy {
         val trimmed = detail.trim()
         h3ScanStage(persian, trimmed)?.let { return it }
         if (persian) return persianDetail(trimmed, phase, percent, showRouteProgress)
-        if (trimmed.isNotEmpty()) return trimmed
+        if (trimmed.isNotEmpty()) return ConciseStepCopy.shortenDetail(trimmed, maxChars = 80)
         return when (phase) {
             PowPhase.OUTER -> "Connecting..."
             PowPhase.INNER -> "Starting secure tunnel..."
@@ -50,7 +52,11 @@ internal object PowStatusCopy {
 
     fun errorHint(persian: Boolean, detail: String): String? {
         if (detail.isBlank()) return null
-        return if (persian) persianDetail(detail, PowPhase.FAILED, 0, false) else detail
+        return if (persian) {
+            persianDetail(detail, PowPhase.FAILED, 0, false)
+        } else {
+            ConciseStepCopy.shortenDetail(detail, maxChars = 96)
+        }
     }
 
     private fun persianDetail(
@@ -77,7 +83,10 @@ internal object PowStatusCopy {
             trimmed.startsWith("SIM changed") -> "سیم‌کارت عوض شد؛ دارم دوباره وصل می‌کنم…"
             trimmed.startsWith("Reconnecting after") -> "دارم دوباره وصل میشم..."
             trimmed.startsWith("Reconnecting") -> "دارم دوباره وصل میشم"
-            trimmed.isNotEmpty() -> homeLtr(trimmed)
+            trimmed.contains("exit failed for requested country") ->
+                "خروجی در کشور انتخابی وصل نشد"
+            trimmed.contains("STUN opener") -> "بازکننده ${homeLtr("STUN")} ارسال شد"
+            trimmed.isNotEmpty() -> homeLtr(ConciseStepCopy.shortenDetail(trimmed, maxChars = 80))
             phase == PowPhase.OUTER -> "دارم وصل میشم..."
             phase == PowPhase.INNER -> "یه لحظه، دارم تونل رو راه میندازم..."
             percent in 1..99 -> "${homeLtr("Yosra EoW")} $percent% ..."

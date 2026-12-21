@@ -114,6 +114,10 @@ object PowCoreConfig {
         put("h2_keepalive_timeout_secs", settings.validated().h2KeepaliveTimeoutSecs)
         put("pow_h2_sni", settings.validated().masqueH2Sni)
         }
+        // STUN opener (default off): always sent explicitly, for every
+        // protocol, so the core's switch matches the setting exactly; the
+        // core only acts on it for MASQUE HTTP/3 dials.
+        put("masque_stun_opener", settings.validated().masqueStunOpener)
         put("obfuscation_profile", obfuscationFor(settings, protocol, plan))
         put("retry_obfuscation_profiles", true)
         put("tls_curve_preset", "chrome")

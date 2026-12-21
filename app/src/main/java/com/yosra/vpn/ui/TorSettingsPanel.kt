@@ -24,6 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -118,7 +124,7 @@ private fun TorSettingsPanel() {
             PowMenuChoice(
                 "auto",
                 homeText("Automatic", "خودکار"),
-                homeText("Tor picks any exit.", "Tor خودش هر خروجی‌ای را انتخاب می‌کند."),
+                homeText("Tor picks any exit.", "Tor خودش هر خروجی‌ای را انتخاب می‌کند."), icon = Icons.Outlined.Radar,
             ),
         )
         add(
@@ -128,7 +134,7 @@ private fun TorSettingsPanel() {
                 homeText(
                     "Nearby, well-provisioned exits. Lower latency from Iran.",
                     "خروجی‌های نزدیک و پرظرفیت؛ تأخیر کمتر از ایران.",
-                ),
+                ), icon = Icons.Outlined.Bolt,
             ),
         )
         if (pinned.isNotEmpty()) {
@@ -137,7 +143,7 @@ private fun TorSettingsPanel() {
                 PowMenuChoice(
                     "pinned",
                     Locale("", pinned.uppercase(Locale.US)).getDisplayCountry(locale).ifBlank { pinned.uppercase(Locale.US) },
-                    homeText("Chosen on the country screen. Must exit there.", "از صفحه کشورها انتخاب شده؛ حتماً از همان خارج می‌شود."),
+                    homeText("Chosen on the country screen. Must exit there.", "از صفحه کشورها انتخاب شده؛ حتماً از همان خارج می‌شود."), icon = Icons.Outlined.MyLocation,
                 ),
             )
         }
@@ -154,32 +160,32 @@ private fun TorSettingsPanel() {
             homeText(
                 "Best bridge of any transport, ranked per network.",
                 "بهترین پل از هر نوع، بر اساس امتیاز هر شبکه.",
-            ),
+            ), icon = Icons.Outlined.Radar,
         ),
         PowMenuChoice(
             "webtunnel",
             homeText("WebTunnel", "WebTunnel"),
-            homeText("Only WebTunnel bridges.", "فقط پل‌های WebTunnel."),
+            homeText("Only WebTunnel bridges.", "فقط پل‌های WebTunnel."), icon = Icons.Outlined.Public,
         ),
         PowMenuChoice(
             "obfs4",
             homeText("obfs4", "obfs4"),
-            homeText("Only obfs4 bridges (needs lyrebird plugin).", "فقط پل‌های obfs4 (افزونه lyrebird لازم دارد)."),
+            homeText("Only obfs4 bridges (needs lyrebird plugin).", "فقط پل‌های obfs4 (افزونه lyrebird لازم دارد)."), icon = Icons.Outlined.VisibilityOff,
         ),
         PowMenuChoice(
             "snowflake",
             homeText("Snowflake", "Snowflake"),
-            homeText("Only Snowflake bridges (needs lyrebird plugin).", "فقط پل‌های Snowflake (افزونه lyrebird لازم دارد)."),
+            homeText("Only Snowflake bridges (needs lyrebird plugin).", "فقط پل‌های Snowflake (افزونه lyrebird لازم دارد)."), icon = Icons.Outlined.AcUnit,
         ),
         PowMenuChoice(
             "meek_lite",
             homeText("meek", "meek"),
-            homeText("Only meek bridges (needs lyrebird plugin).", "فقط پل‌های meek (افزونه lyrebird لازم دارد)."),
+            homeText("Only meek bridges (needs lyrebird plugin).", "فقط پل‌های meek (افزونه lyrebird لازم دارد)."), icon = Icons.Outlined.Cloud,
         ),
         PowMenuChoice(
             "conjure",
             homeText("Conjure", "Conjure"),
-            homeText("Only Conjure bridges (needs lyrebird plugin).", "فقط پل‌های Conjure (افزونه lyrebird لازم دارد)."),
+            homeText("Only Conjure bridges (needs lyrebird plugin).", "فقط پل‌های Conjure (افزونه lyrebird لازم دارد)."), icon = Icons.Outlined.Hub,
         ),
     )
     val fragments = listOf(
@@ -189,17 +195,17 @@ private fun TorSettingsPanel() {
             homeText(
                 "Splits the WebTunnel ClientHello; turns itself off if the bridge plugin refuses.",
                 "ClientHello پل WebTunnel تکه می‌شود؛ اگر افزونه پل قبول نکند خودش خاموش می‌شود.",
-            ),
+            ), icon = Icons.Outlined.Radar,
         ),
         PowMenuChoice(
             TorEngineSettings.FRAGMENT_ON,
             homeText("On", "روشن"),
-            homeText("Always split the ClientHello. Best against DPI.", "همیشه ClientHello تکه می‌شود؛ بهترین در برابر DPI."),
+            homeText("Always split the ClientHello. Best against DPI.", "همیشه ClientHello تکه می‌شود؛ بهترین در برابر DPI."), icon = Icons.Outlined.ContentCut,
         ),
         PowMenuChoice(
             TorEngineSettings.FRAGMENT_OFF,
             homeText("Off", "خاموش"),
-            homeText("Never split. Fastest when the bridge is not filtered.", "هیچ‌وقت تکه نمی‌شود؛ اگر پل فیلتر نیست سریع‌ترین است."),
+            homeText("Never split. Fastest when the bridge is not filtered.", "هیچ‌وقت تکه نمی‌شود؛ اگر پل فیلتر نیست سریع‌ترین است."), icon = Icons.Outlined.Block,
         ),
     )
     fun applyExit(id: String) {
@@ -229,10 +235,10 @@ private fun TorSettingsPanel() {
         TorBridgeParser.parseAll(store.refreshedBridges).size
     }
     val mtus = listOf(
-        PowMenuChoice("0", homeText("Default", "پیش‌فرض"), homeText("The app's tunnel MTU.", "MTU خود برنامه.")),
-        PowMenuChoice("1280", homeLtr("1280"), homeText("Safest on every network.", "امن‌ترین روی همه شبکه‌ها.")),
-        PowMenuChoice("1350", homeLtr("1350"), homeText("Bigger packets, less overhead.", "بسته‌های بزرگ‌تر، سربار کمتر.")),
-        PowMenuChoice("1400", homeLtr("1400"), homeText("Largest; may break on some lines.", "بزرگ‌ترین؛ روی بعضی خطوط مشکل دارد.")),
+        PowMenuChoice("0", homeText("Default", "پیش‌فرض"), homeText("The app's tunnel MTU.", "MTU خود برنامه."), icon = Icons.Outlined.Tune),
+        PowMenuChoice("1280", homeLtr("1280"), homeText("Safest on every network.", "امن‌ترین روی همه شبکه‌ها."), icon = Icons.Outlined.Shield),
+        PowMenuChoice("1350", homeLtr("1350"), homeText("Bigger packets, less overhead.", "بسته‌های بزرگ‌تر، سربار کمتر."), icon = Icons.Outlined.Speed),
+        PowMenuChoice("1400", homeLtr("1400"), homeText("Largest; may break on some lines.", "بزرگ‌ترین؛ روی بعضی خطوط مشکل دارد."), icon = Icons.Outlined.Bolt),
     )
     val onLabel = homeText("on", "روشن")
     val offLabel = homeText("off", "خاموش")
@@ -519,7 +525,7 @@ private fun TorSettingsPanel() {
                     label = homeText("Bootstrap timeout", "مهلت اتصال اولیه"),
                     sheetTitle = homeText("Tor bootstrap timeout", "مهلت اتصال اولیه Tor"),
                     choices = TorEngineSettings.BOOTSTRAP_TIMEOUT_CHOICES.sorted().map { secs ->
-                        PowMenuChoice(secs.toString(), homeText("$secs seconds", "$secs ثانیه"), "")
+                        PowMenuChoice(secs.toString(), homeText("$secs seconds", "$secs ثانیه"), "", icon = Icons.Outlined.Timer)
                     },
                     selectedId = settings.bootstrapTimeoutSecs.toString(),
                     accent = accent,
@@ -582,19 +588,20 @@ private fun TorSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .heightIn(min = 66.dp)
                 .clickable { expanded = !expanded }
-                .padding(horizontal = PowPad, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PowGap),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PowIconTile(icon, accent)
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = YosraColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(title, color = YosraColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1)
                 Text(
                     homeLatinDigits(summary),
                     color = summaryColor,
-                    fontSize = 11.5.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

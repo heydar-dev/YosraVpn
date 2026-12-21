@@ -413,7 +413,11 @@ private fun FlowBranchCard(branch: TorFlowBranch) {
                 "${branch.title} ✕  ·  ${clock(branch.at)}",
                 color = YosraColors.ErrorRed, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = font,
             )
-            Text(branch.reason, color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                ConciseStepCopy.shortenDetail(branch.reason, maxChars = 96),
+                color = YosraColors.TextSecondary, fontSize = 10.5.sp, fontFamily = font,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
             Text("↻ " + homeText("retry: ", "تلاش بعدی: ") + branch.retry, color = FlowRunning, fontSize = 10.5.sp, fontFamily = font)
         }
     }

@@ -1062,7 +1062,8 @@ class PowConnectionCoordinator(
     private fun stageLine(message: String): String? = when {
         message.startsWith("Key:") -> message.removePrefix("Key:").trim().let { "Key $it" }
         message.startsWith("${PowCoreConfig.H3_NEW_METHOD_LABEL}: ") -> message
-        message.startsWith("Clean HTTP/2 list:") -> message
+        // Clean-list contents are diagnostic only: raw log, not a step.
+        message.startsWith("Clean HTTP/2 list:") -> null
         message.startsWith("Clean HTTP/2 list is empty. Starting") -> "Clean list empty. HTTP/2 scan is starting."
         message.startsWith("Trying saved clean address") -> message
         message.startsWith("Saved clean address accepted") -> message
@@ -1088,6 +1089,7 @@ class PowConnectionCoordinator(
         message.startsWith("New certificate saved") -> message
         message.startsWith("New MASQUE certificate issued") -> "New certificate issued. Retrying the gateways."
         message.startsWith("Could not refresh the MASQUE certificate") -> message
+        message.startsWith("STUN opener") -> message
         message.startsWith("MASQUE scan wave") -> message
         message.startsWith("MASQUE scan continuing") -> message
         message.startsWith("MASQUE scan result") -> message
@@ -1119,7 +1121,8 @@ class PowConnectionCoordinator(
                 val message = event.optString("message")
                 if (message.isNotBlank()) {
                     if (message.startsWith("Key:") ||
-                        message.startsWith("MASQUE H2: TLS fingerprint") || message.startsWith("MASQUE: IP")
+                        message.startsWith("MASQUE H2: TLS fingerprint") || message.startsWith("MASQUE: IP") ||
+                        message.startsWith("STUN opener")
                     ) {
                         AppLogRepository.info(LogSource.POW, message.take(500))
                     } else {
@@ -1217,11 +1220,13 @@ class PowConnectionCoordinator(
             )
             if ((protocol == "wireguard" || protocol == "gool") && !silent) {
                 val requestedIp = PowCoreConfig.ipScanFor(currentSettings, plan, protocol)
-                PowStatusStore.note(
+                AppLogRepository.info(
+                    LogSource.POW,
                     "WireGuard endpoint scan requested=$requestedIp " +
                         "profile=${if (protocol == "gool") "balanced" else "user"} " +
                         "handshake + data check ($timeBudget)",
                 )
+                PowStatusStore.note("WireGuard endpoint scan requested=$requestedIp")
             }
             val baseConfig = if (chainPort == PowCoreConfig.CHAIN_SOCKS_PORT) {
                 PowCoreConfig.chainOuterJson(
@@ -1510,8 +1515,7 @@ class PowConnectionCoordinator(
             )
             PowStatusStore.note(
                 "${gateExitLabel()} exit failed for requested country" +
-                    gateCountrySuffix(country) + ": ${error.message}" +
-                    " · اتصال از کشور دیگری انجام نشد",
+                    gateCountrySuffix(country) + ": ${error.message}",
                 true,
             )
             throw error

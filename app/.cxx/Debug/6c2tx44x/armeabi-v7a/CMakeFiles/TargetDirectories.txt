@@ -1,0 +1,4 @@
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/armeabi-v7a/CMakeFiles/pow_jni.dir
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/armeabi-v7a/CMakeFiles/direct_jni.dir
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/armeabi-v7a/CMakeFiles/edit_cache.dir
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/armeabi-v7a/CMakeFiles/rebuild_cache.dir

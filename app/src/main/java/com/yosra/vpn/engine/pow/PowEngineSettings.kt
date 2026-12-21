@@ -83,6 +83,13 @@ data class PowEngineSettings(
      * carrier only sees the WARP leg. Off by default; applies next connect.
      */
     val chainExitBehindWarp: Boolean = false,
+    /**
+     * STUN opener: before the MASQUE HTTP/3 handshake, send two
+     * ICE-check-shaped STUN binding requests from the QUIC socket to the
+     * gateway, so the flow opens like WebRTC. Off by default; applies to
+     * H3 scan probes, the real H3 connection, migration and idle resend.
+     */
+    val masqueStunOpener: Boolean = false,
 ) {
     /**
      * True only when the user explicitly chose IPv6 in the MASQUE IP-type

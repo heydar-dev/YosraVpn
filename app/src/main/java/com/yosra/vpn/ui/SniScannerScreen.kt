@@ -146,12 +146,19 @@ private fun SniCatalogPage(
                             .padding(horizontal = 13.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            SettingsRowIcon(Icons.Outlined.Dns, enabled = false)
                             Text(
                                 homeText("Selected SNI", "SNI انتخاب‌شده"),
                                 modifier = Modifier.weight(1f),
-                                fontSize = 12.sp,
-                                color = YosraColors.TextSecondary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 22.sp,
+                                color = YosraColors.TextPrimary,
                             )
                             if (engine.isPow && selected != PowEngineSettings.MASQUE_SNI_AUTO) {
                                 TextButton(onClick = { pending = PowEngineSettings.MASQUE_SNI_AUTO }) {
@@ -170,7 +177,8 @@ private fun SniCatalogPage(
                                 EngineMode.TOR_WEBTUNNEL -> homeText("Tor uses the hostname of its bridge.", "Tor از نام میزبان پل خودش استفاده می‌کند.")
                                 else -> homeText("Applies to the next EoW MASQUE H2 connection.", "در اتصال بعدی EoW با MASQUE H2 اعمال می‌شود.")
                             },
-                            fontSize = 11.sp,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
                             color = YosraColors.TextSecondary,
                         )
                         Button(

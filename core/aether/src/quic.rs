@@ -268,6 +268,21 @@ fn carried_path(
     Ok((local, Network::Carried(carrier.open(peer, local, tx)?)))
 }
 
+/// STUN opener (default off): two ICE-check-shaped packets from the QUIC
+/// socket to the gateway peer, before the H3 handshake. Real dials log the
+/// step; quiet probe dials stay silent. Never blocks the dial.
+async fn stun_opener_before_handshake(sock: &UdpSocket, peer: SocketAddr, quiet: bool) {
+    let sent = crate::stun_opener::send_if_enabled(sock, peer).await;
+    if sent > 0 && !quiet {
+        crate::ffi::record_log("STUN opener sent");
+        // Bounded pause so the Version Negotiation reply to the QUIC v2
+        // bait lands before the v1 Initial leaves. The reply itself is
+        // ignored by the QUIC receive path (its connection IDs are the
+        // bait's, not this connection's). Scan probes (quiet) never wait.
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
 pub async fn run(
     cfg: TunnelConfig,
     internals: Internals,
@@ -286,6 +301,7 @@ pub(crate) async fn run_with_carrier(
 ) -> Result<()> {
     let peer = cfg.peer;
     let quiet = cfg.quiet;
+    let stun_opener = crate::stun_opener::enabled();
     // Experimental H3 checks real traffic on the live netstack after CONNECT-IP.
     let data_check = !cfg.experimental_h3 && data_check_enabled();
     let tuned = quic_tuned_enabled();
@@ -353,8 +369,13 @@ pub(crate) async fn run_with_carrier(
     let mut ech_retried = false;
 
     if let Network::Native(sockets) = &network {
+        stun_opener_before_handshake(&sockets[&local], peer, quiet).await;
         noize::pre_handshake(&sockets[&local], peer, &cfg.noize).await;
     }
+    // Local address of the socket the connection currently rides on
+    // (migration moves it); the idle STUN resend must leave from there.
+    let mut current_local = local;
+    let mut last_activity = Instant::now();
 
     let mut send_buf = vec![0u8; MAX_DATAGRAM_SIZE];
     flush(&mut conn, &network, &mut send_buf, &mut pacer).await?;
@@ -414,6 +435,20 @@ pub(crate) async fn run_with_carrier(
                 }
             }
 
+            // STUN opener idle resend: after ~15s with no traffic either
+            // way on an established native H3 tunnel, repeat the pair from
+            // the current socket so the flow keeps its WebRTC shape.
+            _ = tokio::time::sleep_until((last_activity + Duration::from_secs(15)).into()),
+                if stun_opener && ready_fired && matches!(&network, Network::Native(_)) => {
+                if let Network::Native(sockets) = &network {
+                    if let Some(sock) = sockets.get(&current_local) {
+                        let sent = crate::stun_opener::send_pair(sock, peer).await;
+                        log::debug!("stun opener idle resend: {sent} ICE checks to {peer}");
+                    }
+                }
+                last_activity = Instant::now();
+            }
+
             _ = tokio::time::sleep_until(stage_deadline.into()), if cfg.experimental_h3 && !ready_fired => {
                 log_h3_path(peer, "timeout", &conn);
                 let stage = if established_ever { "B CONNECT-IP" } else { "A QUIC handshake" };
@@ -436,6 +471,7 @@ pub(crate) async fn run_with_carrier(
             }
 
             Some((to_local, from, mut data)) = net_rx.recv() => {
+                last_activity = Instant::now();
                 if log::log_enabled!(log::Level::Trace) {
                     let mut hdr_buf = data.clone();
                     if let Ok(hdr) = quiche::Header::from_slice(&mut hdr_buf, quiche::MAX_CONN_ID_LEN) {
@@ -468,8 +504,9 @@ pub(crate) async fn run_with_carrier(
                 match ctrl {
                     Some(Control::Migrate) => {
                         if let Network::Native(sockets) = &mut network {
-                            if let Err(e) = do_migrate(&mut conn, peer, sockets, &net_tx, &mut readers).await {
-                                log::warn!("migration failed: {e}");
+                            match do_migrate(&mut conn, peer, sockets, &net_tx, &mut readers).await {
+                                Ok(new_local) => current_local = new_local,
+                                Err(e) => log::warn!("migration failed: {e}"),
                             }
                         }
                     }
@@ -487,6 +524,7 @@ pub(crate) async fn run_with_carrier(
             pkt = internals.outbound_rx.recv(), if outbound_open => {
                 match pkt {
                     Some(ip_packet) => {
+                        last_activity = Instant::now();
                         // Only carry device traffic once the edge has accepted the
                         // CONNECT-IP request. Before that the packets are
                         // undeliverable *and* actively harmful:
@@ -695,6 +733,11 @@ pub(crate) async fn run_with_carrier(
                     capsules = CapsuleParser::new();
                     // A packet held for the old connection must not leak out.
                     pacer.held_info = None;
+                    if let Network::Native(sockets) = &network {
+                        if let Some(sock) = sockets.get(&current_local) {
+                            stun_opener_before_handshake(sock, peer, quiet).await;
+                        }
+                    }
                     flush(&mut conn, &network, &mut send_buf, &mut pacer).await?;
                     continue;
                 }
@@ -1011,7 +1054,7 @@ async fn do_migrate(
     sockets: &mut HashMap<SocketAddr, Arc<UdpSocket>>,
     net_tx: &mpsc::Sender<NetPacket>,
     readers: &mut ReaderGuard,
-) -> Result<()> {
+) -> Result<SocketAddr> {
     if conn.available_dcids() == 0 {
         return Err(AetherError::Other("no spare dcids for migration".into()));
     }
@@ -1021,13 +1064,16 @@ async fn do_migrate(
     let new_sock = Arc::new(new_sock);
 
     sockets.insert(new_local, new_sock.clone());
-    readers.push(spawn_reader(new_sock, new_local, net_tx.clone()));
+    readers.push(spawn_reader(new_sock.clone(), new_local, net_tx.clone()));
 
+    // STUN opener on the new socket before the migration probe, so the
+    // new path opens with the same WebRTC shape as the first dial.
+    stun_opener_before_handshake(&new_sock, peer, false).await;
     conn.probe_path(new_local, peer)?;
     let seq = conn.migrate_source(new_local)?;
     log::info!("migrated to local {new_local} (path seq {seq})");
 
-    Ok(())
+    Ok(new_local)
 }
 
 pub fn default_authority() -> &'static str {
@@ -1097,6 +1143,12 @@ pub async fn verify_masque(p: &VerifyParams) -> Result<Duration> {
     let start = Instant::now();
     let deadline = start + p.timeout;
 
+    // Scan probes get the opener too (same socket, before the handshake),
+    // but stay silent: hundreds of probes must not flood the steps/log.
+    let opener_sent = crate::stun_opener::send_if_enabled(&sock, p.peer).await;
+    if opener_sent > 0 {
+        log::debug!("stun opener sent to {}", p.peer);
+    }
     noize::pre_handshake(&sock, p.peer, &p.noize).await;
 
     flush_connected(&mut conn, &sock).await?;

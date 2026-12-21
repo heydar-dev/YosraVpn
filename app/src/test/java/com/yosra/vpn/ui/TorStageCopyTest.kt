@@ -20,13 +20,14 @@ class TorStageCopyTest {
         assertTrue(fa.contains("خودکار"))
     }
 
-    @Test fun bootstrapDetailShowsPercentPhaseAndStallBudget() {
+    @Test fun bootstrapDetailShowsPercentAndPhaseOnly() {
+        // Stall budget is diagnostic detail (facts/raw log), not a step line.
         val (en, fa) = TorStageCopy.detail(
             "71% · Loading relay descriptors · stall budget 120s",
         )
-        assertEquals("71% · Loading relay descriptors · stall budget 120s", en)
+        assertEquals("71% · Loading relay descriptors", en)
         assertTrue(fa.contains("71٪"))
-        assertTrue(fa.contains("مهلت سکون 120 ثانیه"))
+        assertTrue(!fa.contains("مهلت سکون"))
     }
 
     @Test fun failureKeepsRealTransportName() {

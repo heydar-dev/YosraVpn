@@ -1478,36 +1478,21 @@ internal fun CollapsedConnectSteps(
 
 private data class PowStepCopy(val title: String, val detail: String = "")
 
-private data class PowStepRow(
-    val title: String,
-    val detail: String,
-    val state: PowStepState,
-    val repeats: Int = 1,
-    val ipv6Hint: Boolean = false,
-)
-
-/** Maps raw engine steps to display rows and folds back-to-back repeats into one row. */
-private fun powStepRows(steps: List<com.yosra.vpn.engine.pow.PowStep>, persian: Boolean): List<PowStepRow> {
-    val rows = mutableListOf<PowStepRow>()
-    steps.forEach { step ->
-        val copy = stageLabel(step.text, persian)
-        val last = rows.lastOrNull()
-        if (last != null && last.title == copy.title && last.detail == copy.detail) {
-            rows[rows.lastIndex] = last.copy(state = step.state, repeats = last.repeats + 1)
-        } else {
-            rows += PowStepRow(
-                copy.title,
-                copy.detail,
-                step.state,
-                ipv6Hint = step.text.startsWith("IPv6 hint"),
-            )
-        }
-    }
-    return rows
+/**
+ * Maps raw engine steps to concise display rows: diagnostic-only steps are
+ * demoted to the raw log, per-candidate scan rows collapse into one counts
+ * summary and details keep only carrier/exit, country, IP family and counts.
+ */
+private fun powStepRows(
+    steps: List<com.yosra.vpn.engine.pow.PowStep>,
+    persian: Boolean,
+): List<ConciseStepRow> = ConciseStepCopy.powRows(steps, persian) { text, fa ->
+    val copy = stageLabel(text, fa)
+    copy.title to copy.detail
 }
 
 @Composable
-private fun PowStepLine(row: PowStepRow, persian: Boolean, font: androidx.compose.ui.text.font.FontFamily?) {
+private fun PowStepLine(row: ConciseStepRow, persian: Boolean, font: androidx.compose.ui.text.font.FontFamily?) {
     val titleColor = when (row.state) {
         PowStepState.DONE -> YosraColors.TextPrimary.copy(alpha = 0.88f)
         PowStepState.FAILED -> YosraColors.TextPrimary.copy(alpha = 0.88f)
@@ -1649,6 +1634,23 @@ private fun psiphonRoute(label: String): String = when {
     else -> label
 }
 
+private fun wireGuardIpFamily(text: String): String =
+    when (Regex("""requested=(\S+)""").find(text)?.groupValues?.get(1)?.lowercase()) {
+        "ipv6" -> "IPv6"
+        "ipv4" -> "IPv4"
+        "both", "auto" -> "IPv4/IPv6"
+        else -> ""
+    }
+
+private fun carrierDetailFa(detail: String): String = detail
+    .substringBefore(" · flip")
+    .replace("auto (H3 first, H2 fallback)", "خودکار (H3 اول، H2 جایگزین)")
+    .replace("MASQUE HTTP/2", "MASQUE روی HTTP/2")
+    .replace("MASQUE HTTP/3 experimental", "MASQUE روی HTTP/3 آزمایشی")
+    .replace("MASQUE HTTP/3", "MASQUE روی HTTP/3")
+    .replace("WARP-in-WARP", "WARP روی WARP")
+    .trim()
+
 private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
     PowStatusCopy.h3ScanStage(persian, text)?.let { return PowStepCopy(it) }
     if (!persian) {
@@ -1683,7 +1685,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             )
             text.startsWith("WireGuard endpoint scan") -> PowStepCopy(
                 "WireGuard endpoint scan",
-                text.removePrefix("WireGuard endpoint scan").trim().trimStart(':').trim(),
+                wireGuardIpFamily(text),
             )
             text.startsWith("WireGuard IPv6 fallback") -> PowStepCopy(
                 "WireGuard IPv6 fallback",
@@ -1733,6 +1735,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 PowStepCopy("WireGuard scan continuing", text.substringAfter(":").trim())
             text.startsWith("H3 New Method scan:") ->
                 PowStepCopy("H3 New Method scan", text.substringAfter(":").trim())
+            text.contains("STUN opener") -> PowStepCopy("STUN opener sent")
             else -> PowStepCopy(text)
         }
     }
@@ -1802,8 +1805,14 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             "حامل MASQUE: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
             if ("flip on" in text) "چرخش هنگام سیاه‌چاله روشن" else "چرخش خاموش",
         )
-        text.startsWith("Carrier type") -> PowStepCopy("نوع حامل", text.removePrefix("Carrier type ").trim())
-        text.startsWith("Carrier priority") -> PowStepCopy("اولویت حامل", text.removePrefix("Carrier priority").trim().trimStart(':').trim())
+        text.startsWith("Carrier type") -> PowStepCopy("نوع حامل", carrierDetailFa(text.removePrefix("Carrier type ").trim()))
+        text.startsWith("Carrier priority") -> PowStepCopy(
+            "اولویت حامل",
+            text.removePrefix("Carrier priority").trim().trimStart(':').trim()
+                .replace("carried nothing, trying", "داده رد نکرد؛ امتحان")
+                .replace("carried data", "داده رد کرد")
+                .replace("neither H3 nor H2 carried data", "هیچ‌کدام داده رد نکردند"),
+        )
         text.startsWith("Carrier flip") -> PowStepCopy("چرخش حامل", text.removePrefix("Carrier flip ").trim())
         text.startsWith("MASQUE data check") -> PowStepCopy(
             "بررسی عبور واقعی داده",
@@ -1820,7 +1829,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         )
         text.startsWith("WireGuard endpoint scan") -> PowStepCopy(
             "اسکن سرورهای WireGuard",
-            text.removePrefix("WireGuard endpoint scan").trim().trimStart(':').trim(),
+            wireGuardIpFamily(text),
         )
         text.startsWith("WireGuard IPv6 fallback") -> PowStepCopy(
             "IPv6 مسیر ندارد؛ اسکن WireGuard روی IPv4",
@@ -1881,6 +1890,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("اسکن WireGuard ادامه دارد", text.substringAfter(":").trim())
         text.startsWith("H3 New Method scan:") ->
             PowStepCopy("اسکن روش جدید H3", text.substringAfter(":").trim())
+        text.contains("STUN opener") -> PowStepCopy("بازکننده STUN ارسال شد")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
     }
 }

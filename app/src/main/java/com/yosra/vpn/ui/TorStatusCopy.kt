@@ -28,12 +28,16 @@ internal object TorStatusCopy {
 
     fun errorHint(persian: Boolean, detail: String): String? {
         if (detail.isBlank()) return null
-        return if (persian) persianDetail(detail, TorPhase.FAILED, showRouteProgress = false) else detail
+        return if (persian) {
+            persianDetail(detail, TorPhase.FAILED, showRouteProgress = false)
+        } else {
+            ConciseStepCopy.shortenDetail(detail, maxChars = 96)
+        }
     }
 
     private fun englishDetail(detail: String, phase: TorPhase, showRouteProgress: Boolean): String {
         val trimmed = detail.trim()
-        if (trimmed.isNotEmpty()) return trimmed
+        if (trimmed.isNotEmpty()) return ConciseStepCopy.shortenDetail(trimmed, maxChars = 80)
         return when {
             phase == TorPhase.BRIDGING -> "Applying WebTunnel bridge"
             showRouteProgress -> "Starting Tor / WebTunnel"
@@ -66,7 +70,7 @@ internal object TorStatusCopy {
                 "اتصال مجدد برای کشور خروجی"
             trimmed.startsWith("Tor connect failed") || trimmed.startsWith("Tor reconnect failed") ->
                 "اتصال ${homeLtr("Tor")} برقرار نشد"
-            trimmed.isNotEmpty() -> homeLtr(trimmed)
+            trimmed.isNotEmpty() -> homeLtr(ConciseStepCopy.shortenDetail(trimmed, maxChars = 80))
             phase == TorPhase.BRIDGING -> "در حال اعمال بریج ${homeLtr("WebTunnel")}"
             showRouteProgress -> "در حال شروع ${homeLtr("Tor / WebTunnel")}"
             else -> "در حال شروع ${homeLtr("Tor / WebTunnel")}"

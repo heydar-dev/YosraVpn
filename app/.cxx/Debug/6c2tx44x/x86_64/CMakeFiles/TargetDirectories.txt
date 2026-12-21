@@ -1,0 +1,4 @@
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/x86_64/CMakeFiles/pow_jni.dir
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/x86_64/CMakeFiles/direct_jni.dir
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/x86_64/CMakeFiles/edit_cache.dir
+/home/hatch/workspace/yosravpn/src/app/.cxx/Debug/6c2tx44x/x86_64/CMakeFiles/rebuild_cache.dir

@@ -76,6 +76,8 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -477,7 +479,7 @@ private fun TunBackendSettingsRow() {
         PowMenuChoice(
             TunBackend.HEV.id,
             homeText("HEV (Default)", "HEV (پیش‌فرض)"),
-            homeText("Uses the stable tunnel implementation.", "از پیاده‌سازی پایدار تونل استفاده می‌کند."),
+            homeText("Uses the stable tunnel implementation.", "از پیاده‌سازی پایدار تونل استفاده می‌کند."), icon = Icons.Outlined.VpnKey,
         ),
         PowMenuChoice(
             TunBackend.ZEPTUN.id,
@@ -485,7 +487,7 @@ private fun TunBackendSettingsRow() {
             homeText(
                 "Uses Zeptun to process VPN traffic.",
                 "ترافیک VPN را با Zeptun پردازش می‌کند.",
-            ),
+            ), icon = Icons.Outlined.Science,
         ),
     )
     val current = choices.first { it.id == selected.id }
@@ -531,13 +533,13 @@ private fun ConnectionModeSettingsRow(showDivider: Boolean) {
             CONNECTION_MODE_TUNNEL,
             homeText("Tunnel (VPN)", "تونل (VPN)"),
             homeText("Routes device traffic through the VPN, subject to your app routing rules.",
-                "ترافیک دستگاه طبق تنظیمات مسیریابی برنامه‌ها از VPN عبور می‌کند."),
+                "ترافیک دستگاه طبق تنظیمات مسیریابی برنامه‌ها از VPN عبور می‌کند."), icon = Icons.Outlined.VpnKey,
         ),
         PowMenuChoice(
             CONNECTION_MODE_PROXY,
             homeText("Proxy only", "فقط پروکسی"),
             homeText("Apps that you configure to use the proxy connect through it.",
-                "برنامه‌هایی که برای استفاده از پروکسی تنظیم کرده‌اید از آن عبور می‌کنند."),
+                "برنامه‌هایی که برای استفاده از پروکسی تنظیم کرده‌اید از آن عبور می‌کنند."), icon = Icons.AutoMirrored.Outlined.AltRoute,
         ),
     )
     val current = modes.firstOrNull { it.id == advanced.connectionMode } ?: modes.first()
@@ -574,18 +576,22 @@ private fun ConnectionModeSettingsRow(showDivider: Boolean) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    SettingsRowIcon(Icons.Outlined.Call, advanced.socksUdp)
                     Column(Modifier.weight(1f)) {
                         Text(
                             homeText("UDP", "UDP"),
                             color = YosraColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 22.sp,
                         )
                         Text(
                             homeText("Needed for voice calls and games.", "برای تماس صوتی و بعضی بازی‌ها لازم است."),
                             color = YosraColors.TextSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
                         )
                     }
                     Switch(
@@ -1684,7 +1690,7 @@ private fun QuickSettingsTileRow(
 }
 
 @Composable
-private fun SettingsRowIcon(icon: ImageVector, enabled: Boolean) {
+internal fun SettingsRowIcon(icon: ImageVector, enabled: Boolean) {
     val tint = if (enabled) YosraColors.ConnectedGreen else YosraColors.TextSecondary
     Box(
         modifier = Modifier
