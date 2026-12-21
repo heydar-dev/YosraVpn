@@ -1,7 +1,0 @@
-test:
-  image: golang:1.22-bookworm
-  script:
-    - test -z "$(go fmt ./...)"
-    - go vet ./...
-    - go test -v ./...
-    - go build ./cmd/lyrebird
