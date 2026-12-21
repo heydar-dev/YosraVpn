@@ -454,6 +454,15 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                     onCheckedChange = { store.save(settings.copy(masqueStunOpener = it)) },
                 )
                 PowRowDivider()
+                PowBufferPickerRow(
+                    icon = Icons.Outlined.Speed,
+                    label = homeText("Transfer buffer", "بافر انتقال"),
+                    sheetTitle = homeText("Transfer buffer", "بافر انتقال"),
+                    selectedKb = settings.tunTcpBufferKb,
+                    accent = accent,
+                    onSelectKb = { store.save(settings.copy(tunTcpBufferKb = it)) },
+                )
+                PowRowDivider()
                 PowPickerRow(
                     icon = Icons.Outlined.Radar,
                     label = homeText("Search mode", "حالت جستجو"),
@@ -1502,6 +1511,162 @@ private fun PowMtuChoiceSheet(
                         } else {
                             customText = clamped.toString()
                             closeAfterSelect(clamped.toString())
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+
+/** Transfer-buffer picker: MTU-style bottom sheet, presets + manual KB entry. */
+@Composable
+internal fun PowBufferPickerRow(
+    icon: ImageVector,
+    label: String,
+    sheetTitle: String,
+    selectedKb: Int,
+    accent: Color,
+    onSelectKb: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    fun title(kb: Int) = if (kb >= 1_024 && kb % 1_024 == 0) homeText("${kb / 1_024} MB", "${kb / 1_024} مگابایت")
+        else homeText("$kb KB", "$kb کیلوبایت")
+    val hints = mapOf(
+        256 to homeText("Default. Lowest delay.", "پیش‌فرض. کمترین تأخیر."),
+        512 to homeText("A little more room for distant exits.", "کمی فضای بیشتر برای خروجی دور."),
+        1_024 to homeText("For far exits like the US.", "برای خروجی‌های دور مثل آمریکا."),
+        2_048 to homeText("High speed, more delay.", "سرعت بالا، تأخیر بیشتر."),
+        4_096 to homeText("Maximum preset; delay and memory grow.", "بیشترین نمونه؛ تأخیر و حافظه بیشتر می‌شود."),
+    )
+    val choices = PowEngineSettings.TUN_TCP_BUFFER_CHOICES_KB.map { kb ->
+        PowMenuChoice(kb.toString(), title(kb), hints[kb] ?: "", icon = Icons.Outlined.Speed)
+    }.let { list ->
+        if (list.none { it.id == selectedKb.toString() }) {
+            list + PowMenuChoice(selectedKb.toString(), title(selectedKb), homeText("Custom value", "مقدار دلخواه"), icon = Icons.Outlined.Edit)
+        } else list
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            .clickable { open = true }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        PowIconTile(icon, accent)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, color = YosraColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                homeText("Bigger helps distant exits; too big adds delay. Applies next connection.", "بزرگ‌تر برای خروجی دور کمک می‌کند؛ خیلی بزرگ تأخیر می‌آورد. از اتصال بعدی اعمال می‌شود."),
+                color = YosraColors.TextSecondary, fontSize = PowHintSize, lineHeight = PowHintLine, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        PowPill(latinDigits(title(selectedKb)), accent, chevron = true)
+    }
+    if (open) {
+        PowBufferChoiceSheet(sheetTitle, choices, selectedKb, accent,
+            onSelectKb = onSelectKb, onDismiss = { open = false })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PowBufferChoiceSheet(
+    title: String,
+    choices: List<PowMenuChoice>,
+    selectedKb: Int,
+    accent: Color,
+    onSelectKb: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var customText by remember { mutableStateOf(selectedKb.toString()) }
+    var customError by remember { mutableStateOf("") }
+    val rangeError = homeText("Enter a number between 64 and 8192 KB.", "عددی بین ۶۴ تا ۸۱۹۲ کیلوبایت وارد کنید.")
+    fun closeAfterSelect(kb: Int) {
+        onSelectKb(kb)
+        scope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) onDismiss() }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PowSheetColor,
+        contentColor = Color.White,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 4.dp).size(width = 38.dp, height = 4.dp)
+                .background(Color.White.copy(alpha = 0.24f), CircleShape))
+        },
+    ) {
+        PowDirectional {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(title, color = YosraColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+                choices.forEach { choice ->
+                    val chosen = choice.id == selectedKb.toString()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(PowShape)
+                            .background(if (chosen) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.03f))
+                            .border(1.dp, if (chosen) accent.copy(alpha = 0.55f) else PowBorder, PowShape)
+                            .clickable { closeAfterSelect(choice.id.toInt()) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        PowIconTile(
+                            if (chosen) Icons.Outlined.CheckCircle else choice.icon ?: Icons.Outlined.RadioButtonUnchecked,
+                            if (chosen) accent else YosraColors.TextSecondary,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(latinDigits(choice.title), color = if (chosen) accent else YosraColors.TextPrimary,
+                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (choice.hint.isNotBlank()) {
+                                Text(latinDigits(choice.hint), color = YosraColors.TextSecondary,
+                                    fontSize = PowHintSize, lineHeight = PowHintLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = YosraColors.Divider.copy(alpha = 0.45f), thickness = 1.dp,
+                    modifier = Modifier.padding(vertical = 4.dp))
+                Text(homeText("Or type your own (KB)", "یا مقدار دلخواه (کیلوبایت)"),
+                    color = YosraColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp))
+                PowHint(homeText(
+                    "Default is 256 KB. Bigger helps distant, high-delay exits; too big adds delay and memory use.",
+                    "پیش‌فرض ۲۵۶ کیلوبایت است. بزرگ‌تر برای خروجی دور و پرتأخیر کمک می‌کند؛ خیلی بزرگ تأخیر و مصرف حافظه را زیاد می‌کند.",
+                ))
+                OutlinedTextField(
+                    value = customText,
+                    onValueChange = { customText = it.filter { ch -> ch.isDigit() }.take(5); customError = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(homeText("Custom buffer (KB)", "مقدار دلخواه (کیلوبایت)")) },
+                    placeholder = { Text(homeLtr("64–8192")) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent, cursorColor = accent, focusedLabelColor = accent),
+                )
+                if (customError.isNotBlank()) {
+                    Text(customError, color = YosraColors.ErrorRed, fontSize = PowHintSize,
+                        modifier = Modifier.padding(horizontal = 4.dp))
+                }
+                PowButton(
+                    text = homeText("Apply custom", "اعمال مقدار دلخواه"),
+                    enabled = customText.isNotBlank(),
+                    accent = accent, filled = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val value = customText.toIntOrNull()
+                        if (value == null || value !in PowEngineSettings.TUN_TCP_BUFFER_MIN_KB..PowEngineSettings.TUN_TCP_BUFFER_MAX_KB) {
+                            customError = rangeError
+                        } else {
+                            closeAfterSelect(value)
                         }
                     },
                 )

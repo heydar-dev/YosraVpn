@@ -188,8 +188,19 @@ object PowCoreConfig {
         else -> protocol.uppercase()
     }
 
-    fun outerBudgetMs(protocol: String, retune: Boolean = false, scanMode: String = SCAN_BALANCED): Long {
-        if (retune) {
+    fun outerBudgetMs(
+        protocol: String,
+        retune: Boolean = false,
+        scanMode: String = SCAN_BALANCED,
+        recovery: Boolean = false,
+    ): Long {
+        // Recovery (hard failure) is a reconnect, not a quality retune:
+        // it gets the same generous budget as a manual connect so the
+        // deep scan waves (incl. port 8095) can actually run. The short
+        // retune budget only covers known UDP/1701 gateways, which is
+        // exactly what failed in Heydar's 21 Dec log while manual
+        // reconnect found 162.159.198.2:8095 in 1s of scanning.
+        if (retune && !recovery) {
             return when (protocol) {
                 "masque" -> 14_000L
                 "wireguard" -> 11_000L

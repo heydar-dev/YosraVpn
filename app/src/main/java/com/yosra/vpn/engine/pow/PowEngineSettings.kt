@@ -90,6 +90,8 @@ data class PowEngineSettings(
      * H3 scan probes, the real H3 connection, migration and idle resend.
      */
     val masqueStunOpener: Boolean = false,
+    /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
+    val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
 ) {
     /**
      * True only when the user explicitly chose IPv6 in the MASQUE IP-type
@@ -262,6 +264,7 @@ data class PowEngineSettings(
             // Any interval/timeout combination is allowed; the choice list
             // already keeps the timeout at 5s or more (>= the 3s floor).
             h2KeepaliveTimeoutSecs = snapToChoice(h2KeepaliveTimeoutSecs, H2_KEEPALIVE_TIMEOUT_CHOICES),
+            tunTcpBufferKb = tunTcpBufferKb.coerceIn(TUN_TCP_BUFFER_MIN_KB, TUN_TCP_BUFFER_MAX_KB),
             masqueCarrierMode = CARRIER_AUTO,
             carrierFlipEnabled = if (legacyPin) false else carrierFlipEnabled,
             // Always on — toggles removed from UI; ignore any old off prefs.
@@ -307,6 +310,10 @@ data class PowEngineSettings(
         val H2_KEEPALIVE_CHOICES = listOf(5, 10, H2_KEEPALIVE_DEFAULT_SECS, 30)
         const val H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS = 20
         val H2_KEEPALIVE_TIMEOUT_CHOICES = listOf(5, 10, H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS)
+        const val TUN_TCP_BUFFER_DEFAULT_KB = 256
+        val TUN_TCP_BUFFER_CHOICES_KB = listOf(256, 512, 1_024, 2_048, 4_096)
+        const val TUN_TCP_BUFFER_MIN_KB = 64
+        const val TUN_TCP_BUFFER_MAX_KB = 8_192
         const val CARRIER_AUTO = "auto"
         const val CARRIER_H2 = "h2"
         const val CARRIER_H3 = "h3"

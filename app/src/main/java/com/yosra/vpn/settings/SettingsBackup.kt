@@ -878,6 +878,9 @@ object SettingsBackup {
             // Old backups have no key: bag.bool falls back to current, which
             // is off unless the user already turned it on in this install.
             masqueStunOpener = bag.bool("${p}adv_masque_stun_opener", current.masqueStunOpener),
+            tunTcpBufferKb = bag.num("${p}adv_tun_tcp_buffer_kb", current.tunTcpBufferKb, d.tunTcpBufferKb) {
+                it in PowEngineSettings.TUN_TCP_BUFFER_CHOICES_KB
+            },
             psiphonStrategy = bag.choice(
                 "${p}psiphon_connection_strategy",
                 current.psiphonStrategy,
@@ -1069,6 +1072,7 @@ object SettingsBackup {
         settings.putTyped("${p}adv_idle_bridge_check", "bool", value.idleBridgeCheck)
         settings.putTyped("${p}adv_chain_exit_behind_warp", "bool", value.chainExitBehindWarp)
         settings.putTyped("${p}adv_masque_stun_opener", "bool", value.masqueStunOpener)
+        settings.putTyped("${p}adv_tun_tcp_buffer_kb", "int", value.tunTcpBufferKb)
         settings.putTyped("${p}psiphon_connection_strategy", "string", value.psiphonStrategy)
         settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)
     }
@@ -1185,7 +1189,7 @@ object SettingsBackup {
         "${POW}link_recipe", "${POW}carrier_choice", "${POW}saved_ips_only",
         "${POW}chain_psiphon", "${POW}exit_mode", "${POW}riseup_country",
         "${POW}gate_country", "${POW}gate_cache_hours", "${POW}adv_chain_exit_behind_warp",
-        "${POW}adv_masque_stun_opener",
+        "${POW}adv_masque_stun_opener", "${POW}adv_tun_tcp_buffer_kb",
         "${POW}h2_fragmentation", "${POW}scan_mode", "${POW}optimized_mode",
         "${POW}key_fetch", "${POW}psiphon_tunnel_pool", "${POW}quic_tuned",
         "${POW}adv_logcat_mirror", "${POW}adv_h2_obfuscation", "${POW}adv_tun_mtu",

@@ -45,6 +45,7 @@ object PowTun2Socks {
         address: PrivateAddress,
         backend: TunBackend,
         udp: Boolean,
+        tcpBufferKb: Int = PowEngineSettings.TUN_TCP_BUFFER_DEFAULT_KB,
     ): Boolean {
         if (socksProxyPort <= 0) return false
         stopLocked()
@@ -54,7 +55,7 @@ object PowTun2Socks {
                     socksProxyPort, mtu, udp, address.router, PowTunRelayConfig.MAPDNS_CACHE_SIZE,
                 ),
             ) {
-                "yosra-pow/hev.yml" to PowTunRelayConfig.yaml(mtu, socksProxyPort, address.ipAddress, address.router)
+                "yosra-pow/hev.yml" to PowTunRelayConfig.yaml(mtu, socksProxyPort, address.ipAddress, address.router, tcpBufferKb)
             }
             relayDescriptor = tunFd
         } catch (error: Throwable) {
@@ -63,7 +64,7 @@ object PowTun2Socks {
         }
         AppLogRepository.info(
             LogSource.POW,
-            "tun2socks started mtu=${mtu.coerceIn(PowTunRelayConfig.MIN_MTU, PowTunRelayConfig.MAX_CUSTOM_MTU)} → SOCKS 127.0.0.1:$socksProxyPort",
+            "tun2socks started mtu=${mtu.coerceIn(PowTunRelayConfig.MIN_MTU, PowTunRelayConfig.MAX_CUSTOM_MTU)} tcp-buffer=${PowTunRelayConfig.tcpBufferSize(tcpBufferKb) / 1_024}KB → SOCKS 127.0.0.1:$socksProxyPort",
         )
         return true
     }

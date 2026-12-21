@@ -179,6 +179,7 @@ class PowConnectionCoordinator(
     @Volatile private var restoreJob: Job? = null
     private val restoreWaiting = AtomicBoolean(false)
     private val restoreAttempts = AtomicInteger(0)
+    private val restoreFailures = AtomicInteger(0)
     /** Ignore VPN-up / link callbacks as path-loss until first settle after ready. */
     @Volatile private var connectGraceUntilMs = 0L
     @Volatile private var lastRadioIdentity: PowRadioIdentity? = null
@@ -519,6 +520,7 @@ class PowConnectionCoordinator(
                                 tunAddress,
                                 tunBackend,
                                 udp = false,
+                                tcpBufferKb = currentSettings.tunTcpBufferKb,
                             )
                         ) {
                             PowSocksConnectOnly.stop()
@@ -580,6 +582,7 @@ class PowConnectionCoordinator(
                             tunAddress,
                             tunBackend,
                             udp = false,
+                            tcpBufferKb = currentSettings.tunTcpBufferKb,
                         )
                     ) {
                         PowSocksConnectOnly.stop()
@@ -662,7 +665,11 @@ class PowConnectionCoordinator(
         beginNetworkRestore(reason)
     }
 
-    suspend fun recoverBehindTun(reason: String, force: Boolean = false): Boolean {
+    suspend fun recoverBehindTun(
+        reason: String,
+        force: Boolean = false,
+        escalateCleanRestart: Boolean = false,
+    ): Boolean {
         if (stopRequested.get()) return false
         if (!proxyMode && !PowTun2Socks.isRunning) return false
         return retuneMutex.withLock {
@@ -675,8 +682,27 @@ class PowConnectionCoordinator(
                 AppLogRepository.warning(LogSource.POW, "Yosra EoW path refresh limit reached")
                 return@withLock false
             }
+            if (escalateCleanRestart) {
+                // A failed reconnect must not loop on the same half-dead state
+                // that a manual disconnect would have cleared: drop the second
+                // tunnel, forget cached endpoints and force a full rebuild.
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Reconnect failed once — clean restart: clearing caches and rebuilding fully",
+                )
+                PowStatusStore.note("Reconnect: clean restart after failed attempt")
+                runCatching { sidecar.stop() }
+                crashRecovers.set(0)
+                val forgotten = PowCoreConfig.forgetPathMemory(appContext)
+                if (forgotten > 0) {
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Cleared $forgotten cached WARP endpoint(s) for clean restart",
+                    )
+                }
+            }
             // Outer must accept SOCKS and actually forward traffic — isRunning alone can be a zombie.
-            val outerAlive = !psiphonOnly &&
+            val outerAlive = !escalateCleanRestart && !psiphonOnly &&
                 PowNative.isRunning() &&
                 PowNative.isReady() &&
                 outerProxyResponsive()
@@ -878,6 +904,7 @@ class PowConnectionCoordinator(
         if (!restoreWaiting.compareAndSet(false, true)) return
         innerReady = false
         restoreAttempts.set(0)
+        restoreFailures.set(0)
         cancelQualityWork()
         publishReconnecting(reason)
         registerNetworkCallback()
@@ -893,7 +920,11 @@ class PowConnectionCoordinator(
             if (delayMs > 0L) delay(delayMs)
             if (stopRequested.get() || !restoreWaiting.get() || session != sessionGeneration.get()) return@launch
             val recovered = try {
-                recoverBehindTun(reason, force = true)
+                recoverBehindTun(
+                    reason,
+                    force = true,
+                    escalateCleanRestart = PowNetworkRestore.shouldEscalate(restoreFailures.get()),
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -903,6 +934,7 @@ class PowConnectionCoordinator(
             if (recovered) {
                 finishNetworkRestore()
             } else {
+                restoreFailures.incrementAndGet()
                 AppLogRepository.warning(
                     LogSource.POW,
                     "Yosra EoW reconnect missed ($reason); waiting for the next attempt",
@@ -917,6 +949,7 @@ class PowConnectionCoordinator(
     private fun finishNetworkRestore() {
         restoreWaiting.set(false)
         restoreAttempts.set(0)
+        restoreFailures.set(0)
         crashRecovers.set(0)
         restoreJob = null
         publishConnected()
@@ -925,6 +958,7 @@ class PowConnectionCoordinator(
     private fun cancelNetworkRestore() {
         restoreWaiting.set(false)
         restoreAttempts.set(0)
+        restoreFailures.set(0)
         restoreJob?.cancel()
         restoreJob = null
         cancelSimSwitchWork()
@@ -1151,6 +1185,7 @@ class PowConnectionCoordinator(
         scanMode: String = PowCoreConfig.SCAN_BALANCED,
         silent: Boolean = false,
         retune: Boolean = false,
+        recovery: Boolean = false,
         chainPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT,
         forcedPeer: String? = null,
     ): String? {
@@ -1197,6 +1232,7 @@ class PowConnectionCoordinator(
                 protocol,
                 retune = retune && !scansCarriedH3,
                 scanMode = attemptScan,
+                recovery = recovery,
             )
             val peerStartupMs = if (retune && forcedPeer == null && protocol == "masque" && plan.masqueTransport == "h2") {
                 MASQUE_H2_PEER_STARTUP_MS
@@ -1235,7 +1271,7 @@ class PowConnectionCoordinator(
                     currentSettings,
                     discovery = discovery,
                     scanMode = attemptScan,
-                    deepScanContinuation = !retune && forcedPeer == null,
+                    deepScanContinuation = (!retune || recovery) && forcedPeer == null,
                 )
             } else {
                 PowGhostHandover.shadowChainJson(appContext, protocol, currentSettings, chainPort)
@@ -1289,7 +1325,12 @@ class PowConnectionCoordinator(
             masquePeerSelectedAtMs = null
             val scanStartedAtMs = SystemClock.elapsedRealtime()
             thread.start()
-            if (awaitOuterProxy(scanStartedAtMs, budget, chainPort, peerStartupMs)) {
+            // Hard cap: a recovery attempt once ran 109s against a 14s
+            // budget. Never let the wait itself overrun the budget.
+            val outerUp = withTimeoutOrNull(budget + peerStartupMs + 2_000L) {
+                awaitOuterProxy(scanStartedAtMs, budget, chainPort, peerStartupMs)
+            } ?: false
+            if (outerUp) {
                 store.saveOuterProtocol(protocol)
                 lastOuterProtocol = protocol
                 wonTransport = if (protocol == "masque") plan.masqueTransport else ""
@@ -1540,7 +1581,7 @@ class PowConnectionCoordinator(
         } else {
             val fd = tunFd ?: error("VPN interface missing")
             PowStatusStore.update(PowPhase.BRIDGING, 90, "Routing device traffic through WARP")
-            if (!PowTun2Socks.start(service, fd, warpSocks, sessionMtu, tunAddress, tunBackend, udp = true)) {
+            if (!PowTun2Socks.start(service, fd, warpSocks, sessionMtu, tunAddress, tunBackend, udp = true, tcpBufferKb = currentSettings.tunTcpBufferKb)) {
                 error("Could not start whole-device routing")
             }
             routing = true
@@ -3125,14 +3166,15 @@ class PowConnectionCoordinator(
                     retune = true,
                 )
             } else {
-                withRetuneHunt {
-                    raiseOuterLeg(
-                        discovery = PowCoreConfig.DISCOVERY_FRESH,
-                        scanMode = PowCoreConfig.SCAN_TURBO,
-                        silent = true,
-                        retune = true,
-                    )
-                }
+                // Recovery = reconnect: same scan mode, deep waves and
+                // budget as a manual connect, manual carrier pin kept.
+                raiseOuterLeg(
+                    discovery = PowCoreConfig.DISCOVERY_FRESH,
+                    scanMode = PowCoreConfig.normalizeScanMode(currentSettings.scanMode),
+                    silent = true,
+                    retune = true,
+                    recovery = true,
+                )
             }
             if (outer == null) {
                 AppLogRepository.warning(LogSource.POW, "Could not raise a fresh WARP hop")

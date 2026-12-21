@@ -196,6 +196,10 @@ class PowEngineIsolationTest {
         assertEquals(75_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "turbo"))
         assertEquals(135_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "balanced"))
         assertEquals(225_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "thorough"))
+        // Recovery reconnect gets the manual budget, not the 14s retune cap.
+        assertEquals(150_000L, PowCoreConfig.outerBudgetMs("masque", retune = true, scanMode = "turbo", recovery = true))
+        assertEquals(210_000L, PowCoreConfig.outerBudgetMs("masque", retune = true, recovery = true))
+        assertTrue(PowCoreConfig.outerBudgetMs("masque", retune = true, recovery = true) > 14_000L)
     }
 
     @Test
@@ -423,7 +427,16 @@ class PowTunRelayConfigTest {
         assertEquals("off", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "masque", h2Plan))
         assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "wireguard", h2Plan))
         assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(), "masque", h2Plan))
-        assertTrue(yaml.contains("tcp-buffer-size: 1048576"))
+        assertTrue(yaml.contains("tcp-buffer-size: 262144"))
+        assertTrue(
+            PowTunRelayConfig.yaml(1280, 1818, "198.18.0.1", "198.18.0.2", tcpBufferKb = 1_024)
+                .contains("tcp-buffer-size: 1048576"),
+        )
+        assertEquals(256, PowEngineSettings().tunTcpBufferKb)
+        assertEquals(4_096, PowEngineSettings(tunTcpBufferKb = 4_096).validated().tunTcpBufferKb)
+        assertEquals(8_192, PowEngineSettings(tunTcpBufferKb = 999_999).validated().tunTcpBufferKb)
+        assertEquals(64, PowEngineSettings(tunTcpBufferKb = 1).validated().tunTcpBufferKb)
+        assertEquals(768, PowEngineSettings(tunTcpBufferKb = 768).validated().tunTcpBufferKb)
         assertTrue(yaml.contains("task-stack-size: 262144"))
         assertTrue(yaml.contains("connect-timeout: 2000"))
         assertTrue(yaml.contains("port: ${PowCoreConfig.SOCKS_PORT}"))

@@ -98,6 +98,13 @@ class PowNetworkRestoreTest {
     }
 
     @Test
+    fun failedReconnectEscalatesToCleanRestart() {
+        assertFalse(PowNetworkRestore.shouldEscalate(0))
+        assertTrue(PowNetworkRestore.shouldEscalate(1))
+        assertTrue(PowNetworkRestore.shouldEscalate(5))
+    }
+
+    @Test
     fun reconnectCopyStaysUiSafe() {
         assertEquals(
             "Reconnecting after the tunnel stopped passing traffic.",

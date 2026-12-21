@@ -11,6 +11,11 @@ internal object PowNetworkRestore {
     /** SIM / default-data subscription changes need a longer settle. */
     const val SIM_SWITCH_DEBOUNCE_MS = 2_000L
 
+    /** After this many failed reconnects, escalate to a clean full restart. */
+    const val ESCALATE_AFTER_FAILURES = 1
+
+    fun shouldEscalate(failures: Int): Boolean = failures >= ESCALATE_AFTER_FAILURES
+
     fun delayMs(attemptIndex: Int): Long {
         val index = attemptIndex.coerceAtLeast(0).coerceAtMost(BACKOFF_MS.lastIndex)
         return BACKOFF_MS[index]
