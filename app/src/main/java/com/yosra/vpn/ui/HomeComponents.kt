@@ -1735,6 +1735,10 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 PowStepCopy("WireGuard scan continuing", text.substringAfter(":").trim())
             text.startsWith("H3 New Method scan:") ->
                 PowStepCopy("H3 New Method scan", text.substringAfter(":").trim())
+            text.startsWith("Gateway ranking:") ->
+                PowStepCopy("Gateway ranked by speed", text.substringAfter(":").trim())
+            text.startsWith("Parallel carriers:") && text.contains("active") ->
+                PowStepCopy("Parallel carriers", text.substringAfter(":").trim().substringBefore(" ("))
             text.contains("STUN opener") -> PowStepCopy("STUN opener sent")
             else -> PowStepCopy(text)
         }
@@ -1890,6 +1894,10 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("اسکن WireGuard ادامه دارد", text.substringAfter(":").trim())
         text.startsWith("H3 New Method scan:") ->
             PowStepCopy("اسکن روش جدید H3", text.substringAfter(":").trim())
+        text.startsWith("Gateway ranking:") ->
+            PowStepCopy("گیت‌وی بر اساس سرعت انتخاب شد", text.substringAfter(":").trim())
+        text.startsWith("Parallel carriers:") && text.contains("active") ->
+            PowStepCopy("حامل‌های موازی", text.substringAfter(":").trim().substringBefore(" ("))
         text.contains("STUN opener") -> PowStepCopy("بازکننده STUN ارسال شد")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
     }

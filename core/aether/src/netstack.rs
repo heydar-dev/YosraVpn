@@ -320,6 +320,7 @@ impl UdpSender {
 
 #[derive(Clone)]
 pub struct StackHandle {
+    pub id: u64,
     cmd_tx: mpsc::Sender<Cmd>,
     /// Bit 1 = IPv4 address present, bit 2 = IPv6 address present.
     families: Arc<AtomicU8>,
@@ -625,7 +626,9 @@ pub fn spawn_with_ipv4_mtu(
 
     tokio::spawn(run(stack, cmd_rx, data_in_rx, inbound_rx, outbound_tx));
 
+    static NEXT_STACK_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     Ok(StackHandle {
+        id: NEXT_STACK_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         cmd_tx,
         families: Arc::new(AtomicU8::new(
             u8::from(v4.is_some()) | (u8::from(v6.is_some()) << 1),

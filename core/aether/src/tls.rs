@@ -265,14 +265,35 @@ pub fn build_config(params: &TlsParams) -> Result<quiche::Config> {
 }
 
 /// DATAGRAM queue length used by the optional HTTP/3 tuning (default is 65536).
-pub const TUNED_DGRAM_QUEUE: usize = 2048;
+/// 512 datagrams is still ~650 KB of queue; 2048 held ~2.6 MB, seconds of
+/// stale traffic at the ~1 MB/s this path sustains on a filtered carrier.
+pub const TUNED_DGRAM_QUEUE: usize = 512;
 
-/// Optional HTTP/3 tuning (`AETHER_QUIC_TUNED=1`): BBRv2 congestion control and
-/// short DATAGRAM queues, so a burst waits in the device's TCP instead of
-/// sitting seconds deep inside QUIC. Off leaves `build_config` untouched.
+/// Initial congestion window (packets) for the optional HTTP/3 tuning.
+/// quiche's default is 10 packets (~13 KB), so at the ~140 ms RTT measured
+/// on MCI the upload/ACK clock starts near 90 KB/s and needs several RTTs
+/// of slow start before it stops throttling the download's ACKs. 32 packets
+/// (~42 KB) starts near 300 KB/s without bursting a filtered UDP path.
+pub const TUNED_INITIAL_CWND_PACKETS: usize = 32;
+
+/// Advertised `max_ack_delay` (ms) for the optional HTTP/3 tuning.
+/// The default 25 ms is a large slice of a 140 ms RTT; promising ACKs
+/// within 10 ms lets the edge clock its congestion window sooner.
+pub const TUNED_MAX_ACK_DELAY_MS: u64 = 10;
+
+/// Optional HTTP/3 tuning (`AETHER_QUIC_TUNED=1`): BBRv2 congestion control,
+/// pacing, a larger initial window, faster ACKs and short DATAGRAM queues,
+/// so a burst waits in the device's TCP instead of sitting seconds deep
+/// inside QUIC. Off leaves `build_config` untouched. Note the stream
+/// flow-control windows in `build_config` (10 MB / 2 MB) do not govern
+/// CONNECT-IP traffic at all: IP packets ride unreliable DATAGRAM frames,
+/// so download speed is set by the edge's congestion window, datagram loss
+/// on the carrier, and the inner TCP window — not by those values.
 pub fn apply_quic_tuning(config: &mut quiche::Config) {
     config.set_cc_algorithm(quiche::CongestionControlAlgorithm::Bbr2Gcongestion);
     config.enable_pacing(true);
+    config.set_initial_congestion_window_packets(TUNED_INITIAL_CWND_PACKETS);
+    config.set_max_ack_delay(TUNED_MAX_ACK_DELAY_MS);
     config.enable_dgram(true, TUNED_DGRAM_QUEUE, TUNED_DGRAM_QUEUE);
 }
 

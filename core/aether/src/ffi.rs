@@ -193,7 +193,15 @@ struct NativeStartOptions {
     /// STUN opener before the MASQUE H3 handshake. Missing = off.
     #[serde(default)]
     masque_stun_opener: Option<bool>,
+    #[serde(default = "default_true")]
+    gateway_throughput_ranking: bool,
+    #[serde(default)]
+    parallel_masque_carriers: bool,
+    #[serde(default = "default_parallel_count")]
+    parallel_carrier_count: usize,
 }
+
+fn default_parallel_count() -> usize { 3 }
 
 fn default_validate_secs() -> u64 {
     10
@@ -264,6 +272,9 @@ impl Default for NativeStartOptions {
             h2_keepalive_secs: default_keepalive_secs(),
             h2_keepalive_timeout_secs: default_keepalive_timeout_secs(),
             masque_stun_opener: None,
+            gateway_throughput_ranking: true,
+            parallel_masque_carriers: false,
+            parallel_carrier_count: default_parallel_count(),
         }
     }
 }
@@ -349,6 +360,9 @@ impl TryFrom<NativeStartOptions> for StartOptions {
         options.h2_keepalive_secs = value.h2_keepalive_secs.clamp(3, 120);
         options.h2_keepalive_timeout_secs = value.h2_keepalive_timeout_secs.clamp(3, 120);
         options.masque_stun_opener = value.masque_stun_opener.unwrap_or(false);
+        options.gateway_throughput_ranking = value.gateway_throughput_ranking;
+        options.parallel_masque_carriers = value.parallel_masque_carriers;
+        options.parallel_carrier_count = value.parallel_carrier_count.clamp(2, 4);
         options.http_proxy = match value.http_proxy.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(raw) => Some(parse_address("http_proxy", raw)?),
@@ -944,6 +958,9 @@ mod tests {
         assert!(options.wireguard_data_check);
         // Missing key: the STUN opener stays off.
         assert!(!options.masque_stun_opener);
+        assert!(options.gateway_throughput_ranking);
+        assert!(!options.parallel_masque_carriers);
+        assert_eq!(options.parallel_carrier_count, 3);
     }
 
     #[test]

@@ -10,6 +10,7 @@ object PowCoreConfig {
     const val CHAIN_SOCKS_PORT = 1820
     // Psiphon tunnel 2 ("two tunnels at once"); 1821/1822 belong to the ghost handover.
     const val SIDECAR_SOCKS_PORT = 1823
+    const val PARALLEL_CARRIER_COUNT = 3
     const val OUTER_AUTO = "auto"
     const val DISCOVERY_CACHE = "cache"
     const val DISCOVERY_FRESH = "fresh"
@@ -117,6 +118,9 @@ object PowCoreConfig {
         // protocol, so the core's switch matches the setting exactly; the
         // core only acts on it for MASQUE HTTP/3 dials.
         put("masque_stun_opener", settings.validated().masqueStunOpener)
+        put("gateway_throughput_ranking", settings.validated().gatewayThroughputRanking)
+        put("parallel_masque_carriers", settings.validated().parallelMasqueCarriers)
+        put("parallel_carrier_count", PARALLEL_CARRIER_COUNT)
         put("obfuscation_profile", obfuscationFor(settings, protocol, plan))
         put("retry_obfuscation_profiles", true)
         put("tls_curve_preset", "chrome")

@@ -18,6 +18,15 @@ class PowStartupSpeedPickerTest {
         assertFalse(PowStartupSpeedPicker.validPeer("162.159.198.1:0"))
     }
 
+    @Test fun gatewayCandidatesRememberedFirstSameFamilyAtMostTwo() {
+        val got = PowStartupSpeedPicker.gatewayCandidates(
+            "162.159.198.2:8095",
+            listOf("162.159.198.2:8095", "162.159.199.1:1701", "[2606:4700::1]:443", "bad"),
+            "162.159.198.1:1701",
+        )
+        assertEquals(listOf("162.159.198.1:1701", "162.159.199.1:1701"), got)
+    }
+
     @Test fun unavailableDownloadKeepsTheExistingConnectionUntouched() = runBlocking {
         var activations = 0
         val result = PowStartupSpeedPicker.select(first, listOf(second), { 0L },

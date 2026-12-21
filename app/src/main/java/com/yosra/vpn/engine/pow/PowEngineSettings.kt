@@ -90,6 +90,10 @@ data class PowEngineSettings(
     val masqueStunOpener: Boolean = false,
     /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
     val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
+    /** Rank 2-3 healthy MASQUE gateways by a short download sample (existing startup probe, extended). On by default. */
+    val gatewayThroughputRanking: Boolean = true,
+    /** 3 independent MASQUE carriers, flows hashed across them. Off by default (battery/data). */
+    val parallelMasqueCarriers: Boolean = false,
 ) {
     /**
      * True only when the user explicitly chose IPv6 in the MASQUE IP-type

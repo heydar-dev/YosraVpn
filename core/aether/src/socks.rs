@@ -137,7 +137,129 @@ pub async fn serve(listen: SocketAddr, stack: StackHandle) -> Result<()> {
     serve_with_policy(listen, stack, false).await
 }
 
+/// Sticky service-group distribution across independent carriers.
+///
+/// This is the same logic as the app's PowStickyRoute for "two tunnels at
+/// once", generalised from 2 Psiphon tunnels to N MASQUE carriers: every
+/// connection of one service (Instagram+CDNs, YouTube+Google, ...) is
+/// pinned to one carrier so the service sees one exit IP, different
+/// services spread by a stable FNV-1a hash of the group, meta/google
+/// start apart, and a pin only moves when its carrier dies. It lives in
+/// the core because carrier SOCKS distribution happens here; the Kotlin
+/// sidecar logic itself is unchanged and not duplicated there.
+pub fn sticky_group(target: &str) -> String {
+    const GROUPS: &[(&str, &[&str])] = &[
+        ("meta", &["instagram.com","cdninstagram.com","fbcdn.net","facebook.com","facebook.net","fb.com","fb.me","fbsbx.com","messenger.com","m.me","whatsapp.com","whatsapp.net","wa.me","threads.net","threads.com","meta.com"]),
+        ("google", &["google.com","googleapis.com","gstatic.com","googleusercontent.com","googlevideo.com","youtube.com","youtu.be","ytimg.com","ggpht.com","youtube-nocookie.com","gvt1.com","gvt2.com","gvt3.com","android.com","gmail.com","googlesyndication.com","doubleclick.net","google-analytics.com","googletagmanager.com","app-measurement.com","withgoogle.com"]),
+        ("telegram", &["telegram.org","t.me","telegram.me","telesco.pe","cdn-telegram.org","tdesktop.com"]),
+        ("x", &["x.com","twitter.com","twimg.com","t.co"]),
+        ("tiktok", &["tiktok.com","tiktokcdn.com","tiktokv.com","tiktokcdn-us.com","byteoversea.com","ibytedtos.com","ibyteimg.com","muscdn.com","musical.ly"]),
+        ("apple", &["apple.com","icloud.com","mzstatic.com","apple-cloudkit.com","cdn-apple.com","aaplimg.com"]),
+        ("microsoft", &["microsoft.com","live.com","office.com","office.net","microsoftonline.com","msftauth.net","outlook.com","skype.com","msn.com","bing.com"]),
+        ("netflix", &["netflix.com","nflxvideo.net","nflximg.net","nflxext.com","nflxso.net"]),
+        ("spotify", &["spotify.com","scdn.co","spotifycdn.com"]),
+        ("discord", &["discord.com","discord.gg","discordapp.com","discordapp.net","discord.media"]),
+        ("reddit", &["reddit.com","redd.it","redditmedia.com","redditstatic.com"]),
+        ("snapchat", &["snapchat.com","sc-cdn.net"]),
+        ("paypal", &["paypal.com","paypalobjects.com"]),
+    ];
+    let host = target.trim().trim_end_matches('.').to_ascii_lowercase();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() { return "ip:?".into(); }
+    if host.contains(':') || host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return format!("ip:{host}");
+    }
+    let labels: Vec<&str> = host.split('.').filter(|l| !l.is_empty()).collect();
+    for start in 0..labels.len() {
+        let suffix = labels[start..].join(".");
+        for (group, domains) in GROUPS {
+            if domains.contains(&suffix.as_str()) { return (*group).into(); }
+        }
+    }
+    let n = labels.len();
+    if (n >= 2 && labels[n - 2] == "google")
+        || (n >= 3 && labels[n - 3] == "google" && ["co", "com"].contains(&labels[n - 2]))
+    {
+        return "google".into();
+    }
+    if n <= 2 { return labels.join("."); }
+    let second = ["co","com","net","org","gov","edu","ac","or","ne","go"];
+    let take = if labels[n - 1].len() == 2 && second.contains(&labels[n - 2]) { 3 } else { 2 };
+    labels[n - take..].join(".")
+}
+
+pub fn sticky_preferred(group: &str, carriers: usize) -> usize {
+    if carriers <= 1 { return 0; }
+    match group {
+        "google" => 0,
+        "meta" => 1.min(carriers - 1),
+        _ => {
+            let mut hash: i32 = 0x811c9dc5u32 as i32;
+            for ch in group.chars() {
+                hash ^= ch as i32;
+                hash = hash.wrapping_mul(0x01000193);
+            }
+            (hash as i64).rem_euclid(carriers as i64) as usize
+        }
+    }
+}
+
+static STICKY_PINS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Pick the carrier stack for a target, pinning its service group.
+/// A pin whose carrier died moves once to the preferred survivor.
+pub fn sticky_carrier_index(target: &str, stacks: &[StackHandle]) -> usize {
+    if stacks.len() <= 1 { return 0; }
+    let group = sticky_group(target);
+    let mut pins = STICKY_PINS.lock().unwrap();
+    if let Some(id) = pins.get(&group) {
+        if let Some(index) = stacks.iter().position(|s| s.id == *id) {
+            return index;
+        }
+    }
+    let index = sticky_preferred(&group, stacks.len());
+    if pins.len() < 4096 {
+        pins.insert(group, stacks[index].id);
+    }
+    index
+}
+
+pub type SharedStacks = std::sync::Arc<std::sync::RwLock<Vec<StackHandle>>>;
+
+pub async fn serve_multi_shared(listen: SocketAddr, stacks: SharedStacks) -> Result<()> {
+    let listener = TcpListener::bind(listen).await?;
+    log::info!("socks5 listening on {listen} (parallel carriers)");
+    let bind_ip = listen.ip();
+    loop {
+        let (sock, peer) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                if let Some(delay) = accept_backoff(&error) {
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                return Err(error.into());
+            }
+        };
+        let snapshot = stacks.read().unwrap().clone();
+        tokio::spawn(async move {
+            if let Err(e) = handle_client_multi(sock, snapshot, bind_ip, false, peer.port()).await {
+                log::debug!("socks client {peer} ended: {e}");
+            }
+        });
+    }
+}
+
+pub async fn serve_multi(listen: SocketAddr, stacks: Vec<StackHandle>) -> Result<()> {
+    serve_multi_with_policy(listen, stacks, false).await
+}
+
 pub async fn serve_with_policy(listen: SocketAddr, stack: StackHandle, exit_only: bool) -> Result<()> {
+    serve_multi_with_policy(listen, vec![stack], exit_only).await
+}
+
+pub async fn serve_multi_with_policy(listen: SocketAddr, stacks: Vec<StackHandle>, exit_only: bool) -> Result<()> {
     let listener = TcpListener::bind(listen).await?;
     log::info!("socks5 listening on {listen}");
     let bind_ip = listen.ip();
@@ -158,9 +280,9 @@ pub async fn serve_with_policy(listen: SocketAddr, stack: StackHandle, exit_only
             }
         };
 
-        let stack = stack.clone();
+        let stacks = stacks.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_client(sock, stack, bind_ip, exit_only).await {
+            if let Err(e) = handle_client_multi(sock, stacks, bind_ip, exit_only, peer.port()).await {
                 log::debug!("socks client {peer} ended: {e}");
             }
         });
@@ -191,7 +313,7 @@ pub fn accept_backoff(error: &std::io::Error) -> Option<std::time::Duration> {
     }
 }
 
-async fn handle_client(mut sock: TcpStream, stack: StackHandle, bind_ip: IpAddr, exit_only: bool) -> Result<()> {
+async fn handle_client_multi(mut sock: TcpStream, stacks: Vec<StackHandle>, bind_ip: IpAddr, exit_only: bool, client_port: u16) -> Result<()> {
     handshake(&mut sock).await?;
 
     let mut head = [0u8; 4];
@@ -204,6 +326,9 @@ async fn handle_client(mut sock: TcpStream, stack: StackHandle, bind_ip: IpAddr,
     let atyp = head[3];
     let (target, port) = read_target(&mut sock, atyp).await?;
 
+    let _ = client_port;
+    let index = sticky_carrier_index(&target.to_string(), &stacks);
+    let stack = stacks.into_iter().nth(index).expect("carrier index in range");
     match cmd {
         CMD_CONNECT => handle_connect(sock, stack, target, port, exit_only).await,
         CMD_UDP_ASSOCIATE if !exit_only => handle_udp_associate(sock, stack, bind_ip, target, port).await,
@@ -1151,6 +1276,18 @@ mod accept_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sticky_groups_match_pow_sticky_route() {
+        assert_eq!(sticky_group("scontent.cdninstagram.com"), "meta");
+        assert_eq!(sticky_group("rr1.googlevideo.com"), "google");
+        assert_eq!(sticky_group("www.example.co.uk"), "example.co.uk");
+        assert_eq!(sticky_group("162.159.198.2"), "ip:162.159.198.2");
+        assert_eq!(sticky_preferred("google", 3), 0);
+        assert_eq!(sticky_preferred("meta", 3), 1);
+        assert_eq!(sticky_preferred("example.com", 3), sticky_preferred("example.com", 3));
+    }
+
 
     fn parse_resolvers(raw: &str) -> Vec<SocketAddr> {
         let mut servers: Vec<SocketAddr> = Vec::new();

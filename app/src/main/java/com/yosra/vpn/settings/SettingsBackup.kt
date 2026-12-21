@@ -877,6 +877,8 @@ object SettingsBackup {
             // Old backups have no key: bag.bool falls back to current, which
             // is off unless the user already turned it on in this install.
             masqueStunOpener = bag.bool("${p}adv_masque_stun_opener", current.masqueStunOpener),
+            gatewayThroughputRanking = bag.bool("${p}adv_gateway_throughput_ranking", current.gatewayThroughputRanking),
+            parallelMasqueCarriers = bag.bool("${p}adv_parallel_masque_carriers", current.parallelMasqueCarriers),
             tunTcpBufferKb = bag.num("${p}adv_tun_tcp_buffer_kb", current.tunTcpBufferKb, d.tunTcpBufferKb) {
                 it in PowEngineSettings.TUN_TCP_BUFFER_CHOICES_KB
             },
@@ -1070,6 +1072,8 @@ object SettingsBackup {
         settings.putTyped("${p}adv_idle_bridge_check", "bool", value.idleBridgeCheck)
         settings.putTyped("${p}adv_chain_exit_behind_warp", "bool", value.chainExitBehindWarp)
         settings.putTyped("${p}adv_masque_stun_opener", "bool", value.masqueStunOpener)
+        settings.putTyped("${p}adv_gateway_throughput_ranking", "bool", value.gatewayThroughputRanking)
+        settings.putTyped("${p}adv_parallel_masque_carriers", "bool", value.parallelMasqueCarriers)
         settings.putTyped("${p}adv_tun_tcp_buffer_kb", "int", value.tunTcpBufferKb)
         settings.putTyped("${p}psiphon_connection_strategy", "string", value.psiphonStrategy)
         settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)

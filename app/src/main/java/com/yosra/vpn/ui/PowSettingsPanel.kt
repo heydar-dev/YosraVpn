@@ -440,39 +440,6 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                     onSelect = { store.save(settings.copy(carrierChoice = it)) },
                 )
                 PowRowDivider()
-                PowCarrierSettingsPanel()
-                PowRowDivider()
-                PowSwitchRow(
-                    icon = Icons.Outlined.Call,
-                    title = homeText("STUN opener", "بازکننده STUN"),
-                    subtitle = homeText(
-                        "Before MASQUE HTTP/3, send a short call-like UDP (STUN) opener so the path looks like a voice call. Off by default; applies next connection.",
-                        "قبل از MASQUE HTTP/3 یک بازکنندهٔ کوتاه UDP شبیه تماس (STUN) می‌فرستد تا مسیر شبیه تماس صوتی دیده شود. پیش‌فرض خاموش است؛ از اتصال بعدی اعمال می‌شود.",
-                    ),
-                    checked = settings.masqueStunOpener,
-                    accent = accent,
-                    onCheckedChange = { store.save(settings.copy(masqueStunOpener = it)) },
-                )
-                PowRowDivider()
-                PowBufferPickerRow(
-                    icon = Icons.Outlined.Speed,
-                    label = homeText("Transfer buffer", "بافر انتقال"),
-                    sheetTitle = homeText("Transfer buffer", "بافر انتقال"),
-                    selectedKb = settings.tunTcpBufferKb,
-                    accent = accent,
-                    onSelectKb = { store.save(settings.copy(tunTcpBufferKb = it)) },
-                )
-                PowRowDivider()
-                PowPickerRow(
-                    icon = Icons.Outlined.Radar,
-                    label = homeText("Search mode", "حالت جستجو"),
-                    sheetTitle = homeText("Search mode", "حالت جستجو"),
-                    choices = scans,
-                    selectedId = settings.scanMode,
-                    accent = accent,
-                    onSelect = { store.save(settings.copy(scanMode = it)) },
-                )
-                PowRowDivider()
                 PowPickerRow(
                     icon = Icons.Outlined.Public,
                     label = homeText("Exit", "خروجی"),
@@ -502,56 +469,8 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                         onClick = onOpenCountries,
                     )
                 }
-                if (settings.usesGateExit) {
-                    val provider = if (settings.exitMode == PowEngineSettings.EXIT_RISEUP) {
-                        ExitProvider.RISEUP
-                    } else {
-                        ExitProvider.VPN_GATE
-                    }
-                    if (provider == ExitProvider.VPN_GATE) {
-                        PowRowDivider()
-                        PowPickerRow(
-                            icon = Icons.Outlined.Refresh,
-                            label = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
-                            sheetTitle = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
-                            subtitle = homeText(
-                                "On connection. Volunteer relays log connections.",
-                                "هنگام اتصال. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
-                            ),
-                            choices = PowEngineSettings.GATE_CACHE_CHOICES.map {
-                                PowMenuChoice(it.toString(), homeText("$it h", "$it ساعت"), icon = Icons.Outlined.Refresh)
-                            },
-                            selectedId = settings.gateCacheHours.toString(),
-                            accent = accent,
-                            onSelect = { store.save(settings.copy(gateCacheHours = it.toInt())) },
-                        )
-                    }
-                }
-                PowRowDivider()
-                PowSwitchRow(
-                    icon = Icons.Outlined.Bolt,
-                    title = homeText("Optimized mode", "حالت بهینه"),
-                    subtitle = homeText("Lighter checks, less battery", "بررسی‌های سبک‌تر؛ باتری کمتر مصرف می‌شه"),
-                    checked = settings.optimizedMode,
-                    accent = accent,
-                    onCheckedChange = { store.save(settings.copy(optimizedMode = it)) },
-                )
-                PowRowDivider()
-                PowSwitchRow(
-                    icon = Icons.Outlined.Speed,
-                    title = homeText("HTTP/3 tuning", "بهینه‌سازی HTTP/3"),
-                    subtitle = homeText(
-                        "Smoother packet pacing, suits Irancell",
-                        "ارسال منظم‌تر داده؛ روی ایرانسل بهتر جواب می‌ده",
-                    ),
-                    checked = settings.quicTuned,
-                    accent = accent,
-                    onCheckedChange = { store.save(settings.copy(quicTuned = it)) },
-                )
             }
-            PowAdvancedCard(store = store, settings = settings, exits = exits, accent = accent)
-            PowKeyCard(store = store, settings = settings, fetches = fetches, accent = accent)
-            PowLearnedPathsCard(store = store, accent = accent)
+            PowAdvancedCard(store = store, settings = settings, exits = exits, scans = scans, fetches = fetches, accent = accent)
         }
     }
 }
@@ -562,6 +481,8 @@ private fun PowAdvancedCard(
     store: PowEngineStore,
     settings: PowEngineSettings,
     exits: List<PowMenuChoice>,
+    scans: List<PowMenuChoice>,
+    fetches: List<PowMenuChoice>,
     accent: Color,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -673,7 +594,7 @@ private fun PowAdvancedCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    homeText("HTTP/2, MTU, tunnels, logs", "HTTP/2، MTU، تونل، لاگ"),
+                    homeText("Carrier tuning, speed, MTU, tunnels, logs", "تنظیم حامل، سرعت، MTU، تونل، لاگ"),
                     color = YosraColors.TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -691,13 +612,116 @@ private fun PowAdvancedCard(
             )
         }
         PowExpandBody(visible = expanded) {
+                PowCarrierSettingsPanel()
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.Call,
+                    title = homeText("STUN opener", "بازکننده STUN"),
+                    subtitle = homeText(
+                        "Before MASQUE HTTP/3, send a short call-like UDP (STUN) opener so the path looks like a voice call. Off by default; applies next connection.",
+                        "قبل از MASQUE HTTP/3 یک بازکنندهٔ کوتاه UDP شبیه تماس (STUN) می‌فرستد تا مسیر شبیه تماس صوتی دیده شود. پیش‌فرض خاموش است؛ از اتصال بعدی اعمال می‌شود.",
+                    ),
+                    checked = settings.masqueStunOpener,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(masqueStunOpener = it)) },
+                )
+                PowRowDivider()
+                PowBufferPickerRow(
+                    icon = Icons.Outlined.Speed,
+                    label = homeText("Transfer buffer", "بافر انتقال"),
+                    sheetTitle = homeText("Transfer buffer", "بافر انتقال"),
+                    selectedKb = settings.tunTcpBufferKb,
+                    accent = accent,
+                    onSelectKb = { store.save(settings.copy(tunTcpBufferKb = it)) },
+                )
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.Speed,
+                    title = homeText("Rank gateways by speed", "رتبه‌بندی گیت‌وی بر اساس سرعت"),
+                    subtitle = homeText(
+                        "Short download sample on 2-3 healthy gateways, fastest wins. Cached per network. On by default; applies next connection.",
+                        "نمونهٔ دانلود کوتاه روی ۲ تا ۳ گیت‌وی سالم؛ سریع‌ترین انتخاب می‌شود و برای هر شبکه ذخیره می‌شود. پیش‌فرض روشن است؛ از اتصال بعدی اعمال می‌شود.",
+                    ),
+                    checked = settings.gatewayThroughputRanking,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(gatewayThroughputRanking = it)) },
+                )
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.Hub,
+                    title = homeText("Parallel carriers", "حامل‌های موازی"),
+                    subtitle = homeText(
+                        "3 independent MASQUE carriers; each service stays on one carrier, services spread across them. Off by default; applies next connection.",
+                        "۳ حامل مستقل MASQUE؛ هر سرویس روی یک حامل می‌ماند و سرویس‌ها بینشان پخش می‌شوند. پیش‌فرض خاموش است؛ از اتصال بعدی اعمال می‌شود.",
+                    ),
+                    checked = settings.parallelMasqueCarriers,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(parallelMasqueCarriers = it)) },
+                )
+                PowRowDivider()
+                PowPickerRow(
+                    icon = Icons.Outlined.Radar,
+                    label = homeText("Search mode", "حالت جستجو"),
+                    sheetTitle = homeText("Search mode", "حالت جستجو"),
+                    choices = scans,
+                    selectedId = settings.scanMode,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(scanMode = it)) },
+                )
+                if (settings.usesGateExit) {
+                    val provider = if (settings.exitMode == PowEngineSettings.EXIT_RISEUP) {
+                        ExitProvider.RISEUP
+                    } else {
+                        ExitProvider.VPN_GATE
+                    }
+                    if (provider == ExitProvider.VPN_GATE) {
+                        PowRowDivider()
+                        PowPickerRow(
+                            icon = Icons.Outlined.Refresh,
+                            label = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
+                            sheetTitle = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
+                            subtitle = homeText(
+                                "On connection. Volunteer relays log connections.",
+                                "هنگام اتصال. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
+                            ),
+                            choices = PowEngineSettings.GATE_CACHE_CHOICES.map {
+                                PowMenuChoice(it.toString(), homeText("$it h", "$it ساعت"), icon = Icons.Outlined.Refresh)
+                            },
+                            selectedId = settings.gateCacheHours.toString(),
+                            accent = accent,
+                            onSelect = { store.save(settings.copy(gateCacheHours = it.toInt())) },
+                        )
+                    }
+                }
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.Bolt,
+                    title = homeText("Optimized mode", "حالت بهینه"),
+                    subtitle = homeText("Lighter checks, less battery", "بررسی‌های سبک‌تر؛ باتری کمتر مصرف می‌شه"),
+                    checked = settings.optimizedMode,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(optimizedMode = it)) },
+                )
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.Speed,
+                    title = homeText("HTTP/3 tuning", "بهینه‌سازی HTTP/3"),
+                    subtitle = homeText(
+                        "Smoother packet pacing, suits Irancell",
+                        "ارسال منظم‌تر داده؛ روی ایرانسل بهتر جواب می‌ده",
+                    ),
+                    checked = settings.quicTuned,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(quicTuned = it)) },
+                )
+                PowRowDivider()
             PowPickerRow(
                 icon = Icons.Outlined.Route,
                 label = homeText("Psiphon connection strategy", "روش اتصال سایفون"),
                 sheetTitle = homeText("Psiphon connection strategy", "روش اتصال سایفون"),
                 subtitle = homeText("Choose how the inner tunnel connects. Applies next connection.", "روش برقراری تونل داخلی سایفون را انتخاب کنید. از اتصال بعدی اعمال می‌شود."),
                 choices = listOf(
-                    PowMenuChoice("auto", homeText("Auto", "خودکار"), homeText("Use network history and switch between F and A.", "انتخاب بین F و A بر اساس سابقهٔ شبکه"), Icons.Outlined.Radar),
+                    PowMenuChoice("auto", homeText("Auto", "خودکار"), homeText("Automatically tries methods until one connects.", "روش‌ها را خودکار امتحان می‌کند تا یکی وصل شود"), Icons.Outlined.Radar),
                     PowMenuChoice("A", homeText("Method A", "روش A"), homeText("Fronted Meek through a CDN.", "اتصال با Fronted Meek از طریق CDN"), Icons.Outlined.Public),
                     PowMenuChoice("F", homeText("Method F", "روش F"), homeText("Standard Psiphon protocols.", "پروتکل‌های استاندارد سایفون"), Icons.Outlined.Route),
                     PowMenuChoice("U", homeLtr("Unfronted Meek"), homeText("Meek directly to a Psiphon server.", "اتصال Meek به سرور سایفون بدون Fronting"), Icons.Outlined.Hub),
@@ -707,21 +731,23 @@ private fun PowAdvancedCard(
                 accent = accent,
                 onSelect = { store.save(settings.copy(psiphonStrategy = it)) },
             )
-            PowRowDivider()
-            PowSwitchRow(
-                icon = Icons.AutoMirrored.Outlined.AltRoute,
-                title = homeText(
-                    "Try other methods if chosen fails",
-                    "اگه روش انتخابی وصل نشد، بقیه رو امتحان کن",
-                ),
-                subtitle = homeText(
-                    "Chosen method first, then the rest. Auto on MASQUE H2 also falls back after its long window. Applies next connection.",
-                    "اول روش انتخابی، بعد بقیه. حالت خودکار روی MASQUE H2 هم بعد از پنجرهٔ طولانی‌اش سراغ بقیه می‌رود. از اتصال بعدی.",
-                ),
-                checked = settings.psiphonFallback,
-                accent = accent,
-                onCheckedChange = { store.save(settings.copy(psiphonFallback = it)) },
-            )
+            if (settings.psiphonStrategy != "auto") {
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.AutoMirrored.Outlined.AltRoute,
+                    title = homeText(
+                        "Try other methods if chosen fails",
+                        "اگه روش انتخابی وصل نشد، بقیه رو امتحان کن",
+                    ),
+                    subtitle = homeText(
+                        "Manual method only: chosen first, then the rest. Off means only the chosen method. Applies next connection.",
+                        "فقط برای روش دستی: اول روش انتخابی، بعد بقیه. خاموش یعنی فقط همان روش انتخابی. از اتصال بعدی اعمال می‌شود.",
+                    ),
+                    checked = settings.psiphonFallback,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(psiphonFallback = it)) },
+                )
+            }
             PowRowDivider()
             PowSwitchRow(
                 icon = Icons.Outlined.Bolt,
@@ -882,6 +908,9 @@ private fun PowAdvancedCard(
                 accent = accent,
                 onCheckedChange = { store.save(settings.copy(logcatMirror = it)) },
             )
+            PowRowDivider()
+            PowKeyCard(store = store, settings = settings, fetches = fetches, accent = accent)
+            PowLearnedPathsCard(store = store, accent = accent)
         }
     }
 }

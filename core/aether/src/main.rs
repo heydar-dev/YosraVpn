@@ -130,6 +130,13 @@ pub struct StartOptions {
     /// STUN binding requests from the QUIC socket to the gateway peer.
     /// Default OFF; only the user's explicit setting turns it on.
     pub masque_stun_opener: bool,
+    /// Gateway throughput ranking is driven by the app (existing startup
+    /// download probe); core only logs it. Default on.
+    pub gateway_throughput_ranking: bool,
+    /// Independent parallel MASQUE carriers with flow-hash distribution.
+    /// Default off.
+    pub parallel_masque_carriers: bool,
+    pub parallel_carrier_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,6 +270,9 @@ impl StartOptions {
             deep_scan_continuation: true,
             masque_auto_carrier: false,
             masque_stun_opener: false,
+            gateway_throughput_ranking: true,
+            parallel_masque_carriers: false,
+            parallel_carrier_count: 3,
         }
     }
 
@@ -588,6 +598,17 @@ pub async fn prepare(options: &StartOptions) -> Result<TunnelAddresses> {
                 });
                 if let Err(error) = load_or_provision_masque(&outer_path, false).await {
                     log::warn!("[-] H3 carrier identity prepare failed: {error}");
+                }
+            }
+            if options.parallel_masque_carriers {
+                for slot in 1..options.parallel_carrier_count.clamp(2, 4) {
+                    let path = derive_sibling_path(
+                        &masque_config_path(options),
+                        &format!("parallel{slot}"),
+                    );
+                    if let Err(error) = load_or_provision_masque(&path, false).await {
+                        log::warn!("[-] parallel carrier {slot} identity prepare failed: {error}");
+                    }
                 }
             }
             identity
@@ -4067,6 +4088,160 @@ fn masque_quic_config(
     }
 }
 
+/// Extra independent MASQUE carriers for flow-level distribution.
+///
+/// Each extra carrier has its own identity (separate config file, assigned
+/// addresses), its own gateway peer (different IP and, on H3, preferably a
+/// different port) and its own netstack. They join the shared SOCKS stack
+/// list only after CONNECT-IP readiness; a dead extra removes itself and
+/// the session continues on the remaining carriers. The primary carrier
+/// is never replaced here, so manual pins, strict IP family, scan
+/// continuation and recovery keep their existing meaning.
+async fn start_parallel_carriers(
+    options: &StartOptions,
+    primary_peer: SocketAddr,
+    ech: Option<Vec<u8>>,
+    pow_h2_sni: Option<String>,
+    shared: socks::SharedStacks,
+) {
+    let wanted = options.parallel_carrier_count.clamp(2, 4);
+    crate::ffi::record_log(format!(
+        "Parallel carriers: starting {} extra carrier(s)",
+        wanted - 1
+    ));
+    let mut used: Vec<SocketAddr> = vec![primary_peer];
+    let mut monitors = Vec::new();
+    for slot in 1..wanted {
+        let path = derive_sibling_path(
+            &masque_config_path(options),
+            &format!("parallel{slot}"),
+        );
+        let identity = match load_or_provision_masque(&path, false).await {
+            Ok(identity) => identity,
+            Err(error) => {
+                crate::ffi::record_log(format!(
+                    "Parallel carrier {slot}: identity unavailable ({error}); continuing with fewer carriers"
+                ));
+                continue;
+            }
+        };
+        let use_h2 = masque_h2::enabled();
+        let mut candidates: Vec<SocketAddr> = if use_h2 {
+            masque_h2_gateway_peers()
+        } else {
+            masque_gateway_peers()
+        }
+        .into_iter()
+        .filter(|peer| {
+            masque_ip_ok(peer)
+                && !used.contains(peer)
+                && !used.iter().any(|u| u.ip() == peer.ip())
+        })
+        .collect();
+        // Prefer a different port from the primary on H3.
+        candidates.sort_by_key(|peer| u8::from(peer.port() == primary_peer.port()));
+        let mut started = false;
+        for peer in candidates.into_iter().take(12) {
+            if quick_verify_masque_peer(&identity, peer, options).await.is_err() {
+                continue;
+            }
+            match start_extra_carrier(
+                &identity, peer, ech.clone(), options, pow_h2_sni.as_deref(), use_h2,
+            )
+            .await
+            {
+                Ok((stack, task)) => {
+                    let stack_id = stack.id;
+                    shared.write().unwrap().push(stack);
+                    used.push(peer);
+                    started = true;
+                    let active = shared.read().unwrap().len();
+                    crate::ffi::record_log(format!(
+                        "Parallel carriers: {active} active (extra via {peer})"
+                    ));
+                    let shared = shared.clone();
+                    monitors.push(tokio::spawn(async move {
+                        let _ = task.await;
+                        shared.write().unwrap().retain(|s| s.id != stack_id);
+                        crate::ffi::record_log(format!(
+                            "Parallel carriers: extra via {peer} ended; {} active",
+                            shared.read().unwrap().len()
+                        ));
+                    }));
+                    break;
+                }
+                Err(error) => {
+                    crate::ffi::record_log(format!(
+                        "Parallel carrier {slot}: {peer} failed ({error})"
+                    ));
+                }
+            }
+        }
+        if !started {
+            crate::ffi::record_log(format!(
+                "Parallel carrier {slot}: no extra gateway accepted; continuing with fewer carriers"
+            ));
+        }
+    }
+    for monitor in monitors {
+        let _ = monitor.await;
+    }
+}
+
+async fn start_extra_carrier(
+    identity: &account::Identity,
+    peer: SocketAddr,
+    ech: Option<Vec<u8>>,
+    options: &StartOptions,
+    pow_h2_sni: Option<&str>,
+    use_h2: bool,
+) -> Result<(netstack::StackHandle, TunnelExit)> {
+    let (chans, internals) = quic::channels();
+    let quic::Channels { outbound_tx, inbound_rx, ctrl_tx } = chans;
+    let _ctrl = ctrl_tx;
+    let stack = netstack::spawn(&identity.ipv4, &identity.ipv6, TUNNEL_MTU, inbound_rx, outbound_tx)?;
+    let (addr_tx, mut addr_rx) = tokio::sync::mpsc::channel::<quic::AssignedAddr>(8);
+    let bridge_stack = stack.clone();
+    tokio::spawn(async move {
+        let mut assigned_v4 = None;
+        let mut assigned_v6 = None;
+        while let Some(a) = addr_rx.recv().await {
+            match a.ip {
+                IpAddr::V4(v4) => assigned_v4 = Some((v4, a.prefix)),
+                IpAddr::V6(v6) => assigned_v6 = Some((v6, a.prefix)),
+            }
+            let _ = bridge_stack.set_addrs(assigned_v4, assigned_v6).await;
+        }
+    });
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut task = if use_h2 {
+        let h2cfg = masque_h2::H2TunnelConfig {
+            peer: masque_h2::h2_peer(peer),
+            sni: pow_h2_sni.unwrap_or(consts::L4_CONNECT_SNI).to_owned(),
+            authority: quic::default_authority().to_string(),
+            path: quic::default_path().to_string(),
+            cert_pem: identity.cert_pem.clone(),
+            key_pem: identity.key_pem.clone(),
+            local_ipv4: parse_local_v4(&identity.ipv4),
+            quiet: true,
+            pin_endpoint: false,
+            expected_pins: Vec::new(),
+        };
+        tokio::spawn(masque_h2::run(h2cfg, internals, Some(addr_tx), Some(ready_tx)))
+    } else {
+        let cfg = masque_quic_config(identity, peer, ech, options);
+        tokio::spawn(quic::run(cfg, internals, Some(addr_tx), Some(ready_tx)))
+    };
+    match tokio::time::timeout(masque_startup_timeout(), ready_rx).await {
+        Ok(Ok(())) => Ok((stack, task)),
+        _ => {
+            task.abort();
+            let _ = task.await;
+            Err(AetherError::Other(format!("extra carrier {peer} not ready")))
+        }
+    }
+}
+
 async fn run_masque_tunnel(
     identity: &account::Identity,
     peer: SocketAddr,
@@ -4077,6 +4252,8 @@ async fn run_masque_tunnel(
     pow_h2_sni: Option<&str>,
 ) -> Result<()> {
     let experimental_h3 = options.masque_transport.verifies_h3_payload();
+    let parallel = options.parallel_masque_carriers && options.tun_fd.is_none() && !experimental_h3;
+    let ech_for_parallel = ech.clone();
     let (chans, internals) = quic::channels();
     let cfg = masque_quic_config(identity, peer, ech, options);
 
@@ -4091,6 +4268,7 @@ async fn run_masque_tunnel(
     let (addr_tx, mut addr_rx) = tokio::sync::mpsc::channel::<quic::AssignedAddr>(8);
     let mut http_task = None;
     let mut probe_stack = None;
+    let mut shared_stacks: Option<socks::SharedStacks> = None;
     let local_task = if let Some(fd) = options.tun_fd {
         tokio::spawn(async move { while addr_rx.recv().await.is_some() {} });
         log::info!("[+] Android TUN bridge active");
@@ -4129,10 +4307,20 @@ async fn run_masque_tunnel(
             }
         });
         http_task = spawn_http_proxy(&stack, options);
-        tokio::spawn(async move {
-            log::info!("[+] socks5 server listening on {listen}");
-            socks::serve(listen, stack).await
-        })
+        if parallel {
+            let shared: socks::SharedStacks =
+                std::sync::Arc::new(std::sync::RwLock::new(vec![stack]));
+            shared_stacks = Some(shared.clone());
+            tokio::spawn(async move {
+                log::info!("[+] socks5 server listening on {listen} (parallel carriers)");
+                socks::serve_multi_shared(listen, shared).await
+            })
+        } else {
+            tokio::spawn(async move {
+                log::info!("[+] socks5 server listening on {listen}");
+                socks::serve(listen, stack).await
+            })
+        }
     };
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
@@ -4213,11 +4401,24 @@ async fn run_masque_tunnel(
             }
             crate::ffi::record_log(format!("Saved clean HTTP/2 address {peer}"));
         }
-        match (&mut tunnel_task).await {
+        let mut parallel_task = shared_stacks.as_ref().map(|shared| {
+            let shared = shared.clone();
+            let options = options.clone();
+            let sni = pow_h2_sni.map(str::to_owned);
+            tokio::spawn(async move {
+                start_parallel_carriers(&options, peer, ech_for_parallel, sni, shared).await
+            })
+        });
+        let outcome = match (&mut tunnel_task).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(AetherError::Other(format!("tunnel exited: {e}"))),
             Err(e) => Err(AetherError::Other(format!("tunnel task join error: {e}"))),
+        };
+        if let Some(task) = parallel_task.as_mut() {
+            task.abort();
+            let _ = task.await;
         }
+        outcome
     }
     .await;
     // Finish cancelling failed attempts before the next gateway binds the same ports.

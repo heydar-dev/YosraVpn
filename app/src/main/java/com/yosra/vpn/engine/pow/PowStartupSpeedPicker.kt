@@ -27,6 +27,14 @@ internal object PowStartupSpeedPicker {
         return routes.filter { it != initial }.distinct().take(2)
     }
 
+    /** Gateway-ranking candidates: remembered winner first, then other healthy peers. */
+    fun gatewayCandidates(initialPeer: String, peers: List<String>, rememberedPeer: String?): List<String> {
+        val known = (listOfNotNull(rememberedPeer) + peers).distinct().filter {
+            validPeer(it) && it != initialPeer && it.startsWith('[') == initialPeer.startsWith('[')
+        }
+        return known.take(2)
+    }
+
     fun validPeer(peer: String): Boolean {
         val port = peer.substringAfterLast(':', "").toIntOrNull() ?: return false
         if (port !in 1..65535) return false

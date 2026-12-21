@@ -483,6 +483,7 @@ class PowConnectionCoordinator(
                         if (outer != null) blackholeStrikes = 0
                     }
                 }
+                if (outer != null) rankGatewayThroughput()
                 val chain = currentSettings.chainPsiphon
                 val carriedH3 = currentSettings.linkRecipe == PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2
                 val experimentalH3 = carriedH3 ||
@@ -1188,6 +1189,7 @@ class PowConnectionCoordinator(
         recovery: Boolean = false,
         chainPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT,
         forcedPeer: String? = null,
+        parallelOverride: Boolean? = null,
     ): String? {
         val plan = PowCoreConfig.outerPlan(currentSettings)
         val ladder = plan.protocols
@@ -1279,8 +1281,9 @@ class PowConnectionCoordinator(
             val h2Network = if (protocol == "masque" && plan.masqueTransport == "h2") {
                 runCatching { h2NetworkResolver.capture() }.getOrNull()?.takeIf { it.networkHandle >= 0 }
             } else null
-            val config = if (forcedPeer == null && h2Network == null) baseConfig else JSONObject(baseConfig).apply {
+            val config = if (forcedPeer == null && h2Network == null && parallelOverride == null) baseConfig else JSONObject(baseConfig).apply {
                 forcedPeer?.let { put("forced_peer", it) }
+                parallelOverride?.let { put("parallel_masque_carriers", it) }
                 h2Network?.let { put("pow_h2_network", it.exactStorageKey()) }
             }.toString()
             val prepared = try {
@@ -1588,6 +1591,116 @@ class PowConnectionCoordinator(
             socksPort = warpSocks
         }
         if (!chainEntryMode) PowLiveExit.publish(socksPort, warp = true)
+    }
+
+/**
+     * Gateway throughput ranking: extension of the existing startup
+     * download probe/picker (previously MASQUE H2 + Psiphon auto only).
+     * Now, when enabled, it runs for every EoW exit on MASQUE H3/H2
+     * before the exit starts, measuring through the carrier SOCKS with
+     * the same PowStartupDownloadProbe sample, trying up to two other
+     * healthy peers sequentially (core is a singleton) and restoring the
+     * fastest. Winner is cached per network/transport for 6 hours.
+     * Parallel carriers are off during trials and restored on the winner.
+     */
+    private suspend fun rankGatewayThroughput() {
+        if (!currentSettings.gatewayThroughputRanking || chainEntryMode || psiphonOnly) return
+        if (directPsiphon || lastOuterProtocol != "masque") return
+        if (wonTransport !in setOf("h2", "h3")) return
+        val initial = runCatching {
+            PowPathMemory.parseTomlPeer(PowCoreConfig.lastconnPath(appContext).readText())
+        }.getOrNull()?.takeIf(PowStartupSpeedPicker::validPeer) ?: return
+        val memory = appContext.getSharedPreferences("pow_gateway_ranking_v1", Context.MODE_PRIVATE)
+        val key = "${PowNetworkScoreboard.networkKey(appContext)}|$wonTransport|" +
+            "${currentSettings.masqueIpVersion}|${currentSettings.masqueH2Sni}"
+        val remembered = runCatching {
+            val entry = JSONObject(memory.getString(key, "")!!)
+            if (System.currentTimeMillis() - entry.getLong("at") !in 0..PowStartupSpeedPicker.MEMORY_TTL_MS) null
+            else entry.getString("peer")
+        }.getOrNull()
+        val peers = buildList {
+            if (wonTransport == "h2") addAll(PowCoreConfig.cleanH2Peers(appContext))
+            addAll(
+                PowPathMemory.parseMasqueGateways(
+                    runCatching { PowCoreConfig.masqueCachePath(appContext).readText() }.getOrNull(),
+                ),
+            )
+        }
+        if (remembered == initial) {
+            AppLogRepository.info(LogSource.POW, "Gateway ranking: cached winner $initial for this network; skipping sample")
+            PowStatusStore.note("Gateway ranking: cached fastest gateway")
+            return
+        }
+        val candidates = PowStartupSpeedPicker.gatewayCandidates(initial, peers, remembered)
+        if (candidates.isEmpty()) {
+            AppLogRepository.info(LogSource.POW, "Gateway ranking: no other healthy gateway known; keeping $initial")
+            return
+        }
+        suspend fun measure(): PowStartupSpeedPicker.Sample? {
+            coroutineContext.ensureActive()
+            if (stopRequested.get()) throw CancellationException("Session stopped")
+            PowStatusStore.update(PowPhase.OUTER, 45, "Ranking gateways by download speed")
+            return PowStartupDownloadProbe.measure(PowCoreConfig.CHAIN_SOCKS_PORT, diagnostic = {
+                AppLogRepository.debug(LogSource.POW, "Gateway ranking probe: $it")
+            })
+        }
+        val baseline = measure() ?: run {
+            AppLogRepository.info(LogSource.POW, "Gateway ranking: baseline sample unavailable; keeping $initial")
+            return
+        }
+        AppLogRepository.info(
+            LogSource.POW,
+            "Gateway ranking: $initial ${baseline.bitsPerSecond / 1000} kbit/s; trying ${candidates.size} other gateway(s)",
+        )
+        var bestPeer = initial
+        var bestSample = baseline
+        var livePeer: String? = initial
+        for candidate in candidates) {
+            coroutineContext.ensureActive()
+            livePeer = null
+            if (raiseOuterLeg(silent = true, forcedPeer = candidate, parallelOverride = false) == null) {
+                AppLogRepository.info(LogSource.POW, "Gateway ranking: $candidate did not come up")
+                break
+            }
+            livePeer = candidate
+            val sample = measure()
+            if (sample == null) {
+                AppLogRepository.info(LogSource.POW, "Gateway ranking: $candidate sample unavailable")
+            } else {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Gateway ranking: $candidate ${sample.bitsPerSecond / 1000} kbit/s",
+                )
+                if (PowStartupSpeedPicker.better(sample, bestSample)) {
+                    bestPeer = candidate
+                    bestSample = sample
+                }
+            }
+        }
+        val parallelFinal = currentSettings.parallelMasqueCarriers
+        if (livePeer != bestPeer || parallelFinal) {
+            var restored = false
+            for peer in listOf(bestPeer, initial).distinct()) {
+                if (raiseOuterLeg(silent = true, forcedPeer = peer, parallelOverride = parallelFinal) != null) {
+                    bestPeer = peer
+                    restored = true
+                    break
+                }
+            }
+            if (!restored) error("Gateway ranking: previously working gateway could not reconnect")
+        }
+        memory.edit().putString(
+            key,
+            JSONObject().put("peer", bestPeer).put("at", System.currentTimeMillis())
+                .put("bits_per_second", bestSample.bitsPerSecond).toString(),
+        ).apply()
+        PowStatusStore.note(
+            "Gateway ranking: fastest of ${candidates.size + 1} · ${bestSample.bitsPerSecond / 1000} kbit/s",
+        )
+        AppLogRepository.success(
+            LogSource.POW,
+            "Gateway ranking selected $bestPeer (${bestSample.bitsPerSecond / 1000} kbit/s)",
+        )
     }
 
     /** Bounded startup-only comparison of existing H2 peers and Psiphon strategies. */

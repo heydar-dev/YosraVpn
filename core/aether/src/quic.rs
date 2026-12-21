@@ -341,8 +341,10 @@ pub(crate) async fn run_with_carrier(
         log_or_debug(
             quiet,
             format!(
-                "[quic] tuned: cc=bbr2 pacing=on dgram_queue={}",
-                tls::TUNED_DGRAM_QUEUE
+                "[quic] tuned: cc=bbr2 pacing=on dgram_queue={} initial_cwnd={}pkt max_ack_delay={}ms",
+                tls::TUNED_DGRAM_QUEUE,
+                tls::TUNED_INITIAL_CWND_PACKETS,
+                tls::TUNED_MAX_ACK_DELAY_MS
             ),
         );
     } else {

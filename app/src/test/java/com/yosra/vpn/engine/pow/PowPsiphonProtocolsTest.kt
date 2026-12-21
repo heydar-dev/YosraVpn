@@ -128,7 +128,7 @@ class PowPsiphonProtocolsTest {
     @Test
     fun sidecarCapsEstablishWorkersBelowPrimary() {
         val primary = config(
-            PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false).single(),
+            PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false).first(),
         )
         assertEquals(8, primary.getInt("ConnectionWorkerPoolMaxSize"))
         val sidecar = JSONObject(
@@ -165,7 +165,7 @@ class PowPsiphonProtocolsTest {
     }
 
     @Test fun h2AutoLetsPsiphonSelectProxyCompatibleProtocolsInOneAttempt() {
-        val strategy = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false).single()
+        val strategy = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false).first()
         val cfg = config(strategy)
         assertEquals("socks5://127.0.0.1:1820", cfg.getString("UpstreamProxyURL"))
         assertEquals(180, cfg.getInt("EstablishTunnelTimeoutSeconds"))
@@ -249,8 +249,9 @@ class PowPsiphonProtocolsTest {
         val ladder = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true)
         assertEquals(listOf("native", "A", "F"), ladder.map { it.name })
         assertEquals(listOf(180, 40, 20), ladder.map { it.timeoutSeconds })
+        // Auto always falls back; the fallback switch is manual-only.
         assertEquals(
-            listOf("native"),
+            listOf("native", "A", "F"),
             PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false)
                 .map { it.name },
         )

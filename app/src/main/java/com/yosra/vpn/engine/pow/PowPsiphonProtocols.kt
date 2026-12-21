@@ -179,14 +179,14 @@ internal object PowPsiphonProtocols {
     }
 
     /**
-     * With [fallback] on (the default), a manual method is tried first and
-     * the remaining methods follow if it fails, instead of the connect
-     * ending on that one method's timeout. Only the chosen method keeps
-     * `manual = true` (DisableTactics hard boundary); fallback attempts let
-     * tactics widen their protocol limits, which only helps them connect.
-     * Auto behind MASQUE H2 keeps the long native window first, then the
-     * fronted (A) and light (F) methods with their normal, much shorter
-     * timeouts. The coordinator already walks the whole ladder on failure.
+     * [fallback] applies only to a manual method: with it on (the default),
+     * the chosen method is tried first and the remaining methods follow if
+     * it fails; with it off, only the chosen method is tried. Only the
+     * chosen method keeps `manual = true` (DisableTactics hard boundary);
+     * fallback attempts let tactics widen their protocol limits.
+     * Auto always tries the next method on failure, so [fallback] is
+     * ignored there. Auto behind MASQUE H2 keeps the long native window
+     * first, then the fronted (A) and light (F) methods.
      */
     fun selectedLadder(
         direct: Boolean,
@@ -197,7 +197,6 @@ internal object PowPsiphonProtocols {
         // Tunnel-core filters out protocols that it cannot dial through SOCKS.
         // Keep one establish window so it can advance through its candidates.
         if (!direct && masqueH2 && selection == "auto") {
-            if (!fallback) return masqueH2Auto
             val existing = ladder(direct)
             return masqueH2Auto + listOf(
                 existing.first { it.name == "A" },
