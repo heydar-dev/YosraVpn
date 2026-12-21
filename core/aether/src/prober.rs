@@ -380,8 +380,8 @@ impl ScanMode {
     fn strategy(&self) -> Strategy {
         match self {
             ScanMode::Turbo => Strategy {
-                concurrency: 20,
-                per_probe_timeout: Duration::from_millis(6000),
+                concurrency: 32,
+                per_probe_timeout: Duration::from_millis(3500),
                 overall_deadline: Duration::from_secs(18),
                 quiet_after_first: Duration::from_secs(0),
                 target_successes: 1,
@@ -391,22 +391,22 @@ impl ScanMode {
                 interleave_families: false,
             },
             ScanMode::Balanced => Strategy {
-                concurrency: 16,
-                per_probe_timeout: Duration::from_millis(6000),
+                concurrency: 24,
+                per_probe_timeout: Duration::from_millis(4000),
                 overall_deadline: Duration::from_secs(25),
-                quiet_after_first: Duration::from_secs(2),
-                target_successes: 3,
+                quiet_after_first: Duration::from_millis(800),
+                target_successes: 2,
                 early_exit_first: false,
                 full_subnet: false,
                 sample_per_cidr: 80,
                 interleave_families: false,
             },
             ScanMode::Thorough => Strategy {
-                concurrency: 18,
-                per_probe_timeout: Duration::from_millis(8000),
+                concurrency: 24,
+                per_probe_timeout: Duration::from_millis(5000),
                 overall_deadline: Duration::from_secs(45),
-                quiet_after_first: Duration::from_secs(6),
-                target_successes: 5,
+                quiet_after_first: Duration::from_secs(2),
+                target_successes: 3,
                 early_exit_first: false,
                 full_subnet: false,
                 sample_per_cidr: 180,
@@ -490,9 +490,34 @@ fn store_scan_stats(stats: ScanStats) {
     *LAST_SCAN_STATS.lock().unwrap() = Some(stats);
 }
 
+/// Endpoints that already failed a probe in this process session. A silent
+/// filter makes each dead endpoint cost a full per-probe timeout, so a
+/// reconnect or a second carrier pass must not pay that again for the same
+/// address. Entries expire so a gateway that recovers is retried later;
+/// known/last-good head peers are never skipped by this cache.
+const DEAD_ENDPOINT_TTL: Duration = Duration::from_secs(600);
+static DEAD_ENDPOINTS: std::sync::Mutex<Option<HashMap<SocketAddr, Instant>>> =
+    std::sync::Mutex::new(None);
+
+fn note_dead_endpoint(peer: SocketAddr) {
+    let mut guard = DEAD_ENDPOINTS.lock().unwrap();
+    let map = guard.get_or_insert_with(HashMap::new);
+    let now = Instant::now();
+    map.retain(|_, at| now.duration_since(*at) < DEAD_ENDPOINT_TTL);
+    map.insert(peer, now);
+}
+
+fn dead_recently(peer: &SocketAddr) -> bool {
+    let guard = DEAD_ENDPOINTS.lock().unwrap();
+    match guard.as_ref().and_then(|map| map.get(peer)) {
+        Some(at) => at.elapsed() < DEAD_ENDPOINT_TTL,
+        None => false,
+    }
+}
+
 /// Wider/longer second wave per scan mode. Turbo stays shortest;
 /// thorough/stealth/ironclad get the generous finite budgets.
-fn wave2_strategy(mode: ScanMode, base: &Strategy) -> Strategy {
+fn wave2_strategy(mode: ScanMode, _base: &Strategy) -> Strategy {
     let (deadline, per_probe, concurrency) = match mode {
         ScanMode::Turbo => (30, Duration::from_secs(5), 24),
         ScanMode::Balanced => (60, Duration::from_secs(6), 24),
@@ -504,9 +529,9 @@ fn wave2_strategy(mode: ScanMode, base: &Strategy) -> Strategy {
         concurrency,
         per_probe_timeout: per_probe,
         overall_deadline: Duration::from_secs(deadline),
-        quiet_after_first: base.quiet_after_first,
-        target_successes: base.target_successes.max(1),
-        early_exit_first: false,
+        quiet_after_first: Duration::ZERO,
+        target_successes: 1,
+        early_exit_first: true,
         full_subnet: false,
         // Every usable host of each /24, not a sample.
         sample_per_cidr: 254,
@@ -718,6 +743,7 @@ async fn hunt_gateway(
             // build_candidates above already used probe ports for wave 1.
         }
         // Extra head (known/account/cached) leads each wave until launched.
+        let mut head_peers: HashSet<SocketAddr> = HashSet::new();
         if let Some(c) = continuation {
             let head: Vec<(IpAddr, u16)> = c
                 .extra_head
@@ -731,6 +757,7 @@ async fn hunt_gateway(
                     }
                 })
                 .collect();
+            head_peers = head.iter().map(|&(ip, port)| SocketAddr::new(ip, port)).collect();
             let head_set: HashSet<(IpAddr, u16)> = head.iter().copied().collect();
             candidates.retain(|candidate| !head_set.contains(candidate));
             candidates = head.into_iter().chain(candidates).collect();
@@ -754,8 +781,13 @@ async fn hunt_gateway(
         }
 
         let mut routes: Vec<(IpAddr, u16, Option<String>)> = Vec::new();
+        let mut skipped_dead = 0usize;
         for (ip, port) in candidates {
             let peer = SocketAddr::new(ip, port);
+            if !head_peers.contains(&peer) && dead_recently(&peer) {
+                skipped_dead += 1;
+                continue;
+            }
             let failed = rejected_routes.get(&peer);
             for sni in &names {
                 if sni
@@ -773,8 +805,9 @@ async fn hunt_gateway(
         stats.waves = wave;
         stats.candidates += routes.len();
         crate::ffi::record_log(format!(
-            "MASQUE scan wave {wave}/{waves}: candidates={} ports={} family={} budget={}s concurrency={} per-probe={}s",
+            "MASQUE scan wave {wave}/{waves}: candidates={} skipped-dead={} ports={} family={} budget={}s concurrency={} per-probe={}s",
             routes.len(),
+            skipped_dead,
             wave_ports
                 .iter()
                 .map(|port| port.to_string())
@@ -818,6 +851,7 @@ async fn hunt_gateway(
                     (
                         verify_one(probe, ip, port, timeout, ironclad, sni.as_deref()).await,
                         sni,
+                        SocketAddr::new(ip, port),
                     )
                 });
             }
@@ -846,7 +880,12 @@ async fn hunt_gateway(
                 item = in_flight.next() => {
                     match item {
                         None => break,
-                        Some((None, _)) => {
+                        Some((None, _, peer)) => {
+                            // With several H2 SNIs a failure may be SNI-specific,
+                            // so only cache dead peers for single-route hunts.
+                            if names.len() <= 1 {
+                                note_dead_endpoint(peer);
+                            }
                             if best.is_none() && identity_rejections() >= 2 && h2_names.len() <= 1 {
                                 crate::ffi::record_log(
                                     "Certificate refused during the scan. Stopping this sweep to request a new certificate.",
@@ -856,7 +895,7 @@ async fn hunt_gateway(
                             }
                             continue;
                         }
-                        Some((Some(pr), sni)) => {
+                        Some((Some(pr), sni, _peer)) => {
                             log::info!("[+] candidate ok {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
                             found += 1;
                             stats.found += 1;
@@ -961,12 +1000,12 @@ pub async fn verify_cached_gateways(
             probe,
             gateway.ip(),
             gateway.port(),
-            Duration::from_secs(6),
+            Duration::from_secs(4),
             false,
             None,
         )
     }))
-    .buffer_unordered(3);
+    .buffer_unordered(8);
     tokio::pin!(stream);
 
     while let Some(result) = stream.next().await {

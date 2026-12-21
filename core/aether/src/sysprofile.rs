@@ -159,8 +159,8 @@ fn build_tuning() -> Tuning {
         netstack_udp_buf,
         channel_capacity,
     ) = match tier {
-        Tier::Low => (4usize, 256 * 1024, 128 * 1024, 32 * 1024, 128usize),
-        Tier::Medium => (10usize, 2 * 1024 * 1024, 256 * 1024, 64 * 1024, 512usize),
+        Tier::Low => (8usize, 256 * 1024, 128 * 1024, 32 * 1024, 128usize),
+        Tier::Medium => (24usize, 2 * 1024 * 1024, 256 * 1024, 64 * 1024, 512usize),
         Tier::High => (
             usize::MAX,
             7 * 1024 * 1024,
