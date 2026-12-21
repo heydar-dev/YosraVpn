@@ -1531,8 +1531,9 @@ internal fun PowBufferPickerRow(
     onSelectKb: (Int) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    fun title(kb: Int) = if (kb >= 1_024 && kb % 1_024 == 0) homeText("${kb / 1_024} MB", "${kb / 1_024} مگابایت")
-        else homeText("$kb KB", "$kb کیلوبایت")
+    val persian = LocalHomePersian.current
+    fun title(kb: Int) = if (kb >= 1_024 && kb % 1_024 == 0) homeTextFor(persian, "${kb / 1_024} MB", "${kb / 1_024} مگابایت")
+        else homeTextFor(persian, "$kb KB", "$kb کیلوبایت")
     val hints = mapOf(
         256 to homeText("Default. Lowest delay.", "پیش‌فرض. کمترین تأخیر."),
         512 to homeText("A little more room for distant exits.", "کمی فضای بیشتر برای خروجی دور."),
