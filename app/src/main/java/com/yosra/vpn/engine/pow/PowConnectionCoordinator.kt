@@ -834,8 +834,9 @@ class PowConnectionCoordinator(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: OfficialAetherCore.Failure) {
-            AppLogRepository.warning(LogSource.POW, failure.message)
-            if (!silent) PowStatusStore.note(failure.message, true)
+            val failureMessage = failure.message ?: "Official Aether core failed"
+            AppLogRepository.warning(LogSource.POW, failureMessage)
+            if (!silent) PowStatusStore.note(failureMessage, true)
             return null
         } finally {
             if (silent) aetherCore.onStep = previousStep
@@ -1594,7 +1595,7 @@ class PowConnectionCoordinator(
     }
 
     /** One real round trip through the session SOCKS; <= 0 means no data. */
-    private fun measurePathProbe(): Long {
+    private suspend fun measurePathProbe(): Long {
         PowUiProbeGate.beginEngineProbe()
         return try {
             PowPathProbe.measureMsLite(socksPort)
