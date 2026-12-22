@@ -11,7 +11,7 @@ class PowMasqueSniSettingsTest {
     fun normalizesPlainHostnames() {
         assertEquals("chatgpt.com", PowEngineSettings.normalizeMasqueH2Sni(" ChatGPT.COM. "))
         // New installs default to auto; the official core is then given
-        // www.chess.com first (see OfficialAetherCoreTest).
+        // chess.com first (see OfficialAetherCoreTest).
         assertEquals("auto", PowEngineSettings().validated().masqueH2Sni)
         assertEquals("auto", PowEngineSettings(masqueH2Sni = "auto").validated().masqueH2Sni)
         assertEquals("auto", PowEngineSettings.normalizeMasqueH2Sni(" AUTO. "))
@@ -41,11 +41,11 @@ class PowMasqueSniSettingsTest {
             "a.example.com,b.example.com",
             PowEngineSettings(masqueH2Sni = "a.example.com, b.example.com").validated().masqueH2Sni,
         )
-        val many = (1..10).joinToString(",") { "h$it.example.com" }
+        val many = (1..70).joinToString(",") { "h$it.example.com" }
         val capped = PowEngineSettings.normalizeMasqueH2Sni(many)!!.split(",")
         assertEquals(PowEngineSettings.MASQUE_SNI_MAX, capped.size)
         assertEquals("h1.example.com", capped.first())
-        assertEquals("h8.example.com", capped.last())
+        assertEquals("h64.example.com", capped.last())
     }
 
     @Test

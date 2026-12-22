@@ -543,19 +543,42 @@ class OfficialAetherCore(context: Context) {
         private const val SIGTERM = 15
 
         /**
-         * Automatic MASQUE SNI list: www.chess.com first (it is the name
-         * that answers on the networks measured so far), then chatgpt.com
-         * and the official core's own Cloudflare names as fallbacks, so a
-         * blocked name no longer ends the search. A manual SNI Scanner
+         * Automatic MASQUE SNI list, chess.com first (the default name),
+         * then the rest of the user's list as fallbacks, so a blocked
+         * name no longer ends the search. The core takes the whole
+         * comma list with no cap (sni.rs parse). A manual SNI Scanner
          * choice replaces this list exactly.
          */
         val AUTO_SNI_LIST = listOf(
-            "www.chess.com",
+            "chess.com",
             "chatgpt.com",
-            "www.cloudflare.com",
-            "cdnjs.cloudflare.com",
-            "speed.cloudflare.com",
-            "developers.cloudflare.com",
+            "www.chatgpt.com",
+            "chat.openai.com",
+            "ws.chatgpt.com",
+            "android.chat.openai.com",
+            "tcr9i.chat.openai.com",
+            "cloudflareinsights.com",
+            "grok.com",
+            "elsevier.com",
+            "qaraati.ir",
+            "iranva.ir",
+            "app.hubspot.com",
+            "masterwow.ir",
+            "ilovepdf.com",
+            "tgju.org",
+            "hcaptcha.com",
+            "github.com",
+            "sciencedirect.com",
+            "researchgate.net",
+            "hyundai.com",
+            "verizon.com",
+            "scopus.com",
+            "sourceforge.net",
+            "speedtest.net",
+            "npmjs.com",
+            "tandfonline.com",
+            "speedtest.org",
+            "yahoo.com",
         )
 
         private val ANDROID_CERT_DIRS = listOf(
@@ -621,7 +644,7 @@ class OfficialAetherCore(context: Context) {
 
         /**
          * `--masque-sni` value: the user's own list exactly as chosen, or
-         * the automatic list with www.chess.com first.
+         * the automatic list with chess.com first.
          */
         fun sniFlag(settings: PowEngineSettings): String {
             val chosen = settings.validated().masqueH2Sni
@@ -658,7 +681,7 @@ class OfficialAetherCore(context: Context) {
                 add("--protocol")
                 add(protocol.flagValue)
                 add("--scan")
-                add(PowCoreConfig.normalizeScanMode(validated.scanMode))
+                add(if (validated.carrierRealVerify) "ironclad" else PowCoreConfig.normalizeScanMode(validated.scanMode))
                 add("--ip")
                 add(ipFlag(validated, protocol))
                 if (protocol == Protocol.MASQUE) {

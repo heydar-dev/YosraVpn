@@ -19,7 +19,7 @@ data class PowEngineSettings(
      * removed carriers (H3-over-H2 / WireGuard / WoW -> auto,
      * experimental -> masque-h3).
      */
-    val carrierChoice: String = "",
+    val carrierChoice: String = PowCoreConfig.CHOICE_AUTO,
     val chainPsiphon: Boolean = true,
     /**
      * EoW (Exit over WARP) exit choice: chain = Psiphon over WARP
@@ -61,14 +61,14 @@ data class PowEngineSettings(
     /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
     val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
     /**
-     * Gateway speed ranking mode: [GATEWAY_SPEED_FAST] (default: connect
+     * Gateway speed ranking mode: [GATEWAY_SPEED_FAST] (connect
      * first exactly as before, measure in the background and replace a
      * slow gateway at most once), [GATEWAY_SPEED_BEST] (measure and
      * rescan before the connection is handed over, slower to connect)
      * or [GATEWAY_SPEED_OFF].
      */
-    val gatewaySpeedRankingMode: String = GATEWAY_SPEED_FAST,
-    /** Minimum acceptable gateway speed in KB/s (1200 = 1.2 MB/s); field name kept short. */
+    val gatewaySpeedRankingMode: String = GATEWAY_SPEED_BEST,
+    /** Minimum acceptable gateway speed in KB/s (600 = 0.6 MB/s, the default); field name kept short. */
     val gatewaySpeedMinKbps: Int = GATEWAY_SPEED_MIN_DEFAULT_KBPS,
     /**
      * Official core `--opener` for the MASQUE HTTP/3 dial: [OPENER_AUTO]
@@ -97,6 +97,15 @@ data class PowEngineSettings(
      * HTTP/3 only; inactive with a Psiphon exit or with gool.
      */
     val handshakeExitMode: String = HANDSHAKE_OFF,
+    /**
+     * Real carrier verification (official core ironclad scan): every
+     * candidate gateway must open a real tunnel and carry a real HTTP
+     * request before it is trusted, not just answer a handshake.
+     * Default on; it replaces the scan strategy with the core's
+     * ironclad one (same candidate pool as balanced, real-HTTP proof
+     * per candidate), so connecting can take longer.
+     */
+    val carrierRealVerify: Boolean = true,
 ) {
     /** True only when gool will actually run: WARP-only and not off. */
     val goolActive: Boolean
@@ -246,7 +255,7 @@ data class PowEngineSettings(
             masqueH2Sni = normalizeMasqueH2Sni(masqueH2Sni) ?: MASQUE_SNI_AUTO,
             tunTcpBufferKb = tunTcpBufferKb.coerceIn(TUN_TCP_BUFFER_MIN_KB, TUN_TCP_BUFFER_MAX_KB),
             gatewaySpeedRankingMode = gatewaySpeedRankingMode.trim().lowercase()
-                .let { if (it in GATEWAY_SPEED_MODES) it else GATEWAY_SPEED_FAST },
+                .let { if (it in GATEWAY_SPEED_MODES) it else GATEWAY_SPEED_BEST },
             gatewaySpeedMinKbps = gatewaySpeedMinKbps.coerceIn(
                 GATEWAY_SPEED_MIN_KBPS, GATEWAY_SPEED_MAX_KBPS,
             ),
@@ -265,7 +274,7 @@ data class PowEngineSettings(
         val DEFAULT = PowEngineSettings()
         const val H2_OBFS_UNCHANGED = "unchanged"
         val H2_OBFS_CHOICES = setOf(H2_OBFS_UNCHANGED, "light", "off")
-        const val TUN_MTU_DEFAULT = 1_400
+        const val TUN_MTU_DEFAULT = 1_280
         const val TUN_MTU_MIN = 1_000
         const val TUN_MTU_MAX = 1_500
         const val EXIT_CHAIN = "chain"
@@ -284,7 +293,7 @@ data class PowEngineSettings(
         const val MASQUE_SNI_AUTO = "auto"
         const val MASQUE_SNI_CHATGPT = DEFAULT_MASQUE_SNI
         const val MASQUE_SNI_WARP = "consumer-masque.cloudflareclient.com"
-        const val MASQUE_SNI_MAX = 8
+        const val MASQUE_SNI_MAX = 64
         const val TUN_TCP_BUFFER_DEFAULT_KB = 256
         val TUN_TCP_BUFFER_CHOICES_KB = listOf(256, 512, 1_024, 2_048, 4_096)
         const val TUN_TCP_BUFFER_MIN_KB = 64
@@ -293,7 +302,7 @@ data class PowEngineSettings(
         const val GATEWAY_SPEED_BEST = "best"
         const val GATEWAY_SPEED_OFF = "off"
         val GATEWAY_SPEED_MODES = listOf(GATEWAY_SPEED_FAST, GATEWAY_SPEED_BEST, GATEWAY_SPEED_OFF)
-        const val GATEWAY_SPEED_MIN_DEFAULT_KBPS = 1_200
+        const val GATEWAY_SPEED_MIN_DEFAULT_KBPS = 600
         const val OPENER_AUTO = "auto"
         const val OPENER_STUN = "stun"
         const val OPENER_QUIC_V2 = "quic-v2"

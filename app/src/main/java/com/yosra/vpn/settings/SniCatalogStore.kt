@@ -7,8 +7,39 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal object SniCatalog {
-    // www.chess.com first, mirroring the core's MASQUE H2 auto SNI order.
-    val initial = listOf("www.chess.com", DEFAULT_MASQUE_SNI) + """
+    // The user's default SNI list first, chess.com at the head,
+    // mirroring the automatic MASQUE SNI order sent to the core.
+    val initial = (listOf(
+        "chess.com",
+        "chatgpt.com",
+        "www.chatgpt.com",
+        "chat.openai.com",
+        "ws.chatgpt.com",
+        "android.chat.openai.com",
+        "tcr9i.chat.openai.com",
+        "cloudflareinsights.com",
+        "grok.com",
+        "elsevier.com",
+        "qaraati.ir",
+        "iranva.ir",
+        "app.hubspot.com",
+        "masterwow.ir",
+        "ilovepdf.com",
+        "tgju.org",
+        "hcaptcha.com",
+        "github.com",
+        "sciencedirect.com",
+        "researchgate.net",
+        "hyundai.com",
+        "verizon.com",
+        "scopus.com",
+        "sourceforge.net",
+        "speedtest.net",
+        "npmjs.com",
+        "tandfonline.com",
+        "speedtest.org",
+        "yahoo.com",
+    ) + """
         openlibrary.org
         www.hcaptcha.com
         dash.cloudflare.com
@@ -87,7 +118,7 @@ internal object SniCatalog {
         radar.cloudflare.com
         jspm.dev
         cdn.materialdesignicons.com
-    """.trimIndent().lines()
+    """.trimIndent().lines()).distinct()
     private val initialSet = initial.toSet()
 
     fun parseManual(raw: String): Set<String> = raw.lineSequence()

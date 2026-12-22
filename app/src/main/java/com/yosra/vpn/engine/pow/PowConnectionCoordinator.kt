@@ -1190,7 +1190,7 @@ class PowConnectionCoordinator(
                 "stalled=${result.stalled} valid=${result.valid} " +
                 "gateway=${aetherCore.selectedGateway} carrier=${aetherCore.activeCarrier} " +
                 "minKbps=${currentSettings.gatewaySpeedMinKbps} " +
-                "mode=${currentSettings.gatewaySpeedRankingMode}",
+                "mode=${currentSettings.gatewaySpeedRankingMode} reason=${result.reason}",
         )
         return result
     }

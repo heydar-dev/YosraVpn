@@ -72,12 +72,15 @@ class PowGatewaySpeedProbeTest {
     }
 
     @Test
-    fun settingsDefaultsAreFastModeWithThreshold() {
+    fun settingsDefaultsAreBestModeWithThreshold() {
         val validated = PowEngineSettings().validated()
-        assertEquals(PowEngineSettings.GATEWAY_SPEED_FAST, validated.gatewaySpeedRankingMode)
-        assertEquals(1_200, validated.gatewaySpeedMinKbps)
+        assertEquals(PowEngineSettings.GATEWAY_SPEED_BEST, validated.gatewaySpeedRankingMode)
+        assertEquals(600, validated.gatewaySpeedMinKbps)
+        assertEquals(1280, validated.tunMtu)
+        assertEquals(256, validated.tunTcpBufferKb)
+        assertEquals(true, validated.carrierRealVerify)
         assertEquals(
-            PowEngineSettings.GATEWAY_SPEED_FAST,
+            PowEngineSettings.GATEWAY_SPEED_BEST,
             PowEngineSettings(gatewaySpeedRankingMode = "nope").validated().gatewaySpeedRankingMode,
         )
         assertEquals(

@@ -90,9 +90,9 @@ class OfficialAetherCoreTest {
         assertEquals("/data/app/lib/libaether.so", h3.first())
         assertEquals("127.0.0.1:1820", valueAfter(h3, "--bind"))
         assertEquals("masque", valueAfter(h3, "--protocol"))
-        assertEquals("balanced", valueAfter(h3, "--scan"))
+        assertEquals("ironclad", valueAfter(h3, "--scan"))
         assertEquals("both", valueAfter(h3, "--ip"))
-        assertEquals("www.chess.com,chatgpt.com,www.cloudflare.com,cdnjs.cloudflare.com,speed.cloudflare.com,developers.cloudflare.com", valueAfter(h3, "--masque-sni"))
+        assertEquals("chess.com,chatgpt.com,www.chatgpt.com,chat.openai.com,ws.chatgpt.com,android.chat.openai.com,tcr9i.chat.openai.com,cloudflareinsights.com,grok.com,elsevier.com,qaraati.ir,iranva.ir,app.hubspot.com,masterwow.ir,ilovepdf.com,tgju.org,hcaptcha.com,github.com,sciencedirect.com,researchgate.net,hyundai.com,verizon.com,scopus.com,sourceforge.net,speedtest.net,npmjs.com,tandfonline.com,speedtest.org,yahoo.com", valueAfter(h3, "--masque-sni"))
         assertTrue("--h3" in h3)
         assertFalse("--h2" in h3)
         // Default opener is the official core's auto mode.
@@ -116,6 +116,7 @@ class OfficialAetherCoreTest {
         val settings = PowEngineSettings(
             carrierChoice = "masque-h3",
             scanMode = "turbo",
+            carrierRealVerify = false,
             masqueIpVersion = "v6",
             masqueH2Sni = "example.com,www.chess.com",
         )
@@ -129,13 +130,13 @@ class OfficialAetherCoreTest {
         // Scan modes pass through; an unknown stored value lands on balanced.
         for (mode in listOf("turbo", "balanced", "thorough")) {
             val scanned = arguments(
-                PowEngineSettings(carrierChoice = "auto", scanMode = mode),
+                PowEngineSettings(carrierChoice = "auto", scanMode = mode, carrierRealVerify = false),
                 OfficialAetherCore.Carrier.HTTP3,
             )
             assertEquals(mode, mode, valueAfter(scanned, "--scan"))
         }
         val unknown = arguments(
-            PowEngineSettings(carrierChoice = "auto", scanMode = "nope"),
+            PowEngineSettings(carrierChoice = "auto", scanMode = "nope", carrierRealVerify = false),
             OfficialAetherCore.Carrier.HTTP3,
         )
         assertEquals("balanced", valueAfter(unknown, "--scan"))
@@ -145,7 +146,7 @@ class OfficialAetherCoreTest {
             PowEngineSettings(carrierChoice = "auto", masqueH2Sni = "192.0.2.1"),
             OfficialAetherCore.Carrier.HTTP3,
         )
-        assertEquals("www.chess.com,chatgpt.com,www.cloudflare.com,cdnjs.cloudflare.com,speed.cloudflare.com,developers.cloudflare.com", valueAfter(badSni, "--masque-sni"))
+        assertEquals("chess.com,chatgpt.com,www.chatgpt.com,chat.openai.com,ws.chatgpt.com,android.chat.openai.com,tcr9i.chat.openai.com,cloudflareinsights.com,grok.com,elsevier.com,qaraati.ir,iranva.ir,app.hubspot.com,masterwow.ir,ilovepdf.com,tgju.org,hcaptcha.com,github.com,sciencedirect.com,researchgate.net,hyundai.com,verizon.com,scopus.com,sourceforge.net,speedtest.net,npmjs.com,tandfonline.com,speedtest.org,yahoo.com", valueAfter(badSni, "--masque-sni"))
     }
 
     @Test

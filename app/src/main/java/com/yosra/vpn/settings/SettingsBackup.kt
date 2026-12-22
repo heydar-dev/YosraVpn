@@ -894,6 +894,7 @@ object SettingsBackup {
                 "${p}adv_handshake_via", current.handshakeExitMode,
                 d.handshakeExitMode, PowEngineSettings.HANDSHAKE_MODES.toSet(),
             ),
+            carrierRealVerify = bag.bool("${p}adv_carrier_real_verify", current.carrierRealVerify),
         ).validated().also { validated ->
             bag.noteDerivedBool("${p}chain_psiphon", validated.chainPsiphon)
         }
@@ -1040,6 +1041,7 @@ object SettingsBackup {
         settings.putTyped("${p}adv_masque_stun_opener", "string", value.masqueOpenerMode)
         settings.putTyped("${p}adv_gool_exit", "string", value.goolExitMode)
         settings.putTyped("${p}adv_handshake_via", "string", value.handshakeExitMode)
+        settings.putTyped("${p}adv_carrier_real_verify", "bool", value.carrierRealVerify)
     }
 
     private fun putTor(settings: JSONObject, value: TorEngineSettings) {
@@ -1168,6 +1170,7 @@ object SettingsBackup {
         "${POW}psiphon_connection_strategy", "${POW}psiphon_fallback",
         "${POW}adv_gateway_speed_ranking", "${POW}adv_gateway_speed_min_kbps",
         "${POW}adv_masque_stun_opener", "${POW}adv_gool_exit", "${POW}adv_handshake_via",
+        "${POW}adv_carrier_real_verify",
         "${TOR}bridge_lines", "${TOR}socks_port", "${TOR}control_port", "${TOR}fragment_mode",
         "${TOR}fragment_packet", "${TOR}fragment_length", "${TOR}fragment_delay",
         "${TOR}exit_country", "${TOR}exit_strict", "${TOR}fast_exit", "${TOR}block_udp",

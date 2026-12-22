@@ -46,6 +46,33 @@ class PowEngineStore private constructor(context: Context) {
     private val appContext = context.applicationContext
 
     init {
+        if (!prefs.getBoolean(KEY_DEFAULTS_V2_MIGRATION, false)) {
+            // One-time (23 Dec 2026): apply the new defaults to existing
+            // installs too — carrier auto, IP auto, STUN opener auto,
+            // WARP -> Psiphon exit, balanced search, buffer 256,
+            // best-speed ranking with 0.6 MB/s minimum, gool and
+            // handshake exits off, MTU 1280, automatic SNI list
+            // (chess.com first) and real carrier verification on.
+            // The flag is set in the same edit, so anything the user
+            // changes afterwards is kept and never reset again.
+            prefs.edit()
+                .putBoolean(KEY_DEFAULTS_V2_MIGRATION, true)
+                .putString(KEY_CARRIER_CHOICE, PowCoreConfig.CHOICE_AUTO)
+                .putString(KEY_MASQUE_IP_VERSION, PowEngineSettings.MASQUE_IP_AUTO)
+                .putString(KEY_MASQUE_OPENER, PowEngineSettings.OPENER_AUTO)
+                .putString(KEY_EXIT_MODE, PowEngineSettings.EXIT_CHAIN)
+                .putBoolean(KEY_CHAIN_PSIPHON, true)
+                .putString(KEY_SCAN_MODE, PowCoreConfig.SCAN_BALANCED)
+                .putInt(KEY_TUN_TCP_BUFFER_KB, 256)
+                .putString(KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_BEST)
+                .putInt(KEY_GATEWAY_SPEED_MIN_KBPS, 600)
+                .putString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_OFF)
+                .putString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF)
+                .putInt(KEY_TUN_MTU, 1280)
+                .putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO)
+                .putBoolean(KEY_CARRIER_REAL_VERIFY, true)
+                .apply()
+        }
         if (!prefs.contains(KEY_MASQUE_H2_SNI)) {
             prefs.edit().putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO).apply()
         }
@@ -154,6 +181,7 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_MASQUE_OPENER, validated.masqueOpenerMode)
             .putString(KEY_GOOL_EXIT, validated.goolExitMode)
             .putString(KEY_HANDSHAKE_EXIT, validated.handshakeExitMode)
+            .putBoolean(KEY_CARRIER_REAL_VERIFY, validated.carrierRealVerify)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -299,7 +327,7 @@ class PowEngineStore private constructor(context: Context) {
         // Missing key stays on the low default buffer.
         tunTcpBufferKb = prefs.getInt(KEY_TUN_TCP_BUFFER_KB, PowEngineSettings.TUN_TCP_BUFFER_DEFAULT_KB),
         gatewaySpeedRankingMode = prefs.getString(
-            KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_FAST,
+            KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_BEST,
         ).orEmpty(),
         gatewaySpeedMinKbps = prefs.getInt(
             KEY_GATEWAY_SPEED_MIN_KBPS, PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
@@ -307,6 +335,7 @@ class PowEngineStore private constructor(context: Context) {
         masqueOpenerMode = readOpenerMode(),
         goolExitMode = prefs.getString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_OFF).orEmpty(),
         handshakeExitMode = prefs.getString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF).orEmpty(),
+        carrierRealVerify = prefs.getBoolean(KEY_CARRIER_REAL_VERIFY, true),
     ).validated()
 
     /**
@@ -393,6 +422,8 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_MASQUE_OPENER = "adv_masque_stun_opener"
         private const val KEY_GOOL_EXIT = "adv_gool_exit"
         private const val KEY_HANDSHAKE_EXIT = "adv_handshake_via"
+        private const val KEY_CARRIER_REAL_VERIFY = "adv_carrier_real_verify"
+        private const val KEY_DEFAULTS_V2_MIGRATION = "defaults_v2_20261223"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"

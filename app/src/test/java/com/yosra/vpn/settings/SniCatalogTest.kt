@@ -9,9 +9,8 @@ import org.junit.Test
 class SniCatalogTest {
     @Test
     fun allInitialNamesAreValidAndUnique() {
-        assertEquals(80, SniCatalog.initial.size)
-        assertEquals(80, SniCatalog.initial.toSet().size)
-        assertEquals("www.chess.com", SniCatalog.initial.first())
+        assertEquals(SniCatalog.initial.size, SniCatalog.initial.toSet().size)
+        assertEquals("chess.com", SniCatalog.initial.first())
         assertTrue(SniCatalog.initial.all { normalizeSniHostname(it) == it })
     }
 

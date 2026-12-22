@@ -352,6 +352,16 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                 )
                 PowRowDivider()
                 PowPickerRow(
+                    icon = Icons.Outlined.Radar,
+                    label = homeText("Search mode", "حالت جستجو"),
+                    sheetTitle = homeText("Search mode", "حالت جستجو"),
+                    choices = scans,
+                    selectedId = settings.scanMode,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(scanMode = it)) },
+                )
+                PowRowDivider()
+                PowPickerRow(
                     icon = Icons.Outlined.Public,
                     label = homeText("Exit", "خروجی"),
                     sheetTitle = homeText("Exit", "خروجی"),
@@ -514,6 +524,18 @@ private fun PowAdvancedCard(
             )
         }
         PowExpandBody(visible = expanded) {
+                PowSwitchRow(
+                    icon = Icons.Outlined.NetworkCheck,
+                    title = homeText("Real carrier verification", "بررسی واقعی حامل"),
+                    subtitle = homeText(
+                        "A gateway is trusted only after a real tunnel carries a real HTTP request; connecting can take longer",
+                        "گیت‌وی فقط وقتی پذیرفته می‌شود که تونل واقعی یک درخواست HTTP واقعی را رد کند؛ اتصال ممکن است دیرتر آماده شود",
+                    ),
+                    checked = settings.carrierRealVerify,
+                    accent = accent,
+                    onCheckedChange = { store.save(settings.copy(carrierRealVerify = it)) },
+                )
+                PowRowDivider()
                 PowBufferPickerRow(
                     icon = Icons.Outlined.Speed,
                     label = homeText("Transfer buffer", "بافر انتقال"),
@@ -521,16 +543,6 @@ private fun PowAdvancedCard(
                     selectedKb = settings.tunTcpBufferKb,
                     accent = accent,
                     onSelectKb = { store.save(settings.copy(tunTcpBufferKb = it)) },
-                )
-                PowRowDivider()
-                PowPickerRow(
-                    icon = Icons.Outlined.Radar,
-                    label = homeText("Search mode", "حالت جستجو"),
-                    sheetTitle = homeText("Search mode", "حالت جستجو"),
-                    choices = scans,
-                    selectedId = settings.scanMode,
-                    accent = accent,
-                    onSelect = { store.save(settings.copy(scanMode = it)) },
                 )
                 PowRowDivider()
                 PowPickerRow(
@@ -714,93 +726,98 @@ private fun PowAdvancedCard(
                     accent = accent,
                     onSelect = { store.save(settings.copy(goolExitMode = it)) },
                 )
-                PowRowDivider()
-                PowPickerRow(
-                    icon = Icons.Outlined.Explore,
-                    label = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
-                    sheetTitle = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
-                    subtitle = homeText(
-                        "WARP-only and HTTP/3 only; slower start, then direct at full speed. Inactive with a Psiphon exit or foreign WARP exit.",
-                        "فقط WARP تنها و HTTP/3؛ شروع کندتر، بعد مستقیم با سرعت کامل. با خروجی سایفون یا خروجی خارجی WARP غیرفعال است.",
-                    ),
-                    choices = listOf(
-                        PowMenuChoice(
-                            PowEngineSettings.HANDSHAKE_OFF,
-                            homeText("Off", "خاموش"),
-                            homeText(
-                                "Plain WARP; exit country is wherever WARP lands.",
-                                "WARP ساده؛ کشور خروجی همان جایی است که WARP فرود می‌آید.",
-                            ),
-                            icon = Icons.Outlined.Block,
+                // Handshake exit moves a QUIC connection, so it only
+                // exists on MASQUE HTTP/3: shown only when HTTP/3 is the
+                // chosen carrier, hidden on Auto and HTTP/2.
+                if (settings.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H3) {
+                    PowRowDivider()
+                    PowPickerRow(
+                        icon = Icons.Outlined.Explore,
+                        label = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
+                        sheetTitle = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
+                        subtitle = homeText(
+                            "WARP-only and HTTP/3 only; slower start, then direct at full speed. Inactive with a Psiphon exit or foreign WARP exit.",
+                            "فقط WARP تنها و HTTP/3؛ شروع کندتر، بعد مستقیم با سرعت کامل. با خروجی سایفون یا خروجی خارجی WARP غیرفعال است.",
                         ),
-                        PowMenuChoice(
-                            "de",
-                            homeText("Germany", "آلمان"),
-                            homeText(
-                                "Handshake in Germany; exit stays Germany, traffic then direct.",
-                                "هندشیک در آلمان؛ خروجی آلمان می‌ماند و ترافیک بعدش مستقیم است.",
+                        choices = listOf(
+                            PowMenuChoice(
+                                PowEngineSettings.HANDSHAKE_OFF,
+                                homeText("Off", "خاموش"),
+                                homeText(
+                                    "Plain WARP; exit country is wherever WARP lands.",
+                                    "WARP ساده؛ کشور خروجی همان جایی است که WARP فرود می‌آید.",
+                                ),
+                                icon = Icons.Outlined.Block,
                             ),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "nl",
-                            homeText("Netherlands", "هلند"),
-                            homeText(
-                                "Handshake in Netherlands; exit stays Netherlands, traffic then direct.",
-                                "هندشیک در هلند؛ خروجی هلند می‌ماند و ترافیک بعدش مستقیم است.",
+                            PowMenuChoice(
+                                "de",
+                                homeText("Germany", "آلمان"),
+                                homeText(
+                                    "Handshake in Germany; exit stays Germany, traffic then direct.",
+                                    "هندشیک در آلمان؛ خروجی آلمان می‌ماند و ترافیک بعدش مستقیم است.",
+                                ),
+                                icon = Icons.Outlined.Route,
                             ),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "fr",
-                            homeText("France", "فرانسه"),
-                            homeText(
-                                "Handshake in France; exit stays France, traffic then direct.",
-                                "هندشیک در فرانسه؛ خروجی فرانسه می‌ماند و ترافیک بعدش مستقیم است.",
+                            PowMenuChoice(
+                                "nl",
+                                homeText("Netherlands", "هلند"),
+                                homeText(
+                                    "Handshake in Netherlands; exit stays Netherlands, traffic then direct.",
+                                    "هندشیک در هلند؛ خروجی هلند می‌ماند و ترافیک بعدش مستقیم است.",
+                                ),
+                                icon = Icons.Outlined.Route,
                             ),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "gb",
-                            homeText("Britain", "انگلیس"),
-                            homeText(
-                                "Handshake in Britain; exit stays Britain, traffic then direct.",
-                                "هندشیک در انگلیس؛ خروجی انگلیس می‌ماند و ترافیک بعدش مستقیم است.",
+                            PowMenuChoice(
+                                "fr",
+                                homeText("France", "فرانسه"),
+                                homeText(
+                                    "Handshake in France; exit stays France, traffic then direct.",
+                                    "هندشیک در فرانسه؛ خروجی فرانسه می‌ماند و ترافیک بعدش مستقیم است.",
+                                ),
+                                icon = Icons.Outlined.Route,
                             ),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "us",
-                            homeText("United States", "آمریکا"),
-                            homeText(
-                                "Handshake in United States; exit stays United States, traffic then direct.",
-                                "هندشیک در آمریکا؛ خروجی آمریکا می‌ماند و ترافیک بعدش مستقیم است.",
+                            PowMenuChoice(
+                                "gb",
+                                homeText("Britain", "انگلیس"),
+                                homeText(
+                                    "Handshake in Britain; exit stays Britain, traffic then direct.",
+                                    "هندشیک در انگلیس؛ خروجی انگلیس می‌ماند و ترافیک بعدش مستقیم است.",
+                                ),
+                                icon = Icons.Outlined.Route,
                             ),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "ca",
-                            homeText("Canada", "کانادا"),
-                            homeText(
-                                "Handshake in Canada; exit stays Canada, traffic then direct.",
-                                "هندشیک در کانادا؛ خروجی کانادا می‌ماند و ترافیک بعدش مستقیم است.",
+                            PowMenuChoice(
+                                "us",
+                                homeText("United States", "آمریکا"),
+                                homeText(
+                                    "Handshake in United States; exit stays United States, traffic then direct.",
+                                    "هندشیک در آمریکا؛ خروجی آمریکا می‌ماند و ترافیک بعدش مستقیم است.",
+                                ),
+                                icon = Icons.Outlined.Route,
                             ),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "se",
-                            homeText("Sweden", "سوئد"),
-                            homeText(
-                                "Handshake in Sweden; exit stays Sweden, traffic then direct.",
-                                "هندشیک در سوئد؛ خروجی سوئد می‌ماند و ترافیک بعدش مستقیم است.",
+                            PowMenuChoice(
+                                "ca",
+                                homeText("Canada", "کانادا"),
+                                homeText(
+                                    "Handshake in Canada; exit stays Canada, traffic then direct.",
+                                    "هندشیک در کانادا؛ خروجی کانادا می‌ماند و ترافیک بعدش مستقیم است.",
+                                ),
+                                icon = Icons.Outlined.Route,
                             ),
-                            icon = Icons.Outlined.Route,
+                            PowMenuChoice(
+                                "se",
+                                homeText("Sweden", "سوئد"),
+                                homeText(
+                                    "Handshake in Sweden; exit stays Sweden, traffic then direct.",
+                                    "هندشیک در سوئد؛ خروجی سوئد می‌ماند و ترافیک بعدش مستقیم است.",
+                                ),
+                                icon = Icons.Outlined.Route,
+                            ),
                         ),
-                    ),
-                    selectedId = settings.handshakeExitMode,
-                    accent = accent,
-                    onSelect = { store.save(settings.copy(handshakeExitMode = it)) },
-                )
+                        selectedId = settings.handshakeExitMode,
+                        accent = accent,
+                        onSelect = { store.save(settings.copy(handshakeExitMode = it)) },
+                    )
+                }
                 PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,
