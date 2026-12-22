@@ -1654,6 +1654,11 @@ private fun carrierDetailFa(detail: String): String = detail
     .replace("auto (H3 first, H2 fallback)", "خودکار (H3 اول، H2 جایگزین)")
     .replace("MASQUE HTTP/2", "MASQUE روی HTTP/2")
     .replace("MASQUE HTTP/3", "MASQUE روی HTTP/3")
+    .replace("gool foreign WARP exit auto", "گول، خروجی خارجی WARP، کشور خودکار")
+    .replace("gool foreign WARP exit NL", "گول، خروجی خارجی WARP، هلند")
+    .replace("gool foreign WARP exit GB", "گول، خروجی خارجی WARP، انگلیس")
+    .replace("gool foreign WARP exit FI", "گول، خروجی خارجی WARP، فنلاند")
+    .replace("gool foreign WARP exit US", "گول، خروجی خارجی WARP، آمریکا")
     .trim()
 
 private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
@@ -1844,15 +1849,20 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("اسکن HTTP/2", text.substringAfter(":").trim())
         text.startsWith("MASQUE HTTP/3 pin") ->
             PowStepCopy("حالت HTTP/3 ثابت ماند", text.substringAfter(":").trim())
-        text.startsWith("Connected first; checking gateway speed") ->
-            PowStepCopy("اول وصل شد؛ سنجش سرعت گیت‌وی در پس‌زمینه")
+        text.startsWith("Carrier TLS handshake verified") ->
+            PowStepCopy("هندشیک TLS حامل تأیید شد")
+        text.startsWith("Carrier TLS handshake failed") ->
+            PowStepCopy("هندشیک TLS حامل تأیید نشد؛ جستجوی گیت‌وی دیگر")
+        text.startsWith("Carrier TLS handshake not verified") ->
+            PowStepCopy("هندشیک TLS حامل تأیید نشد؛ اتصال شروع نشد")
         text.startsWith("Checking gateway speed before connecting") ->
             PowStepCopy("سنجش سرعت گیت‌وی پیش از اتصال")
-        text.startsWith("Gateway slow") && "background" in text ->
-            PowStepCopy(
-                "گیت‌وی کند است (" + text.substringAfter("(").substringBefore(")") +
-                    ")؛ جستجوی گیت‌وی سریع‌تر در پس‌زمینه",
-            )
+        text.startsWith("Gateway speed check failed; retrying") ->
+            PowStepCopy("سنجش سرعت انجام نشد؛ تلاش دوباره روی همان گیت‌وی")
+        text.startsWith("Gateway speed check failed; searching") ->
+            PowStepCopy("سنجش سرعت انجام نشد؛ جستجوی گیت‌وی دیگر")
+        text.startsWith("No gateway passed the speed check") ->
+            PowStepCopy("هیچ گیت‌وی از تست سرعت رد نشد؛ اتصال شروع نشد")
         text.startsWith("Gateway slow") && "returning" in text ->
             PowStepCopy(
                 "گیت‌وی کند است (" + text.substringAfter("(").substringBefore(")") +
@@ -1863,14 +1873,10 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 "گیت‌وی کند است (" + text.substringAfter("(").substringBefore(")") +
                     ")؛ جستجوی گیت‌وی سریع‌تر",
             )
-        text.startsWith("Gateway speed accepted (pinned") ->
-            PowStepCopy("سرعت گیت‌وی قبول شد", "سریع‌ترین گیت‌وی پیدا‌شده")
         text.startsWith("Gateway speed accepted") ->
             PowStepCopy(
                 "سرعت گیت‌وی قبول شد (" + text.substringAfter("(").substringBefore(")") + ")",
             )
-        text.startsWith("Gateway speed check skipped") ->
-            PowStepCopy("سنجش سرعت گیت‌وی انجام نشد؛ اتصال ادامه دارد")
         text.startsWith("Gateway replaced") ->
             PowStepCopy("گیت‌وی جایگزین شد؛ در حال اتصال دوباره")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)

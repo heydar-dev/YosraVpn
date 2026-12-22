@@ -19,15 +19,20 @@ class PowGatewaySpeedProbeTest {
     }
 
     @Test
-    fun fastGatewayAcceptedAndInvalidNeverRejects() {
+    fun fastGatewayAcceptedAndInvalidNeverAccepted() {
         assertEquals(
             PowGatewaySpeedProbe.Decision.ACCEPT,
             PowGatewaySpeedProbe.decide(result(1_200), 1_200, 1, 3, null, false),
         )
-        // Endpoint error: accept without ranking, even with attempts left.
+        // Invalid measurement: gateway is rejected/rescanned, never
+        // accepted unmeasured (Psiphon must not start on it).
         assertEquals(
-            PowGatewaySpeedProbe.Decision.ACCEPT_INVALID,
+            PowGatewaySpeedProbe.Decision.RESCAN,
             PowGatewaySpeedProbe.decide(result(0, valid = false), 1_200, 1, 3, null, false),
+        )
+        assertEquals(
+            PowGatewaySpeedProbe.Decision.REJECT,
+            PowGatewaySpeedProbe.decide(result(0, valid = false), 1_200, 3, 3, null, false),
         )
     }
 
@@ -45,28 +50,29 @@ class PowGatewaySpeedProbeTest {
     }
 
     @Test
-    fun lastSlowAttemptPinsEarlierFastGatewayOrAccepts() {
-        // Earlier gateway was fast (but stalled) and its address is known.
+    fun lastSlowAttemptPinsEarlierFastGatewayOrRejects() {
+        // Earlier gateway measured at/above the minimum and its
+        // address is known: pin it (re-measured after the pin).
         assertEquals(
             PowGatewaySpeedProbe.Decision.PIN_BEST,
             PowGatewaySpeedProbe.decide(result(700), 1_200, 3, 3, 3_500, true),
         )
-        // No known fast gateway: a slow connection beats none.
+        // No passing gateway: fail clearly, never accept slow.
         assertEquals(
-            PowGatewaySpeedProbe.Decision.ACCEPT,
+            PowGatewaySpeedProbe.Decision.REJECT,
             PowGatewaySpeedProbe.decide(result(700), 1_200, 3, 3, 900, true),
         )
         assertEquals(
-            PowGatewaySpeedProbe.Decision.ACCEPT,
+            PowGatewaySpeedProbe.Decision.REJECT,
             PowGatewaySpeedProbe.decide(result(700), 1_200, 3, 3, 3_500, false),
         )
-        // Fast mode: one replacement only (attempts 1 of 2, then accept).
+        // Fast mode: at most 2 attempts, then reject.
         assertEquals(
             PowGatewaySpeedProbe.Decision.RESCAN,
             PowGatewaySpeedProbe.decide(result(700), 1_200, 1, 2, null, false),
         )
         assertEquals(
-            PowGatewaySpeedProbe.Decision.ACCEPT,
+            PowGatewaySpeedProbe.Decision.REJECT,
             PowGatewaySpeedProbe.decide(result(700), 1_200, 2, 2, 700, true),
         )
     }

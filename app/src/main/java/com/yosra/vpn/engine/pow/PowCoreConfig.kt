@@ -117,8 +117,10 @@ object PowCoreConfig {
     const val CHOICE_MASQUE_H3_OVER_H2 = RECIPE_MASQUE_H3_OVER_H2
     const val CHOICE_WIREGUARD = "wireguard"
     const val CHOICE_WOW = "wow"
+    /** Gool carrier: foreign WARP exit (WireGuard-in-MASQUE via NAT64). */
+    const val CHOICE_GOOL = "gool"
     val CARRIER_CHOICES = setOf(
-        CHOICE_AUTO, CHOICE_MASQUE_H2, CHOICE_MASQUE_H3,
+        CHOICE_AUTO, CHOICE_MASQUE_H2, CHOICE_MASQUE_H3, CHOICE_GOOL,
         CHOICE_MASQUE_H3_EXPERIMENTAL, CHOICE_MASQUE_H3_OVER_H2,
         CHOICE_WIREGUARD, CHOICE_WOW,
     )
@@ -148,6 +150,13 @@ object PowCoreConfig {
                 listOf("masque"), "both", "h2", false, true, "MASQUE HTTP/2",
             )
             CHOICE_MASQUE_H3 -> PowOuterPlan(listOf("masque"), "v4", "h3", false, true, "MASQUE HTTP/3")
+            // Gool rides MASQUE like Auto (H3 first, H2 fallback) with
+            // the foreign-exit tunnel inside; see goolActive.
+            CHOICE_GOOL -> PowOuterPlan(
+                listOf("masque"), "both", "h3", false, false,
+                "gool foreign WARP exit (MASQUE H3 first, H2 fallback)",
+                autoCarrier = true,
+            )
             else -> PowOuterPlan(
                 listOf("masque"), "both", "h3", false, false,
                 "MASQUE auto (H3 first, H2 fallback)",

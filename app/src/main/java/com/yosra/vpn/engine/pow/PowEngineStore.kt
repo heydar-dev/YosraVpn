@@ -46,27 +46,61 @@ class PowEngineStore private constructor(context: Context) {
     private val appContext = context.applicationContext
 
     init {
+        // Gool became a carrier type (23 Dec 2026): a stored legacy
+        // adv_gool_exit of auto/<country> meant gool was ON, so the
+        // carrier migrates to gool (exit settles to WARP-only in
+        // validated()); "off"/absent leaves the carrier as chosen.
+        // Runs before the defaults migration below so it cannot
+        // erase a live gool choice, and once only — afterwards the
+        // stored value is just the gool country.
+        val legacyGool = prefs.getString(KEY_GOOL_EXIT, null)?.trim()?.lowercase()
+        val legacyGoolOn = legacyGool != null && legacyGool != PowEngineSettings.GOOL_OFF &&
+            (legacyGool == PowEngineSettings.GOOL_AUTO ||
+                legacyGool in PowEngineSettings.GOOL_COUNTRIES)
+        if (!prefs.getBoolean(KEY_GOOL_CARRIER_MIGRATION, false)) {
+            val edit = prefs.edit().putBoolean(KEY_GOOL_CARRIER_MIGRATION, true)
+            if (legacyGoolOn &&
+                prefs.getString(KEY_CARRIER_CHOICE, null) != PowCoreConfig.CHOICE_GOOL
+            ) {
+                edit.putString(KEY_CARRIER_CHOICE, PowCoreConfig.CHOICE_GOOL)
+                    .putString(KEY_EXIT_MODE, PowEngineSettings.EXIT_WARP)
+                    .putBoolean(KEY_CHAIN_PSIPHON, false)
+            }
+            edit.apply()
+        }
         if (!prefs.getBoolean(KEY_DEFAULTS_V2_MIGRATION, false)) {
             // One-time (23 Dec 2026): apply the new defaults to existing
             // installs too — carrier auto, IP auto, STUN opener auto,
             // WARP -> Psiphon exit, balanced search, buffer 256,
-            // best-speed ranking with 0.6 MB/s minimum, gool and
-            // handshake exits off, MTU 1280, automatic SNI list
+            // best-speed ranking with 0.6 MB/s minimum, handshake
+            // exit off, MTU 1280, automatic SNI list
             // (chess.com first) and real carrier verification on.
             // The flag is set in the same edit, so anything the user
             // changes afterwards is kept and never reset again.
+            // A live legacy gool choice (migrated above) survives the
+            // defaults: carrier stays gool with its country; everyone
+            // else gets carrier auto + WARP -> Psiphon as directed.
             prefs.edit()
                 .putBoolean(KEY_DEFAULTS_V2_MIGRATION, true)
-                .putString(KEY_CARRIER_CHOICE, PowCoreConfig.CHOICE_AUTO)
+                .putString(
+                    KEY_CARRIER_CHOICE,
+                    if (legacyGoolOn) PowCoreConfig.CHOICE_GOOL else PowCoreConfig.CHOICE_AUTO,
+                )
                 .putString(KEY_MASQUE_IP_VERSION, PowEngineSettings.MASQUE_IP_AUTO)
                 .putString(KEY_MASQUE_OPENER, PowEngineSettings.OPENER_AUTO)
-                .putString(KEY_EXIT_MODE, PowEngineSettings.EXIT_CHAIN)
-                .putBoolean(KEY_CHAIN_PSIPHON, true)
+                .putString(
+                    KEY_EXIT_MODE,
+                    if (legacyGoolOn) PowEngineSettings.EXIT_WARP else PowEngineSettings.EXIT_CHAIN,
+                )
+                .putBoolean(KEY_CHAIN_PSIPHON, !legacyGoolOn)
                 .putString(KEY_SCAN_MODE, PowCoreConfig.SCAN_BALANCED)
                 .putInt(KEY_TUN_TCP_BUFFER_KB, 256)
                 .putString(KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_BEST)
                 .putInt(KEY_GATEWAY_SPEED_MIN_KBPS, 600)
-                .putString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_OFF)
+                .putString(
+                    KEY_GOOL_EXIT,
+                    if (legacyGoolOn) legacyGool else PowEngineSettings.GOOL_AUTO,
+                )
                 .putString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF)
                 .putInt(KEY_TUN_MTU, 1280)
                 .putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO)
@@ -333,7 +367,7 @@ class PowEngineStore private constructor(context: Context) {
             KEY_GATEWAY_SPEED_MIN_KBPS, PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
         ),
         masqueOpenerMode = readOpenerMode(),
-        goolExitMode = prefs.getString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_OFF).orEmpty(),
+        goolExitMode = prefs.getString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_AUTO).orEmpty(),
         handshakeExitMode = prefs.getString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF).orEmpty(),
         carrierRealVerify = prefs.getBoolean(KEY_CARRIER_REAL_VERIFY, true),
     ).validated()
@@ -424,6 +458,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_HANDSHAKE_EXIT = "adv_handshake_via"
         private const val KEY_CARRIER_REAL_VERIFY = "adv_carrier_real_verify"
         private const val KEY_DEFAULTS_V2_MIGRATION = "defaults_v2_20261223"
+        private const val KEY_GOOL_CARRIER_MIGRATION = "gool_carrier_v1"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"

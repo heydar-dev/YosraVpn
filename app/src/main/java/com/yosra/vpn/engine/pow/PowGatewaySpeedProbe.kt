@@ -28,14 +28,14 @@ import kotlinx.coroutines.withContext
  * Units: [Result.kbps] and the settings threshold are KB/s (decimal,
  * 600 = 0.6 MB/s) despite the short field name.
  *
- * The measurement must actually happen: a single endpoint failing
- * (DNS/TLS/HTTP/SOCKS error, non-200, empty body) used to end the
- * check as "skipped" with no speed at all. Now several independent
- * endpoints are tried in turn over a raw SOCKS5 CONNECT that carries
- * the hostname to the core (remote DNS, so a filtered local resolver
- * or the TUN cannot break it), each with a real TLS handshake and
- * certificate/hostname verification. Only if every endpoint fails is
- * the result invalid, and [Result.reason] says why each one failed.
+ * The measurement must actually happen, on ONE endpoint only
+ * (speed.cloudflare.com, Heydar's direction): a raw SOCKS5 CONNECT
+ * carries the hostname to the core (remote DNS, so a filtered local
+ * resolver or the TUN cannot break it), with a real TLS handshake
+ * and certificate/hostname verification. An invalid result
+ * (DNS/TLS/HTTP/SOCKS error, non-200, empty body) never accepts the
+ * gateway: the caller retries the same gateway a bounded number of
+ * times, then rejects it and rescans. [Result.reason] says why.
  */
 internal object PowGatewaySpeedProbe {
 
@@ -46,12 +46,11 @@ internal object PowGatewaySpeedProbe {
         /** Body stopped arriving for [STALL_TIMEOUT_MS] inside the window. */
         val stalled: Boolean,
         /**
-         * False only when every endpoint failed before a 200 body:
-         * that must never reject a gateway, the caller accepts
-         * without ranking.
+         * False when the single endpoint failed before a 200 body:
+         * the gateway is NOT accepted on an invalid measurement.
          */
         val valid: Boolean,
-        /** Endpoint used, or why each endpoint failed (raw log detail). */
+        /** Endpoint used, or why it failed (raw log detail). */
         val reason: String = "",
     )
 
@@ -59,8 +58,8 @@ internal object PowGatewaySpeedProbe {
         /** Fast enough (or last attempt): keep this gateway. */
         ACCEPT,
 
-        /** Measurement invalid: keep this gateway, do not rank. */
-        ACCEPT_INVALID,
+        /** Attempts exhausted without a passing gateway: fail clearly. */
+        REJECT,
 
         /** Slow/stalled and attempts remain: rescan for another gateway. */
         RESCAN,
@@ -86,70 +85,64 @@ internal object PowGatewaySpeedProbe {
         bestKbps: Int?,
         bestGatewayKnown: Boolean,
     ): Decision {
-        if (!result.valid) return Decision.ACCEPT_INVALID
-        if (!result.stalled && result.kbps >= minKbps) return Decision.ACCEPT
+        if (result.valid && !result.stalled && result.kbps >= minKbps) {
+            return Decision.ACCEPT
+        }
+        // Invalid, slow or stalled: never accepted. Rescan while
+        // attempts remain; on the last attempt go back to an earlier
+        // gateway that measured at/above the minimum (it is re-measured
+        // after the pin and must pass then), else reject outright.
         if (attemptsUsed < maxAttempts) return Decision.RESCAN
-        // Last attempt is slow: go back to an earlier fast gateway when
-        // we know its address; otherwise a slow connection beats none.
-        return if (bestKbps != null && bestKbps >= minKbps && bestGatewayKnown &&
-            bestKbps > result.kbps
-        ) {
+        return if (bestKbps != null && bestKbps >= minKbps && bestGatewayKnown) {
             Decision.PIN_BEST
         } else {
-            Decision.ACCEPT
+            Decision.REJECT
         }
     }
+
+    /** The single measurement endpoint (Heydar: one is enough). */
+    private val ENDPOINT = Endpoint("speed.cloudflare.com", "/__down?bytes=8000000")
 
     private data class Endpoint(val host: String, val path: String)
 
-    /** Independent download endpoints, tried in order until one measures. */
-    private val ENDPOINTS = listOf(
-        Endpoint("speed.cloudflare.com", "/__down?bytes=8000000"),
-        Endpoint("proof.ovh.net", "/files/10Mb.dat"),
-        Endpoint("speedtest.tele2.net", "/10MB.zip"),
-        Endpoint("cachefly.cachefly.net", "/100mb.test"),
-    )
-
     /**
-     * Downloads through SOCKS 127.0.0.1:[port] and measures a
-     * [WINDOW_MS] window starting at the first body byte, so
-     * connect/TLS time never counts against the gateway. A read stall
-     * of [STALL_TIMEOUT_MS] inside the window is a reject signal, but
-     * only after another endpoint confirms it is the gateway and not
-     * that endpoint. Bounded per endpoint: connect/header timeout
-     * plus the window plus one stall timeout.
+     * One download through SOCKS 127.0.0.1:[port] from the single
+     * endpoint, measuring a [WINDOW_MS] window starting at the first
+     * body byte, so connect/TLS time never counts against the
+     * gateway. A read stall of [STALL_TIMEOUT_MS] inside the window
+     * is a reject signal for this gateway. Bounded: connect/header
+     * timeout plus the window plus one stall timeout.
      */
-    suspend fun measure(port: Int): Result = withContext(Dispatchers.IO) {
-        val failures = mutableListOf<String>()
-        var stalledResult: Result? = null
-        for (endpoint in ENDPOINTS) {
-            val result = runCatching { measureOnce(port, endpoint) }
-                .getOrElse { error ->
-                    Result(
-                        kbps = 0, bytes = 0L, stalled = false, valid = false,
-                        reason = "${endpoint.host}: ${error.javaClass.simpleName}" +
-                            (error.message?.let { " $it" } ?: ""),
-                    )
-                }
-            when {
-                result.valid && !result.stalled -> return@withContext result
-                result.valid -> {
-                    // Stalled on this endpoint: keep as evidence, but
-                    // confirm on the next endpoint before rejecting.
-                    if (stalledResult == null) stalledResult = result
-                    failures += "${endpoint.host}: stalled"
-                }
-                else -> failures += result.reason.ifBlank { "${endpoint.host}: failed" }
-            }
+    /**
+     * Step 1 of the connection order (Heydar): real TLS handshake
+     * through the tunnel to the single endpoint, certificate and
+     * hostname verified, plus a real HTTP response over it — proof
+     * the carrier passes data, before any speed measurement and
+     * before Psiphon/final exit starts. Returns "" on success, else
+     * the failure reason for the raw log; a failed gateway is
+     * rejected without measuring speed on it.
+     */
+    suspend fun verifyTls(port: Int): String = withContext(Dispatchers.IO) {
+        runCatching {
+            val result = measureOnce(port, Endpoint(ENDPOINT.host, "/__down?bytes=1"), download = false)
+            if (result.valid) "" else result.reason
+        }.getOrElse { error ->
+            "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
+                (error.message?.let { " $it" } ?: "")
         }
-        stalledResult?.copy(reason = failures.joinToString("; "))
-            ?: Result(
-                kbps = 0, bytes = 0L, stalled = false, valid = false,
-                reason = failures.joinToString("; "),
-            )
     }
 
-    private fun measureOnce(port: Int, endpoint: Endpoint): Result {
+    suspend fun measure(port: Int): Result = withContext(Dispatchers.IO) {
+        runCatching { measureOnce(port, ENDPOINT) }.getOrElse { error ->
+            Result(
+                kbps = 0, bytes = 0L, stalled = false, valid = false,
+                reason = "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
+                    (error.message?.let { " $it" } ?: ""),
+            )
+        }
+    }
+
+    private fun measureOnce(port: Int, endpoint: Endpoint, download: Boolean = true): Result {
         val plain = Socket()
         try {
             plain.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MS)
@@ -179,6 +172,11 @@ internal object PowGatewaySpeedProbe {
                 )
             }
             skipHeaders(input)
+            if (!download) {
+                // TLS verification only: handshake + real HTTP 200
+                // headers over the tunnel are the proof.
+                return Result(kbps = 0, bytes = 0L, stalled = false, valid = true, reason = endpoint.host)
+            }
             // From here a stall is the gateway's fault, not the endpoint's.
             tls.soTimeout = STALL_TIMEOUT_MS
             return readWindow(input).copy(reason = endpoint.host)

@@ -266,6 +266,44 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeLtr("MASQUE · HTTP/3"),
             homeText("MASQUE over QUIC/UDP only.", "فقط MASQUE روی QUIC/UDP."), icon = Icons.Outlined.Bolt,
         ),
+        PowMenuChoice(
+            PowCoreConfig.CHOICE_GOOL,
+            homeText("Gool (foreign WARP exit)", "گول (خروجی خارجی WARP)"),
+            homeText(
+                "Foreign WARP exit through a second tunnel inside MASQUE (H3 first, H2 fallback). Slower than WARP alone; it is the exit, so no Psiphon or handshake exit stacks on it.",
+                "خروجی خارجی WARP با تونل دوم داخل MASQUE (H3 اول، H2 جایگزین). از WARP تنها کندتر است؛ خودش خروجی است و سایفون یا خروجی هندشیک روی آن سوار نمی‌شود.",
+            ), icon = Icons.Outlined.Public,
+        ),
+    )
+    val goolCountries = listOf(
+        PowMenuChoice(
+            PowEngineSettings.GOOL_AUTO,
+            homeText("Auto country", "کشور خودکار"),
+            homeText(
+                "Exit in the Netherlands, Britain, Finland or the US, whichever answers.",
+                "خروجی در هلند، انگلیس، فنلاند یا آمریکا؛ هرکدام جواب داد.",
+            ), icon = Icons.Outlined.Public,
+        ),
+        PowMenuChoice(
+            "nl", homeText("Netherlands", "هلند"),
+            homeText("Strict: refused if the exit is not Dutch.", "سخت‌گیرانه: اگر خروجی هلند نباشد رد می‌شود."),
+            icon = Icons.Outlined.Route,
+        ),
+        PowMenuChoice(
+            "gb", homeText("Britain", "انگلیس"),
+            homeText("Strict: refused if the exit is not British.", "سخت‌گیرانه: اگر خروجی انگلیس نباشد رد می‌شود."),
+            icon = Icons.Outlined.Route,
+        ),
+        PowMenuChoice(
+            "fi", homeText("Finland", "فنلاند"),
+            homeText("Strict: refused if the exit is not Finnish.", "سخت‌گیرانه: اگر خروجی فنلاند نباشد رد می‌شود."),
+            icon = Icons.Outlined.Route,
+        ),
+        PowMenuChoice(
+            "us", homeText("United States", "آمریکا"),
+            homeText("Strict: refused if the exit is not American.", "سخت‌گیرانه: اگر خروجی آمریکا نباشد رد می‌شود."),
+            icon = Icons.Outlined.Route,
+        ),
     )
     val scans = listOf(
         PowMenuChoice(
@@ -348,8 +386,39 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                     selectedId = settings.carrierChoice,
                     unlistedTitle = homeText("Saved choice", "انتخاب ذخیره‌شده"),
                     accent = accent,
-                    onSelect = { store.save(settings.copy(carrierChoice = it)) },
+                    onSelect = {
+                        // Gool IS the foreign WARP exit: choosing it
+                        // settles the exit to WARP-only in the same
+                        // action (stated in its hint), never silently
+                        // later at connect time.
+                        store.save(
+                            if (it == PowCoreConfig.CHOICE_GOOL) {
+                                settings.copy(
+                                    carrierChoice = it,
+                                    exitMode = PowEngineSettings.EXIT_WARP,
+                                )
+                            } else {
+                                settings.copy(carrierChoice = it)
+                            },
+                        )
+                    },
                 )
+                if (settings.carrierChoice == PowCoreConfig.CHOICE_GOOL) {
+                    PowRowDivider()
+                    PowPickerRow(
+                        icon = Icons.Outlined.Public,
+                        label = homeText("Gool exit country", "کشور خروجی گول"),
+                        sheetTitle = homeText("Gool exit country", "کشور خروجی گول"),
+                        subtitle = homeText(
+                            "A chosen country is strict; never exits elsewhere silently",
+                            "کشور انتخابی سخت‌گیرانه است؛ بی‌صدا از کشور دیگری خارج نمی‌شود",
+                        ),
+                        choices = goolCountries,
+                        selectedId = settings.goolExitMode,
+                        accent = accent,
+                        onSelect = { store.save(settings.copy(goolExitMode = it)) },
+                    )
+                }
                 PowRowDivider()
                 PowPickerRow(
                     icon = Icons.Outlined.Radar,
@@ -365,7 +434,14 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                     icon = Icons.Outlined.Public,
                     label = homeText("Exit", "خروجی"),
                     sheetTitle = homeText("Exit", "خروجی"),
-                    choices = exits,
+                    // Gool carrier is the exit itself: only WARP-only
+                    // is offered while it is chosen (change the carrier
+                    // first for a Psiphon exit), never silently flipped.
+                    choices = if (settings.carrierChoice == PowCoreConfig.CHOICE_GOOL) {
+                        exits.filter { it.id == PowEngineSettings.EXIT_WARP }
+                    } else {
+                        exits
+                    },
                     selectedId = settings.exitMode,
                     accent = accent,
                     onSelect = { store.save(settings.copy(exitMode = it)) },
@@ -550,16 +626,16 @@ private fun PowAdvancedCard(
                     label = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
                     sheetTitle = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
                     subtitle = homeText(
-                        "Fast connects first, then checks in the background",
-                        "حالت سریع اول وصل می‌شود، بعد در پس‌زمینه سرعت را می‌سنجد",
+                        "TLS verified first, then speed checked, then connected",
+                        "اول هندشیک TLS تأیید می‌شود، بعد سرعت سنجیده می‌شود، بعد اتصال",
                     ),
                     choices = listOf(
                         PowMenuChoice(
                             PowEngineSettings.GATEWAY_SPEED_FAST,
-                            homeText("Fast (recommended)", "سریع (پیشنهادی)"),
+                            homeText("Fast", "سریع"),
                             homeText(
-                                "Connects as fast as before; if the gateway is slow, one deeper search in the background may briefly reconnect. Test download up to 8 MB.",
-                                "مثل قبل سریع وصل می‌شود؛ اگر گیت‌وی کند بود، یک جستجوی عمیق‌تر در پس‌زمینه ممکن است لحظه‌ای دوباره وصل کند. دانلود آزمایشی تا 8 MB.",
+                                "TLS handshake verified, then one speed check before connecting; at most 2 gateway attempts. Psiphon never starts before the check passes. Test download up to 8 MB.",
+                                "اول هندشیک TLS تأیید می‌شود، بعد پیش از اتصال یک سنجش سرعت؛ حداکثر ۲ تلاش گیت‌وی. سایفون قبل از رد شدن از تست شروع نمی‌شود. دانلود آزمایشی تا 8 MB.",
                             ),
                             icon = Icons.Outlined.Bolt,
                         ),
@@ -567,8 +643,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_BEST,
                             homeText("Best speed", "بهترین سرعت"),
                             homeText(
-                                "Checks and rescans before connecting; connection may take much longer. Test download up to 8 MB per check.",
-                                "پیش از اتصال می‌سنجد و دوباره جستجو می‌کند؛ اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
+                                "TLS handshake verified, then speed checked and rescanned before connecting; at most 3 gateway attempts, connection may take much longer. Test download up to 8 MB per check.",
+                                "اول هندشیک TLS تأیید می‌شود، بعد پیش از اتصال سرعت سنجیده و دوباره جستجو می‌شود؛ حداکثر ۳ تلاش گیت‌وی و اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
                             ),
                             icon = Icons.Outlined.NetworkCheck,
                         ),
@@ -669,63 +745,6 @@ private fun PowAdvancedCard(
                     accent = accent,
                     onSelect = { store.save(settings.copy(masqueOpenerMode = it)) },
                 )
-                PowRowDivider()
-                PowPickerRow(
-                    icon = Icons.Outlined.Public,
-                    label = homeText("Foreign WARP exit", "خروجی خارجی WARP"),
-                    sheetTitle = homeText("Foreign WARP exit (gool)", "خروجی خارجی WARP"),
-                    subtitle = homeText(
-                        "WARP-only only; two tunnels, slower than WARP alone. Inactive with a Psiphon exit.",
-                        "فقط در حالت WARP تنها؛ دو تونل است و از WARP تنها کندتر می‌شود. با خروجی سایفون غیرفعال است.",
-                    ),
-                    choices = listOf(
-                        PowMenuChoice(
-                            PowEngineSettings.GOOL_OFF,
-                            homeText("Off", "خاموش"),
-                            homeText(
-                                "Plain WARP; exit country is wherever WARP lands.",
-                                "WARP ساده؛ کشور خروجی همان جایی است که WARP فرود می‌آید.",
-                            ),
-                            icon = Icons.Outlined.Block,
-                        ),
-                        PowMenuChoice(
-                            PowEngineSettings.GOOL_AUTO,
-                            homeText("Auto country", "کشور خودکار"),
-                            homeText(
-                                "Exit in the Netherlands, Britain, Finland or the US, whichever answers.",
-                                "خروجی در هلند، انگلیس، فنلاند یا آمریکا؛ هرکدام جواب داد.",
-                            ),
-                            icon = Icons.Outlined.Public,
-                        ),
-                        PowMenuChoice(
-                            "nl",
-                            homeText("Netherlands", "هلند"),
-                            homeText("Strict: refused if the exit is not Dutch.", "سخت‌گیرانه: اگر خروجی هلند نباشد رد می‌شود."),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "gb",
-                            homeText("Britain", "انگلیس"),
-                            homeText("Strict: refused if the exit is not British.", "سخت‌گیرانه: اگر خروجی انگلیس نباشد رد می‌شود."),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "fi",
-                            homeText("Finland", "فنلاند"),
-                            homeText("Strict: refused if the exit is not Finnish.", "سخت‌گیرانه: اگر خروجی فنلاند نباشد رد می‌شود."),
-                            icon = Icons.Outlined.Route,
-                        ),
-                        PowMenuChoice(
-                            "us",
-                            homeText("United States", "آمریکا"),
-                            homeText("Strict: refused if the exit is not American.", "سخت‌گیرانه: اگر خروجی آمریکا نباشد رد می‌شود."),
-                            icon = Icons.Outlined.Route,
-                        ),
-                    ),
-                    selectedId = settings.goolExitMode,
-                    accent = accent,
-                    onSelect = { store.save(settings.copy(goolExitMode = it)) },
-                )
                 // Handshake exit moves a QUIC connection, so it only
                 // exists on MASQUE HTTP/3: shown only when HTTP/3 is the
                 // chosen carrier, hidden on Auto and HTTP/2.
@@ -736,8 +755,8 @@ private fun PowAdvancedCard(
                         label = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
                         sheetTitle = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
                         subtitle = homeText(
-                            "WARP-only and HTTP/3 only; slower start, then direct at full speed. Inactive with a Psiphon exit or foreign WARP exit.",
-                            "فقط WARP تنها و HTTP/3؛ شروع کندتر، بعد مستقیم با سرعت کامل. با خروجی سایفون یا خروجی خارجی WARP غیرفعال است.",
+                            "WARP-only and MASQUE HTTP/3 carrier only; slower start, then direct at full speed. Inactive with a Psiphon exit.",
+                            "فقط WARP تنها و حامل MASQUE HTTP/3؛ شروع کندتر، بعد مستقیم با سرعت کامل. با خروجی سایفون غیرفعال است.",
                         ),
                         choices = listOf(
                             PowMenuChoice(

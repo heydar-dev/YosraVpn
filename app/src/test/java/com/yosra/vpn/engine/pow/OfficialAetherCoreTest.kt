@@ -188,48 +188,57 @@ class OfficialAetherCoreTest {
     }
 
     @Test
-    fun goolForeignExitFlagsOnlyForWarpOnly() {
-        // Default off: no gool flags at all, plain MASQUE.
-        val plain = arguments(
-            PowEngineSettings(carrierChoice = "auto", exitMode = "warp"),
-            OfficialAetherCore.Carrier.HTTP3,
-        )
-        assertFalse("--gool" in plain)
-        assertFalse("--nat64" in plain)
-        assertFalse("--exit-loc" in plain)
-
-        // Auto country: gool + nat64 auto, no strict exit location.
+    fun goolCarrierFlagsAndStrictCountry() {
+        // Gool is a carrier type: auto/H2/H3 carriers never emit gool
+        // flags, whatever country is stored.
+        for (choice in listOf("auto", "masque-h2", "masque-h3")) {
+            val argv = arguments(
+                PowEngineSettings(carrierChoice = choice, exitMode = "warp", goolExitMode = "gb"),
+                OfficialAetherCore.Carrier.HTTP3,
+            )
+            assertFalse(choice, "--gool" in argv)
+            assertFalse(choice, "--nat64" in argv)
+        }
+        // Gool carrier, auto country: gool + nat64 auto, no strict
+        // exit location, never --gool-classic, after --protocol.
         val auto = arguments(
-            PowEngineSettings(carrierChoice = "auto", exitMode = "warp", goolExitMode = "auto"),
+            PowEngineSettings(carrierChoice = "gool", goolExitMode = "auto"),
             OfficialAetherCore.Carrier.HTTP3,
         )
         assertTrue("--gool" in auto)
         assertEquals("auto", valueAfter(auto, "--nat64"))
         assertFalse("--exit-loc" in auto)
         assertFalse("--gool-classic" in auto)
-        // --gool must come after --protocol masque so it wins in the CLI.
         assertTrue(auto.indexOf("--gool") > auto.indexOf("--protocol"))
-
-        // Chosen country: strict --exit-loc with the same country, on
-        // H3 and on the H2 fallback alike.
+        // Gool settles the exit to WARP-only: no Psiphon stacking.
+        assertEquals(
+            "warp",
+            PowEngineSettings(carrierChoice = "gool", exitMode = "chain").validated().exitMode,
+        )
+        // Chosen country: strict --exit-loc, on H3 and H2 fallback.
         for (carrier in OfficialAetherCore.Carrier.entries) {
             val argv = arguments(
-                PowEngineSettings(carrierChoice = "auto", exitMode = "warp", goolExitMode = "gb"),
+                PowEngineSettings(carrierChoice = "gool", goolExitMode = "gb"),
                 carrier,
             )
             assertTrue("--gool" in argv)
             assertEquals("GB", valueAfter(argv, "--nat64"))
             assertEquals("GB", valueAfter(argv, "--exit-loc"))
         }
-
-        // Ranking rescan and peer pin keep the gool flags.
-        val warpGb = PowEngineSettings(
-            carrierChoice = "auto", exitMode = "warp", goolExitMode = "nl",
+        // Gool carrier attempts: H3 first, H2 fallback like Auto.
+        assertEquals(
+            listOf(
+                OfficialAetherCore.Carrier.HTTP3,
+                OfficialAetherCore.Carrier.HTTP2,
+            ),
+            OfficialAetherCore.carrierAttempts(PowEngineSettings(carrierChoice = "gool")),
         )
+        // Ranking rescan and peer pin keep the gool flags.
+        val goolNl = PowEngineSettings(carrierChoice = "gool", goolExitMode = "nl")
         val rescan = OfficialAetherCore.buildArguments(
             binaryPath = "/data/app/lib/libaether.so",
             configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
-            settings = warpGb.copy(scanMode = "thorough"),
+            settings = goolNl.copy(scanMode = "thorough"),
             protocol = OfficialAetherCore.Protocol.MASQUE,
             carrier = OfficialAetherCore.Carrier.HTTP3,
             quickReconnect = false,
@@ -238,29 +247,19 @@ class OfficialAetherCoreTest {
         val pinned = OfficialAetherCore.buildArguments(
             binaryPath = "/data/app/lib/libaether.so",
             configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
-            settings = warpGb,
+            settings = goolNl,
             protocol = OfficialAetherCore.Protocol.MASQUE,
             carrier = OfficialAetherCore.Carrier.HTTP3,
             peerGateway = "162.159.199.2:4443",
         )
         assertEquals("NL", valueAfter(pinned, "--nat64"))
-
-        // With a Psiphon exit gool stays inactive: no stacked tunnels.
-        for (exit in listOf("chain", "psiphon")) {
-            val argv = arguments(
-                PowEngineSettings(carrierChoice = "auto", exitMode = exit, goolExitMode = "us"),
-                OfficialAetherCore.Carrier.HTTP3,
-            )
-            assertFalse(exit, "--gool" in argv)
-            assertFalse(exit, "--nat64" in argv)
-        }
-
-        // An unknown stored value lands on off, never on an invalid flag.
-        val unknown = arguments(
-            PowEngineSettings(carrierChoice = "auto", exitMode = "warp", goolExitMode = "de"),
+        // Legacy "off"/unknown country lands on auto country; the
+        // carrier choice alone decides activity.
+        val legacyOff = arguments(
+            PowEngineSettings(carrierChoice = "gool", goolExitMode = "off"),
             OfficialAetherCore.Carrier.HTTP3,
         )
-        assertFalse("--gool" in unknown)
+        assertEquals("auto", valueAfter(legacyOff, "--nat64"))
     }
 
     @Test
@@ -279,7 +278,7 @@ class OfficialAetherCoreTest {
         // Germany first, WARP-only: SOCKS URL value (never a country
         // code, so the core never looks for its pt binary) + strict exit.
         val de = PowEngineSettings(
-            carrierChoice = "auto", exitMode = "warp", handshakeExitMode = "de",
+            carrierChoice = "masque-h3", exitMode = "warp", handshakeExitMode = "de",
         )
         val h3 = argv(de, OfficialAetherCore.Carrier.HTTP3)
         assertEquals(url, valueAfter(h3, "--handshake-via"))
@@ -314,14 +313,14 @@ class OfficialAetherCoreTest {
         )
         assertEquals(url, valueAfter(pinned, "--handshake-via"))
 
-        // Never stacked: Psiphon exit or gool makes it inactive.
+        // Never stacked: Psiphon exit, gool carrier, or a non-H3
+        // carrier (auto/H2) makes it inactive.
         for (settings in listOf(
-            PowEngineSettings(carrierChoice = "auto", exitMode = "chain", handshakeExitMode = "de"),
-            PowEngineSettings(carrierChoice = "auto", exitMode = "psiphon", handshakeExitMode = "de"),
-            PowEngineSettings(
-                carrierChoice = "auto", exitMode = "warp",
-                goolExitMode = "gb", handshakeExitMode = "de",
-            ),
+            PowEngineSettings(carrierChoice = "masque-h3", exitMode = "chain", handshakeExitMode = "de"),
+            PowEngineSettings(carrierChoice = "masque-h3", exitMode = "psiphon", handshakeExitMode = "de"),
+            PowEngineSettings(carrierChoice = "gool", goolExitMode = "gb", handshakeExitMode = "de"),
+            PowEngineSettings(carrierChoice = "auto", exitMode = "warp", handshakeExitMode = "de"),
+            PowEngineSettings(carrierChoice = "masque-h2", exitMode = "warp", handshakeExitMode = "de"),
         )) {
             val inactive = argv(settings, OfficialAetherCore.Carrier.HTTP3)
             assertFalse("--handshake-via" in inactive)
@@ -330,14 +329,14 @@ class OfficialAetherCoreTest {
         // Default off and unknown values never produce the flag.
         assertFalse(
             "--handshake-via" in argv(
-                PowEngineSettings(carrierChoice = "auto", exitMode = "warp"),
+                PowEngineSettings(carrierChoice = "masque-h3", exitMode = "warp"),
                 OfficialAetherCore.Carrier.HTTP3,
             ),
         )
         assertFalse(
             "--handshake-via" in argv(
                 PowEngineSettings(
-                    carrierChoice = "auto", exitMode = "warp", handshakeExitMode = "xx",
+                    carrierChoice = "masque-h3", exitMode = "warp", handshakeExitMode = "xx",
                 ),
                 OfficialAetherCore.Carrier.HTTP3,
             ),

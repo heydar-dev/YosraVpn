@@ -14,7 +14,8 @@ data class PowEngineSettings(
     val linkRecipe: String = PowCoreConfig.RECIPE_MASQUE_H2,
     /**
      * Carrier choice for the official Aether core: auto (H3 first, H2
-     * fallback), masque-h2 or masque-h3. Blank = not migrated yet;
+     * fallback), masque-h2, masque-h3 or gool (foreign WARP exit).
+     * Blank = not migrated yet;
      * validated() derives it from the legacy [linkRecipe] and migrates
      * removed carriers (H3-over-H2 / WireGuard / WoW -> auto,
      * experimental -> masque-h3).
@@ -61,11 +62,12 @@ data class PowEngineSettings(
     /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
     val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
     /**
-     * Gateway speed ranking mode: [GATEWAY_SPEED_FAST] (connect
-     * first exactly as before, measure in the background and replace a
-     * slow gateway at most once), [GATEWAY_SPEED_BEST] (measure and
-     * rescan before the connection is handed over, slower to connect)
-     * or [GATEWAY_SPEED_OFF].
+     * Gateway speed ranking mode: [GATEWAY_SPEED_FAST] (measure
+     * before handover, at most 2 gateway attempts) or
+     * [GATEWAY_SPEED_BEST] (measure before handover, at most 3
+     * attempts), or [GATEWAY_SPEED_OFF]. With ranking on, Psiphon
+     * never starts until a gateway passed the single-endpoint speed
+     * check at/above the minimum; fast no longer means zero delay.
      */
     val gatewaySpeedRankingMode: String = GATEWAY_SPEED_BEST,
     /** Minimum acceptable gateway speed in KB/s (600 = 0.6 MB/s, the default); field name kept short. */
@@ -79,14 +81,19 @@ data class PowEngineSettings(
      */
     val masqueOpenerMode: String = OPENER_AUTO,
     /**
-     * Foreign WARP exit (official core gool: a WireGuard WARP tunnel
-     * inside the MASQUE tunnel, dialled through a public NAT64 so the
-     * exit lands in that NAT64's country): [GOOL_OFF] (default),
-     * [GOOL_AUTO] (any of NL/GB/FI/US) or one country. WARP-only only;
-     * with a Psiphon exit it stays inactive. Two tunnels, so slower
-     * than WARP alone — it buys the exit country, not speed.
+     * Gool exit country, used only when the carrier choice is gool
+     * (official core gool: a WireGuard WARP tunnel inside the MASQUE
+     * tunnel, dialled through a public NAT64 so the exit lands in
+     * that NAT64's country): [GOOL_AUTO] (default, any of
+     * NL/GB/FI/US) or one strict country. [GOOL_OFF] is the legacy
+     * pre-carrier value: stored/backed-up "off" meant gool inactive,
+     * a country/auto meant active and migrates the carrier to gool
+     * once (store/backup); validated() normalises it to the country.
+     * Two tunnels, so slower than WARP alone — it buys the exit
+     * country, not speed. Never combines with a Psiphon exit or the
+     * handshake exit: gool IS the exit.
      */
-    val goolExitMode: String = GOOL_OFF,
+    val goolExitMode: String = GOOL_AUTO,
     /**
      * Foreign exit via handshake helper (official core --handshake-via):
      * [HANDSHAKE_OFF] (default) or one country, Germany first. A separate
@@ -94,7 +101,7 @@ data class PowEngineSettings(
      * country, carries only the MASQUE HTTP/3 handshake; the connection
      * then moves to the user's line and traffic goes direct at full
      * speed while the WARP exit stays in that country. WARP-only and
-     * HTTP/3 only; inactive with a Psiphon exit or with gool.
+     * HTTP/3 only; inactive with a Psiphon exit or the gool carrier.
      */
     val handshakeExitMode: String = HANDSHAKE_OFF,
     /**
@@ -107,9 +114,9 @@ data class PowEngineSettings(
      */
     val carrierRealVerify: Boolean = true,
 ) {
-    /** True only when gool will actually run: WARP-only and not off. */
+    /** True only when gool will actually run: the gool carrier is chosen. */
     val goolActive: Boolean
-        get() = exitMode == EXIT_WARP && goolExitMode != GOOL_OFF
+        get() = carrierChoice == PowCoreConfig.CHOICE_GOOL
 
     /** Strict gool exit country ("NL"/"GB"/"FI"/"US"), or null for auto/off. */
     val goolCountryCode: String?
@@ -117,11 +124,12 @@ data class PowEngineSettings(
 
     /**
      * True only when the handshake helper will actually run: WARP-only,
-     * gool off and a country chosen. Never stacked on a Psiphon exit or
-     * on gool — those keep their own single exit path.
+     * MASQUE HTTP/3 carrier and a country chosen. Never stacked on a
+     * Psiphon exit or the gool carrier — those keep their own path.
      */
     val handshakeActive: Boolean
-        get() = exitMode == EXIT_WARP && goolExitMode == GOOL_OFF &&
+        get() = exitMode == EXIT_WARP &&
+            carrierChoice == PowCoreConfig.CHOICE_MASQUE_H3 &&
             handshakeExitMode != HANDSHAKE_OFF
 
     /** Strict handshake country ("DE" first), or null when off. */
@@ -212,7 +220,7 @@ data class PowEngineSettings(
             PowCoreConfig.RECIPE_AUTO, PowCoreConfig.RECIPE_MASQUE_H2, PowCoreConfig.RECIPE_MASQUE_H3,
         ) && choice in setOf(
             PowCoreConfig.CHOICE_AUTO, PowCoreConfig.CHOICE_MASQUE_H2, PowCoreConfig.CHOICE_MASQUE_H3,
-        )
+        ) // a gool carrier choice is never overridden by the legacy pin
         if (legacyPin) {
             choice = if (carrier == CARRIER_H3) PowCoreConfig.CHOICE_MASQUE_H3 else PowCoreConfig.CHOICE_MASQUE_H2
         }
@@ -228,7 +236,9 @@ data class PowEngineSettings(
                 PowCoreConfig.RECIPE_MASQUE_H2
             }
         }
-        val syncedOuter = if (choice == PowCoreConfig.CHOICE_AUTO) {
+        val syncedOuter = if (choice == PowCoreConfig.CHOICE_AUTO ||
+            choice == PowCoreConfig.CHOICE_GOOL
+        ) {
             PowCoreConfig.OUTER_AUTO
         } else {
             "masque"
@@ -245,8 +255,15 @@ data class PowEngineSettings(
             // Riseup/VPN Gate exits are removed with the official core;
             // a stored choice lands on Psiphon over WARP. Their countries
             // are not transferred: the Psiphon country was chosen apart.
-            exitMode = exitMode.trim().lowercase().let {
-                if (it in EXIT_MODES) it else EXIT_CHAIN
+            // Gool carrier IS the foreign WARP exit: it cannot stack a
+            // Psiphon exit. The UI offers only WARP-only while gool is
+            // chosen, so this only settles migrated/legacy state.
+            exitMode = if (choice == PowCoreConfig.CHOICE_GOOL) {
+                EXIT_WARP
+            } else {
+                exitMode.trim().lowercase().let {
+                    if (it in EXIT_MODES) it else EXIT_CHAIN
+                }
             },
             tunMtu = tunMtu.takeIf { it in TUN_MTU_MIN..TUN_MTU_MAX } ?: TUN_MTU_DEFAULT,
             h2FragmentMode = migratedFrag,
@@ -261,8 +278,13 @@ data class PowEngineSettings(
             ),
             masqueOpenerMode = masqueOpenerMode.trim().lowercase()
                 .let { if (it in OPENER_MODES) it else OPENER_AUTO },
+            // Country only now; legacy "off"/unknown lands on auto
+            // country (activity is decided by the carrier choice).
             goolExitMode = goolExitMode.trim().lowercase()
-                .let { if (it in GOOL_MODES) it else GOOL_OFF },
+                .let { if (it in GOOL_COUNTRIES || it == GOOL_AUTO) it else GOOL_AUTO },
+            // Stored choice is kept; handshakeActive gates it to the
+            // MASQUE HTTP/3 carrier + WARP-only, and the UI row only
+            // exists on HTTP/3 (hidden on auto / HTTP/2 / gool).
             handshakeExitMode = handshakeExitMode.trim().lowercase()
                 .let { if (it in HANDSHAKE_MODES) it else HANDSHAKE_OFF },
             masqueCarrierMode = CARRIER_AUTO,

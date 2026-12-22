@@ -612,7 +612,10 @@ class OfficialAetherCore(context: Context) {
             // no HTTP/2 fallback in this mode, whatever the carrier choice.
             if (validated.handshakeActive) return listOf(Carrier.HTTP3)
             return when (validated.carrierChoice) {
-                PowCoreConfig.CHOICE_AUTO -> listOf(Carrier.HTTP3, Carrier.HTTP2)
+                // Gool rides MASQUE like Auto: H3 first, H2 fallback,
+                // foreign-exit tunnel inside either.
+                PowCoreConfig.CHOICE_AUTO, PowCoreConfig.CHOICE_GOOL ->
+                    listOf(Carrier.HTTP3, Carrier.HTTP2)
                 PowCoreConfig.CHOICE_MASQUE_H2 -> listOf(Carrier.HTTP2)
                 else -> listOf(Carrier.HTTP3)
             }

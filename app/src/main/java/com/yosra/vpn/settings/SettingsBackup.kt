@@ -831,6 +831,26 @@ object SettingsBackup {
             add(PowCoreConfig.OUTER_AUTO)
             addAll(PowCoreConfig.OUTER_LADDER)
         }
+        // Read once: a legacy adv_gool_exit of auto/<country> meant gool
+        // was on before it became a carrier type, so it migrates the
+        // carrier to gool; new backups write "off" there unless the
+        // carrier is gool, so the old key never recreates a duplicate.
+        val legacyGool = bag.choice(
+            "${p}adv_gool_exit", current.goolExitMode,
+            d.goolExitMode, PowEngineSettings.GOOL_MODES.toSet(),
+        )
+        val carrierChoice = bag.choice(
+            "${p}carrier_choice", "", "", PowCoreConfig.CARRIER_CHOICES,
+        ).let { choice ->
+            if (choice != PowCoreConfig.CHOICE_GOOL &&
+                legacyGool != PowEngineSettings.GOOL_OFF &&
+                bag.has("${p}adv_gool_exit")
+            ) {
+                PowCoreConfig.CHOICE_GOOL
+            } else {
+                choice
+            }
+        }
         return PowEngineSettings(
             exitCountryCode = bag.country("${p}exit_country", current.exitCountryCode, PowRegions::normalize),
             outerTransport = bag.choice("${p}outer_transport", current.outerTransport, d.outerTransport, transports),
@@ -844,7 +864,7 @@ object SettingsBackup {
             optimizedMode = bag.bool("${p}optimized_mode", current.optimizedMode),
             linkRecipe = bag.choice("${p}link_recipe", current.linkRecipe, d.linkRecipe, PowCoreConfig.RECIPES),
             // Old backups have no carrier_choice: blank re-derives it from link_recipe.
-            carrierChoice = bag.choice("${p}carrier_choice", "", "", PowCoreConfig.CARRIER_CHOICES),
+            carrierChoice = carrierChoice,
             chainPsiphon = current.chainPsiphon,
             // Removed Riseup/VPN Gate values are accepted here and
             // migrated to the Psiphon chain by validated().
@@ -886,10 +906,7 @@ object SettingsBackup {
                 d.gatewaySpeedMinKbps,
             ) { it in PowEngineSettings.GATEWAY_SPEED_MIN_KBPS..PowEngineSettings.GATEWAY_SPEED_MAX_KBPS },
             masqueOpenerMode = bag.openerMode("${p}adv_masque_stun_opener", current.masqueOpenerMode),
-            goolExitMode = bag.choice(
-                "${p}adv_gool_exit", current.goolExitMode,
-                d.goolExitMode, PowEngineSettings.GOOL_MODES.toSet(),
-            ),
+            goolExitMode = legacyGool,
             handshakeExitMode = bag.choice(
                 "${p}adv_handshake_via", current.handshakeExitMode,
                 d.handshakeExitMode, PowEngineSettings.HANDSHAKE_MODES.toSet(),
@@ -1039,7 +1056,16 @@ object SettingsBackup {
         settings.putTyped("${p}adv_gateway_speed_ranking", "string", value.gatewaySpeedRankingMode)
         settings.putTyped("${p}adv_gateway_speed_min_kbps", "int", value.gatewaySpeedMinKbps)
         settings.putTyped("${p}adv_masque_stun_opener", "string", value.masqueOpenerMode)
-        settings.putTyped("${p}adv_gool_exit", "string", value.goolExitMode)
+        // Legacy key shape: country only when the gool carrier is
+        // chosen, "off" otherwise (see mergePow migration).
+        settings.putTyped(
+            "${p}adv_gool_exit", "string",
+            if (value.carrierChoice == PowCoreConfig.CHOICE_GOOL) {
+                value.goolExitMode
+            } else {
+                PowEngineSettings.GOOL_OFF
+            },
+        )
         settings.putTyped("${p}adv_handshake_via", "string", value.handshakeExitMode)
         settings.putTyped("${p}adv_carrier_real_verify", "bool", value.carrierRealVerify)
     }
