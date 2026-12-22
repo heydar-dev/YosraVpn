@@ -1664,6 +1664,15 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 "MASQUE carrier: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
             )
             text.startsWith("Carrier type") -> PowStepCopy("Carrier type", text.removePrefix("Carrier type ").trim())
+            text.startsWith("STUN opener") -> PowStepCopy(
+                "STUN opener",
+                when (text.removePrefix("STUN opener ").trim()) {
+                    "stun" -> "always STUN"
+                    "quic-v2" -> "QUIC v2 only, no STUN"
+                    "off" -> "off"
+                    else -> "auto"
+                },
+            )
             text.startsWith("Carrier priority") -> PowStepCopy("Carrier priority", text.removePrefix("Carrier priority").trim().trimStart(':').trim())
             text.startsWith("Network IPv6") -> PowStepCopy(
                 "Network IPv6: " + text.removePrefix("Network IPv6 ").trim(),
@@ -1746,6 +1755,15 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             "حامل MASQUE: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
         )
         text.startsWith("Carrier type") -> PowStepCopy("نوع حامل", carrierDetailFa(text.removePrefix("Carrier type ").trim()))
+        text.startsWith("STUN opener") -> PowStepCopy(
+            "بازکنندهٔ STUN",
+            when (text.removePrefix("STUN opener ").trim()) {
+                "stun" -> "همیشه STUN"
+                "quic-v2" -> "فقط QUIC v2، بدون STUN"
+                "off" -> "خاموش"
+                else -> "خودکار"
+            },
+        )
         text.startsWith("Carrier priority") -> PowStepCopy(
             "اولویت حامل",
             text.removePrefix("Carrier priority").trim().trimStart(':').trim()

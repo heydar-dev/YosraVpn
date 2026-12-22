@@ -87,7 +87,6 @@ internal object ConciseStepCopy {
         val t = text.trim()
         return when {
             t.startsWith("MASQUE data check") -> true
-            t.startsWith("MASQUE STUN opener") -> true
             t.startsWith("Carrier flip") -> true
             t.startsWith("H2 keepalive") -> true
             t.startsWith("Key fetch") -> true

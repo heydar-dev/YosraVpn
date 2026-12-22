@@ -70,6 +70,14 @@ data class PowEngineSettings(
     val gatewaySpeedRankingMode: String = GATEWAY_SPEED_FAST,
     /** Minimum acceptable gateway speed in KB/s (1200 = 1.2 MB/s); field name kept short. */
     val gatewaySpeedMinKbps: Int = GATEWAY_SPEED_MIN_DEFAULT_KBPS,
+    /**
+     * Official core `--opener` for the MASQUE HTTP/3 dial: [OPENER_AUTO]
+     * (default; the core tries STUN+QUIC-v2 and no-STUN in the scan),
+     * [OPENER_STUN] (STUN only), [OPENER_QUIC_V2] (QUIC-v2 only, no STUN)
+     * or [OPENER_OFF] (neither). It only opens the UDP path before the
+     * handshake; it does not change download speed after connecting.
+     */
+    val masqueOpenerMode: String = OPENER_AUTO,
 ) {
     /**
      * True only when the user explicitly chose IPv6 in the MASQUE IP-type
@@ -202,6 +210,8 @@ data class PowEngineSettings(
             gatewaySpeedMinKbps = gatewaySpeedMinKbps.coerceIn(
                 GATEWAY_SPEED_MIN_KBPS, GATEWAY_SPEED_MAX_KBPS,
             ),
+            masqueOpenerMode = masqueOpenerMode.trim().lowercase()
+                .let { if (it in OPENER_MODES) it else OPENER_AUTO },
             masqueCarrierMode = CARRIER_AUTO,
         )
     }
@@ -240,6 +250,11 @@ data class PowEngineSettings(
         const val GATEWAY_SPEED_OFF = "off"
         val GATEWAY_SPEED_MODES = listOf(GATEWAY_SPEED_FAST, GATEWAY_SPEED_BEST, GATEWAY_SPEED_OFF)
         const val GATEWAY_SPEED_MIN_DEFAULT_KBPS = 1_200
+        const val OPENER_AUTO = "auto"
+        const val OPENER_STUN = "stun"
+        const val OPENER_QUIC_V2 = "quic-v2"
+        const val OPENER_OFF = "off"
+        val OPENER_MODES = listOf(OPENER_AUTO, OPENER_STUN, OPENER_QUIC_V2, OPENER_OFF)
         const val GATEWAY_SPEED_MIN_KBPS = 300
         const val GATEWAY_SPEED_MAX_KBPS = 10_000
         const val CARRIER_AUTO = "auto"

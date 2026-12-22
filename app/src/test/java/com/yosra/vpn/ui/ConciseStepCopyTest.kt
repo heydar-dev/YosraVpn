@@ -53,21 +53,21 @@ class ConciseStepCopyTest {
     }
 
     @Test fun diagnosticAndRemovedFeatureStepsAreDemotedCarrierKept() {
-        // Dependency: our STUN opener, carrier flip, data-check/keepalive
-        // and OOB key racing are removed with the in-house core, so their
-        // old step lines must demote like other diagnostics instead of
-        // showing as connection steps. The concise carrier line stays.
+        // Dependency: carrier flip, data-check/keepalive and OOB key
+        // racing are removed with the in-house core, so their old step
+        // lines must demote like other diagnostics. The carrier line and
+        // the user's STUN opener choice stay as connection steps.
         val result = rows(
             listOf(
                 PowStep("Carrier type auto (H3 first, H2 fallback) · flip on blackhole", PowStepState.DONE),
                 PowStep("MASQUE data check on (8s) · keepalive 15s/5s", PowStepState.DONE),
                 PowStep("Key racing ech fragment external", PowStepState.DONE),
                 PowStep("MASQUE carrier start H3 · flip on", PowStepState.DONE),
-                PowStep("MASQUE STUN opener on", PowStepState.RUNNING),
+                PowStep("STUN opener stun", PowStepState.RUNNING),
             ),
         )
         assertEquals(
-            listOf("Carrier type auto (H3 first, H2 fallback)"),
+            listOf("Carrier type auto (H3 first, H2 fallback)", "STUN opener stun"),
             result.map { it.title },
         )
     }

@@ -311,6 +311,14 @@ class PowConnectionCoordinator(
                 }
                 PowStatusStore.note("Carrier type $carrierLabel")
                 AppLogRepository.info(LogSource.POW, "Carrier type=$carrierLabel")
+                // The opener choice is a user setting, so it shows in the
+                // steps like the carrier; the raw log keeps the exact flag.
+                val openerMode = currentSettings.masqueOpenerMode
+                PowStatusStore.note("STUN opener $openerMode")
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "MASQUE opener mode=$openerMode (--opener $openerMode on HTTP/3 attempts)",
+                )
                 if (!proxyMode) {
                     PowTun2Socks.selectPrivateAddress()
                     sessionMtu = PowTunRelayConfig.mtuForChain(

@@ -607,6 +607,57 @@ private fun PowAdvancedCard(
                     )
                 }
                 PowRowDivider()
+                PowPickerRow(
+                    icon = Icons.Outlined.Radar,
+                    label = homeText("STUN opener", "بازکنندهٔ STUN"),
+                    sheetTitle = homeText("STUN opener (MASQUE HTTP/3)", "بازکنندهٔ STUN روی MASQUE HTTP/3"),
+                    subtitle = homeText(
+                        "Opens the UDP path before connecting; no effect on download speed",
+                        "قبل از اتصال مسیر UDP را باز می‌کند؛ روی سرعت دانلود اثری ندارد",
+                    ),
+                    choices = listOf(
+                        PowMenuChoice(
+                            PowEngineSettings.OPENER_AUTO,
+                            homeText("Auto (recommended)", "خودکار (پیشنهادی)"),
+                            homeText(
+                                "Tries with STUN and without it during the search; keeps what answers.",
+                                "در جستجو هم با STUN و هم بدون آن امتحان می‌کند؛ هرکدام جواب داد همان می‌ماند.",
+                            ),
+                            icon = Icons.Outlined.Radar,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.OPENER_STUN,
+                            homeText("Always STUN", "همیشه STUN"),
+                            homeText(
+                                "Only a STUN request opens the path, like a call starting.",
+                                "فقط درخواست STUN مسیر را باز می‌کند، مثل شروع یک تماس.",
+                            ),
+                            icon = Icons.Outlined.Bolt,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.OPENER_QUIC_V2,
+                            homeText("QUIC v2 only (no STUN)", "فقط QUIC v2 (بدون STUN)"),
+                            homeText(
+                                "No STUN; only a QUIC v2 packet opens the path.",
+                                "بدون STUN؛ فقط بستهٔ QUIC v2 مسیر را باز می‌کند.",
+                            ),
+                            icon = Icons.Outlined.Shield,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.OPENER_OFF,
+                            homeText("Off", "خاموش"),
+                            homeText(
+                                "Nothing opens the path before the handshake.",
+                                "قبل از اتصال هیچ بسته‌ای مسیر را باز نمی‌کند.",
+                            ),
+                            icon = Icons.Outlined.Block,
+                        ),
+                    ),
+                    selectedId = settings.masqueOpenerMode,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(masqueOpenerMode = it)) },
+                )
+                PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,
                     title = homeText("Optimized mode", "حالت بهینه"),

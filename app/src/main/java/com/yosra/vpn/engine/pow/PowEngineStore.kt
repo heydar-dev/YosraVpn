@@ -62,7 +62,7 @@ class PowEngineStore private constructor(context: Context) {
             edit.apply()
         }
         // Official Aether core: physically drop the stored keys of every
-        // removed feature (Riseup/VPN Gate exits, our STUN opener,
+        // removed feature (Riseup/VPN Gate exits,
         // gateway ranking, parallel carriers, data-check/keepalive,
         // OOB/ECH key fetch, ghost/quality/flip/idle, startup speed
         // test). Values that need a replacement (exit mode, carrier
@@ -151,6 +151,7 @@ class PowEngineStore private constructor(context: Context) {
             .putInt(KEY_TUN_TCP_BUFFER_KB, validated.tunTcpBufferKb)
             .putString(KEY_GATEWAY_SPEED_RANKING, validated.gatewaySpeedRankingMode)
             .putInt(KEY_GATEWAY_SPEED_MIN_KBPS, validated.gatewaySpeedMinKbps)
+            .putString(KEY_MASQUE_OPENER, validated.masqueOpenerMode)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -301,7 +302,21 @@ class PowEngineStore private constructor(context: Context) {
         gatewaySpeedMinKbps = prefs.getInt(
             KEY_GATEWAY_SPEED_MIN_KBPS, PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
         ),
+        masqueOpenerMode = readOpenerMode(),
     ).validated()
+
+    /**
+     * The opener key is the revived pre-migration STUN key. It used to be
+     * a Boolean (on = our own STUN opener, off by default); now it stores
+     * the official core mode string. A stored true migrates to "stun";
+     * false or absent lands on the new default "auto" (the core then
+     * tries with and without STUN), never silently on "off".
+     */
+    private fun readOpenerMode(): String = when (val raw = prefs.all[KEY_MASQUE_OPENER]) {
+        is String -> raw
+        is Boolean -> if (raw) PowEngineSettings.OPENER_STUN else PowEngineSettings.OPENER_AUTO
+        else -> PowEngineSettings.OPENER_AUTO
+    }
 
     private fun readLastConnect(): PowLastConnect {
         // Records from before the official core may name a removed
@@ -370,6 +385,8 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_TUN_TCP_BUFFER_KB = "adv_tun_tcp_buffer_kb"
         private const val KEY_GATEWAY_SPEED_RANKING = "adv_gateway_speed_ranking"
         private const val KEY_GATEWAY_SPEED_MIN_KBPS = "adv_gateway_speed_min_kbps"
+        // Revived pre-migration STUN key, now the official opener mode.
+        private const val KEY_MASQUE_OPENER = "adv_masque_stun_opener"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"
@@ -388,7 +405,7 @@ class PowEngineStore private constructor(context: Context) {
             "adv_startup_speed_test", "adv_masque_data_check",
             "adv_masque_validate_secs", "adv_h2_keepalive_secs",
             "adv_h2_keepalive_timeout_secs", "adv_carrier_flip",
-            "adv_idle_bridge_check", "adv_masque_stun_opener",
+            "adv_idle_bridge_check",
             "adv_gateway_throughput_ranking", "adv_parallel_masque_carriers",
             "adv_h2_oob_fallback", "saved_ips_only", "firewall_profile",
         )

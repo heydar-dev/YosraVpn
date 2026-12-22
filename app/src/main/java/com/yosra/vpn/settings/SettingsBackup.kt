@@ -569,6 +569,39 @@ object SettingsBackup {
             return mapped ?: if (settings.has(key)) default else current
         }
 
+        /**
+         * Opener mode: new backups store the mode string; a pre-migration
+         * backup stores the old STUN Boolean under the same key (true ->
+         * "stun", false -> the new default "auto").
+         */
+        fun openerMode(key: String, current: String): String {
+            if (!settings.has(key)) return current
+            return when (val entry = read(settings, key)) {
+                is Entry.Str -> {
+                    val clean = entry.value.trim().lowercase(Locale.US)
+                    if (clean in PowEngineSettings.OPENER_MODES) {
+                        tally.applied++
+                        clean
+                    } else {
+                        tally.ignored++
+                        PowEngineSettings.OPENER_AUTO
+                    }
+                }
+                is Entry.Bool -> {
+                    tally.applied++
+                    if (entry.value) {
+                        PowEngineSettings.OPENER_STUN
+                    } else {
+                        PowEngineSettings.OPENER_AUTO
+                    }
+                }
+                else -> {
+                    tally.ignored++
+                    current
+                }
+            }
+        }
+
         fun noteDerivedBool(key: String, derived: Boolean) {
             if (!settings.has(key)) return
             when (val entry = read(settings, key)) {
@@ -852,6 +885,7 @@ object SettingsBackup {
                 "${p}adv_gateway_speed_min_kbps", current.gatewaySpeedMinKbps,
                 d.gatewaySpeedMinKbps,
             ) { it in PowEngineSettings.GATEWAY_SPEED_MIN_KBPS..PowEngineSettings.GATEWAY_SPEED_MAX_KBPS },
+            masqueOpenerMode = bag.openerMode("${p}adv_masque_stun_opener", current.masqueOpenerMode),
         ).validated().also { validated ->
             bag.noteDerivedBool("${p}chain_psiphon", validated.chainPsiphon)
         }
@@ -995,6 +1029,7 @@ object SettingsBackup {
         settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)
         settings.putTyped("${p}adv_gateway_speed_ranking", "string", value.gatewaySpeedRankingMode)
         settings.putTyped("${p}adv_gateway_speed_min_kbps", "int", value.gatewaySpeedMinKbps)
+        settings.putTyped("${p}adv_masque_stun_opener", "string", value.masqueOpenerMode)
     }
 
     private fun putTor(settings: JSONObject, value: TorEngineSettings) {
@@ -1106,7 +1141,7 @@ object SettingsBackup {
         "${ADV}dnsServeStale", "${ADV}tcpFastOpen", "${ADV}bigBuffers", "${ADV}prewarm",
         "${POW}exit_country", "${POW}outer_transport", "${POW}obfuscation_profile",
         // Keys of removed features (Riseup/VPN Gate, key fetch,
-        // data-check/keepalive, flip/idle, STUN, ranking, parallel
+        // data-check/keepalive, flip/idle, ranking, parallel
         // carriers) are deliberately absent: in an old backup they are
         // unknown keys, counted as ignored and never applied. Removed
         // values of surviving keys (exit_mode, carrier_choice,
@@ -1122,6 +1157,7 @@ object SettingsBackup {
         "${POW}adv_masque_h2_sni", "${POW}adv_masque_carrier_mode",
         "${POW}psiphon_connection_strategy", "${POW}psiphon_fallback",
         "${POW}adv_gateway_speed_ranking", "${POW}adv_gateway_speed_min_kbps",
+        "${POW}adv_masque_stun_opener",
         "${TOR}bridge_lines", "${TOR}socks_port", "${TOR}control_port", "${TOR}fragment_mode",
         "${TOR}fragment_packet", "${TOR}fragment_length", "${TOR}fragment_delay",
         "${TOR}exit_country", "${TOR}exit_strict", "${TOR}fast_exit", "${TOR}block_udp",

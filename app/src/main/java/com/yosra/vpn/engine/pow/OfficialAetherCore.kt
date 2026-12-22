@@ -643,12 +643,15 @@ class OfficialAetherCore(context: Context) {
                     ) {
                         add("--fragment")
                     }
-                    // Official opener default is auto (STUN + QUIC-v2,
-                    // opener.rs); our old STUN toggle is removed, so say
-                    // auto explicitly instead of pretending it is off.
+                    // The user's opener choice reaches every H3 attempt
+                    // (first connect, ranking rescan and peer pin alike,
+                    // since all of them build argv here). H2 is TCP/TLS
+                    // and gets no opener flag. Official values, opener.rs:
+                    // auto tries STUN+QUIC-v2 and no-STUN in the scan,
+                    // stun/quic-v2 send that one alone, off sends neither.
                     if (carrier == Carrier.HTTP3) {
                         add("--opener")
-                        add("auto")
+                        add(validated.masqueOpenerMode)
                     }
                 }
                 if (peerGateway != null) {

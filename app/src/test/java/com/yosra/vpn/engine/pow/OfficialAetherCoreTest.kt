@@ -95,8 +95,7 @@ class OfficialAetherCoreTest {
         assertEquals("www.chess.com,chatgpt.com", valueAfter(h3, "--masque-sni"))
         assertTrue("--h3" in h3)
         assertFalse("--h2" in h3)
-        // The official opener (STUN + QUIC-v2) is the core's own auto mode;
-        // our removed STUN toggle is never passed as a setting.
+        // Default opener is the official core's auto mode.
         assertEquals("auto", valueAfter(h3, "--opener"))
         assertTrue("--quick-reconnect" in h3)
         assertEquals("info", valueAfter(h3, "--log-level"))
@@ -147,6 +146,44 @@ class OfficialAetherCoreTest {
             OfficialAetherCore.Carrier.HTTP3,
         )
         assertEquals("www.chess.com,chatgpt.com", valueAfter(badSni, "--masque-sni"))
+    }
+
+    @Test
+    fun openerChoiceReachesEveryH3Attempt() {
+        for (mode in PowEngineSettings.OPENER_MODES) {
+            val settings = PowEngineSettings(carrierChoice = "auto", masqueOpenerMode = mode)
+            assertEquals(
+                mode, mode,
+                valueAfter(arguments(settings, OfficialAetherCore.Carrier.HTTP3), "--opener"),
+            )
+            // H2 is TCP/TLS: no opener flag whatever the choice.
+            assertFalse("--opener" in arguments(settings, OfficialAetherCore.Carrier.HTTP2))
+            // Ranking rescan (no quick-reconnect) and peer pin keep it too.
+            val rescan = OfficialAetherCore.buildArguments(
+                binaryPath = "/data/app/lib/libaether.so",
+                configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
+                settings = settings.copy(scanMode = "thorough"),
+                protocol = OfficialAetherCore.Protocol.MASQUE,
+                carrier = OfficialAetherCore.Carrier.HTTP3,
+                quickReconnect = false,
+            )
+            assertEquals(mode, mode, valueAfter(rescan, "--opener"))
+            val pinned = OfficialAetherCore.buildArguments(
+                binaryPath = "/data/app/lib/libaether.so",
+                configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
+                settings = settings,
+                protocol = OfficialAetherCore.Protocol.MASQUE,
+                carrier = OfficialAetherCore.Carrier.HTTP3,
+                peerGateway = "162.159.199.2:4443",
+            )
+            assertEquals(mode, mode, valueAfter(pinned, "--opener"))
+        }
+        // An unknown stored value lands on auto, never on an invalid flag.
+        val unknown = PowEngineSettings(carrierChoice = "auto", masqueOpenerMode = "nope")
+        assertEquals(
+            "auto",
+            valueAfter(arguments(unknown, OfficialAetherCore.Carrier.HTTP3), "--opener"),
+        )
     }
 
     @Test
