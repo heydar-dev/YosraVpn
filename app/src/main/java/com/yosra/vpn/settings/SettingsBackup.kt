@@ -844,6 +844,14 @@ object SettingsBackup {
                 lower = false,
             ),
             psiphonFallback = bag.bool("${p}psiphon_fallback", current.psiphonFallback),
+            gatewaySpeedRankingMode = bag.choice(
+                "${p}adv_gateway_speed_ranking", current.gatewaySpeedRankingMode,
+                d.gatewaySpeedRankingMode, PowEngineSettings.GATEWAY_SPEED_MODES.toSet(),
+            ),
+            gatewaySpeedMinKbps = bag.num(
+                "${p}adv_gateway_speed_min_kbps", current.gatewaySpeedMinKbps,
+                d.gatewaySpeedMinKbps,
+            ) { it in PowEngineSettings.GATEWAY_SPEED_MIN_KBPS..PowEngineSettings.GATEWAY_SPEED_MAX_KBPS },
         ).validated().also { validated ->
             bag.noteDerivedBool("${p}chain_psiphon", validated.chainPsiphon)
         }
@@ -985,6 +993,8 @@ object SettingsBackup {
         settings.putTyped("${p}adv_tun_tcp_buffer_kb", "int", value.tunTcpBufferKb)
         settings.putTyped("${p}psiphon_connection_strategy", "string", value.psiphonStrategy)
         settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)
+        settings.putTyped("${p}adv_gateway_speed_ranking", "string", value.gatewaySpeedRankingMode)
+        settings.putTyped("${p}adv_gateway_speed_min_kbps", "int", value.gatewaySpeedMinKbps)
     }
 
     private fun putTor(settings: JSONObject, value: TorEngineSettings) {
@@ -1111,6 +1121,7 @@ object SettingsBackup {
         "${POW}adv_h2_fingerprint", "${POW}adv_masque_ip_version",
         "${POW}adv_masque_h2_sni", "${POW}adv_masque_carrier_mode",
         "${POW}psiphon_connection_strategy", "${POW}psiphon_fallback",
+        "${POW}adv_gateway_speed_ranking", "${POW}adv_gateway_speed_min_kbps",
         "${TOR}bridge_lines", "${TOR}socks_port", "${TOR}control_port", "${TOR}fragment_mode",
         "${TOR}fragment_packet", "${TOR}fragment_length", "${TOR}fragment_delay",
         "${TOR}exit_country", "${TOR}exit_strict", "${TOR}fast_exit", "${TOR}block_udp",

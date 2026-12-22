@@ -60,6 +60,16 @@ data class PowEngineSettings(
     val chainExitBehindWarp: Boolean = false,
     /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
     val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
+    /**
+     * Gateway speed ranking mode: [GATEWAY_SPEED_FAST] (default: connect
+     * first exactly as before, measure in the background and replace a
+     * slow gateway at most once), [GATEWAY_SPEED_BEST] (measure and
+     * rescan before the connection is handed over, slower to connect)
+     * or [GATEWAY_SPEED_OFF].
+     */
+    val gatewaySpeedRankingMode: String = GATEWAY_SPEED_FAST,
+    /** Minimum acceptable gateway speed in KB/s (1200 = 1.2 MB/s); field name kept short. */
+    val gatewaySpeedMinKbps: Int = GATEWAY_SPEED_MIN_DEFAULT_KBPS,
 ) {
     /**
      * True only when the user explicitly chose IPv6 in the MASQUE IP-type
@@ -187,6 +197,11 @@ data class PowEngineSettings(
             masqueIpVersion = migratedIp,
             masqueH2Sni = normalizeMasqueH2Sni(masqueH2Sni) ?: MASQUE_SNI_AUTO,
             tunTcpBufferKb = tunTcpBufferKb.coerceIn(TUN_TCP_BUFFER_MIN_KB, TUN_TCP_BUFFER_MAX_KB),
+            gatewaySpeedRankingMode = gatewaySpeedRankingMode.trim().lowercase()
+                .let { if (it in GATEWAY_SPEED_MODES) it else GATEWAY_SPEED_FAST },
+            gatewaySpeedMinKbps = gatewaySpeedMinKbps.coerceIn(
+                GATEWAY_SPEED_MIN_KBPS, GATEWAY_SPEED_MAX_KBPS,
+            ),
             masqueCarrierMode = CARRIER_AUTO,
         )
     }
@@ -220,6 +235,13 @@ data class PowEngineSettings(
         val TUN_TCP_BUFFER_CHOICES_KB = listOf(256, 512, 1_024, 2_048, 4_096)
         const val TUN_TCP_BUFFER_MIN_KB = 64
         const val TUN_TCP_BUFFER_MAX_KB = 8_192
+        const val GATEWAY_SPEED_FAST = "fast"
+        const val GATEWAY_SPEED_BEST = "best"
+        const val GATEWAY_SPEED_OFF = "off"
+        val GATEWAY_SPEED_MODES = listOf(GATEWAY_SPEED_FAST, GATEWAY_SPEED_BEST, GATEWAY_SPEED_OFF)
+        const val GATEWAY_SPEED_MIN_DEFAULT_KBPS = 1_200
+        const val GATEWAY_SPEED_MIN_KBPS = 300
+        const val GATEWAY_SPEED_MAX_KBPS = 10_000
         const val CARRIER_AUTO = "auto"
         const val CARRIER_H2 = "h2"
         const val CARRIER_H3 = "h3"

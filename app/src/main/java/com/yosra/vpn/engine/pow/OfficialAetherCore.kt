@@ -148,6 +148,8 @@ class OfficialAetherCore(context: Context) {
     suspend fun start(
         settings: PowEngineSettings,
         attemptTimeoutMs: Long = defaultAttemptTimeoutMs(settings),
+        quickReconnect: Boolean = true,
+        peerGateway: String? = null,
     ): Ready = lifecycle.withLock {
         withContext(Dispatchers.IO) {
             val startedAtMs = SystemClock.elapsedRealtime()
@@ -175,7 +177,7 @@ class OfficialAetherCore(context: Context) {
                 if (index > 0 && stopping.get()) throw CancellationException("Session stopped")
                 val attemptLabel = labelFor(protocol, carrier)
                 try {
-                    val child = launchProcess(validated, protocol, carrier)
+                    val child = launchProcess(validated, protocol, carrier, quickReconnect, peerGateway)
                     awaitReady(child, attemptTimeoutMs, attemptLabel)
                     ready.set(true)
                     onStep("$attemptLabel ready", false)
@@ -246,6 +248,8 @@ class OfficialAetherCore(context: Context) {
         settings: PowEngineSettings,
         protocol: Protocol,
         carrier: Carrier?,
+        quickReconnect: Boolean = true,
+        peerGateway: String? = null,
     ): Process {
         val workDir = workDir().apply { mkdirs() }
         val tmpDir = File(workDir, "tmp").apply { mkdirs() }
@@ -256,6 +260,8 @@ class OfficialAetherCore(context: Context) {
             settings = settings,
             protocol = protocol,
             carrier = carrier,
+            quickReconnect = quickReconnect,
+            peerGateway = peerGateway,
         )
         AppLogRepository.info(
             LogSource.POW,
@@ -610,6 +616,8 @@ class OfficialAetherCore(context: Context) {
             settings: PowEngineSettings,
             protocol: Protocol,
             carrier: Carrier?,
+            quickReconnect: Boolean = true,
+            peerGateway: String? = null,
         ): List<String> {
             val validated = settings.validated()
             return buildList {
@@ -643,8 +651,18 @@ class OfficialAetherCore(context: Context) {
                         add("auto")
                     }
                 }
-                // Saved/last healthy gateway first, then the scan continues.
-                add("--quick-reconnect")
+                if (peerGateway != null) {
+                    // Pin one known gateway: the core skips scan/probe and
+                    // retries this peer only, so no quick-reconnect flag.
+                    add("--peer")
+                    add(peerGateway)
+                } else if (quickReconnect) {
+                    // Saved/last healthy gateway first, then scan continues.
+                    add("--quick-reconnect")
+                } else {
+                    // Fresh scan: do not read the cached gateway at all.
+                    add("--no-quick-reconnect")
+                }
                 add("--log-level")
                 add("info")
             }

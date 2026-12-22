@@ -56,6 +56,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material3.LinearProgressIndicator
 import com.yosra.vpn.engine.pow.CatalogStep
@@ -531,6 +532,80 @@ private fun PowAdvancedCard(
                     accent = accent,
                     onSelect = { store.save(settings.copy(scanMode = it)) },
                 )
+                PowRowDivider()
+                PowPickerRow(
+                    icon = Icons.Outlined.NetworkCheck,
+                    label = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
+                    sheetTitle = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
+                    subtitle = homeText(
+                        "Fast connects first, then checks in the background",
+                        "حالت سریع اول وصل می‌شود، بعد در پس‌زمینه سرعت را می‌سنجد",
+                    ),
+                    choices = listOf(
+                        PowMenuChoice(
+                            PowEngineSettings.GATEWAY_SPEED_FAST,
+                            homeText("Fast (recommended)", "سریع (پیشنهادی)"),
+                            homeText(
+                                "Connects as fast as before; if the gateway is slow, one deeper search in the background may briefly reconnect. Test download up to 8 MB.",
+                                "مثل قبل سریع وصل می‌شود؛ اگر گیت‌وی کند بود، یک جستجوی عمیق‌تر در پس‌زمینه ممکن است لحظه‌ای دوباره وصل کند. دانلود آزمایشی تا 8 MB.",
+                            ),
+                            icon = Icons.Outlined.Bolt,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.GATEWAY_SPEED_BEST,
+                            homeText("Best speed", "بهترین سرعت"),
+                            homeText(
+                                "Checks and rescans before connecting; connection may take much longer. Test download up to 8 MB per check.",
+                                "پیش از اتصال می‌سنجد و دوباره جستجو می‌کند؛ اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
+                            ),
+                            icon = Icons.Outlined.NetworkCheck,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.GATEWAY_SPEED_OFF,
+                            homeText("Off", "خاموش"),
+                            homeText(
+                                "No speed check; first gateway found is used.",
+                                "بدون سنجش سرعت؛ اولین گیت‌وی پیدا‌شده استفاده می‌شود.",
+                            ),
+                            icon = Icons.Outlined.Block,
+                        ),
+                    ),
+                    selectedId = settings.gatewaySpeedRankingMode,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(gatewaySpeedRankingMode = it)) },
+                )
+                if (settings.gatewaySpeedRankingMode != PowEngineSettings.GATEWAY_SPEED_OFF) {
+                    PowRowDivider()
+                    PowPickerRow(
+                        icon = Icons.Outlined.Speed,
+                        label = homeText("Minimum gateway speed", "حداقل سرعت گیت‌وی"),
+                        sheetTitle = homeText("Minimum gateway speed", "حداقل سرعت گیت‌وی"),
+                        subtitle = homeText(
+                            "Slower than this counts as a slow gateway",
+                            "کمتر از این یعنی گیت‌وی کند است",
+                        ),
+                        choices = listOf(600, 1_200, 2_000, 3_000).map { kbps ->
+                            PowMenuChoice(
+                                kbps.toString(),
+                                homeLtr(String.format(Locale.US, "%.1f MB/s", kbps / 1000.0)),
+                                icon = Icons.Outlined.Speed,
+                            )
+                        },
+                        selectedId = settings.gatewaySpeedMinKbps.toString(),
+                        accent = accent,
+                        unlistedTitle = homeLtr(
+                            String.format(Locale.US, "%.1f MB/s", settings.gatewaySpeedMinKbps / 1000.0),
+                        ),
+                        onSelect = {
+                            store.save(
+                                settings.copy(
+                                    gatewaySpeedMinKbps = it.toIntOrNull()
+                                        ?: PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
+                                ),
+                            )
+                        },
+                    )
+                }
                 PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,

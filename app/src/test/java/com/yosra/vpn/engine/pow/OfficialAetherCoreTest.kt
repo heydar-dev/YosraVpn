@@ -150,6 +150,36 @@ class OfficialAetherCoreTest {
     }
 
     @Test
+    fun peerPinAndNoQuickReconnectFlags() {
+        val settings = PowEngineSettings(carrierChoice = "auto")
+        fun argv(quickReconnect: Boolean, peerGateway: String?) =
+            OfficialAetherCore.buildArguments(
+                binaryPath = "/data/app/lib/libaether.so",
+                configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
+                settings = settings,
+                protocol = OfficialAetherCore.Protocol.MASQUE,
+                carrier = OfficialAetherCore.Carrier.HTTP3,
+                quickReconnect = quickReconnect,
+                peerGateway = peerGateway,
+            )
+        // Default: saved gateway first.
+        val normal = argv(quickReconnect = true, peerGateway = null)
+        assertTrue("--quick-reconnect" in normal)
+        assertFalse("--no-quick-reconnect" in normal)
+        assertFalse("--peer" in normal)
+        // Fresh rescan: cached gateway is not read.
+        val fresh = argv(quickReconnect = false, peerGateway = null)
+        assertTrue("--no-quick-reconnect" in fresh)
+        assertFalse("--quick-reconnect" in fresh)
+        assertFalse("--peer" in fresh)
+        // Pinned gateway: peer only, no quick-reconnect flag either way.
+        val pinned = argv(quickReconnect = true, peerGateway = "162.159.199.2:4443")
+        assertEquals("162.159.199.2:4443", valueAfter(pinned, "--peer"))
+        assertFalse("--quick-reconnect" in pinned)
+        assertFalse("--no-quick-reconnect" in pinned)
+    }
+
+    @Test
     fun fragmentFlagOnlyForH2WithFragmentOn() {
         val on = PowEngineSettings(
             carrierChoice = "masque-h2",

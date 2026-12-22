@@ -149,6 +149,8 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_MASQUE_CARRIER_MODE, validated.masqueCarrierMode)
             .putBoolean(KEY_CHAIN_EXIT_BEHIND_WARP, validated.chainExitBehindWarp)
             .putInt(KEY_TUN_TCP_BUFFER_KB, validated.tunTcpBufferKb)
+            .putString(KEY_GATEWAY_SPEED_RANKING, validated.gatewaySpeedRankingMode)
+            .putInt(KEY_GATEWAY_SPEED_MIN_KBPS, validated.gatewaySpeedMinKbps)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -293,6 +295,12 @@ class PowEngineStore private constructor(context: Context) {
         chainExitBehindWarp = prefs.getBoolean(KEY_CHAIN_EXIT_BEHIND_WARP, false),
         // Missing key stays on the low default buffer.
         tunTcpBufferKb = prefs.getInt(KEY_TUN_TCP_BUFFER_KB, PowEngineSettings.TUN_TCP_BUFFER_DEFAULT_KB),
+        gatewaySpeedRankingMode = prefs.getString(
+            KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_FAST,
+        ).orEmpty(),
+        gatewaySpeedMinKbps = prefs.getInt(
+            KEY_GATEWAY_SPEED_MIN_KBPS, PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
+        ),
     ).validated()
 
     private fun readLastConnect(): PowLastConnect {
@@ -360,6 +368,8 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_MASQUE_CARRIER_MODE = "adv_masque_carrier_mode"
         private const val KEY_CHAIN_EXIT_BEHIND_WARP = "adv_chain_exit_behind_warp"
         private const val KEY_TUN_TCP_BUFFER_KB = "adv_tun_tcp_buffer_kb"
+        private const val KEY_GATEWAY_SPEED_RANKING = "adv_gateway_speed_ranking"
+        private const val KEY_GATEWAY_SPEED_MIN_KBPS = "adv_gateway_speed_min_kbps"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"

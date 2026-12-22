@@ -155,6 +155,11 @@ class PowConnectionCoordinator(
     private var watchdogProcessMisses = 0
     private var watchdogStallStrikes = 0
     private val psiphonTunnelCount = AtomicInteger(0)
+    /** Gateway speed ranking (fast mode): one background check per outer leg. */
+    @Volatile private var gatewaySpeedJob: Job? = null
+    private val gatewaySpeedReplacementUsed = AtomicBoolean(false)
+    private val outerGeneration = AtomicInteger(0)
+    private val gatewaySpeedCheckedGeneration = AtomicInteger(-1)
     @Volatile private var zeroTunnelJob: Job? = null
 
     val tunAddress: PowTun2Socks.PrivateAddress
@@ -246,6 +251,9 @@ class PowConnectionCoordinator(
         baselineRttMs = 0L
         lastRetuneAt = 0L
         crashRecovers.set(0)
+        gatewaySpeedReplacementUsed.set(false)
+        gatewaySpeedCheckedGeneration.set(-1)
+        gatewaySpeedJob = null
         ipv6HintShown = false
         currentSettings = effectiveStoreSettings().validated()
         connectInProgress = true
@@ -427,6 +435,9 @@ class PowConnectionCoordinator(
                 // Connected only after its own candidate probe passes, and its
                 // health monitor owns recovery (no second session watch here).
                 if (!chainEntryMode) ConnectionStateStore.markConnected()
+                // Fast ranking: internet is already up; only now measure
+                // the gateway in the background (never delays connect).
+                scheduleGatewaySpeedCheck()
             }
             if (!chainEntryMode) startSessionWatch()
         } catch (cancelled: CancellationException) {
@@ -763,6 +774,7 @@ class PowConnectionCoordinator(
             notificationSink?.invoke(true)
             startSessionWatch()
         }
+        scheduleGatewaySpeedCheck()
     }
 
     private suspend fun retuneInnerOnly(reason: String): Boolean {
@@ -809,28 +821,167 @@ class PowConnectionCoordinator(
         }
     }
 
+    /** One outer-leg attempt plan; ranking rescans/pins override fields. */
+    private data class OuterAttemptPlan(
+        val settings: PowEngineSettings,
+        val budgetMs: Long,
+        val quickReconnect: Boolean = true,
+        val peerGateway: String? = null,
+    )
+
+    private data class BestGateway(
+        val gateway: String?,
+        val carrier: String,
+        val kbps: Int,
+    )
+
     /**
      * Raise the WARP leg: one official Aether MASQUE process on
      * [CHAIN_SOCKS_PORT] (127.0.0.1:1820). Auto tries H3 then H2 inside
      * [OfficialAetherCore.start]; a manual H2/H3 pin is a single attempt
      * and is never switched to the other carrier here.
+     *
+     * Gateway speed ranking by mode:
+     * - off: exactly the single attempt above.
+     * - fast (default): the same single attempt, returned immediately so
+     *   Psiphon/TUN/Xray come up with no added delay; the speed check and
+     *   at most one replacement happen later in the background
+     *   ([scheduleGatewaySpeedCheck]).
+     * - best: measure after each ready and rescan (thorough, capped
+     *   budget) before returning, at most 3 attempts (2 when silent).
      */
-    private suspend fun raiseOuterLeg(silent: Boolean = false): String? {
+    private suspend fun raiseOuterLeg(
+        silent: Boolean = false,
+        plan: OuterAttemptPlan? = null,
+        allowRanking: Boolean = true,
+    ): String? {
+        if (stopRequested.get()) return null
+        val originalPlan = plan ?: OuterAttemptPlan(
+            settings = currentSettings,
+            budgetMs = OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
+        )
+        val ranking = allowRanking && plan == null &&
+            currentSettings.gatewaySpeedRankingMode == PowEngineSettings.GATEWAY_SPEED_BEST
+        if (!ranking) {
+            val ready = startOuterOnce(originalPlan, silent) ?: return null
+            return commitOuterReady(ready, originalPlan.settings)
+        }
+        val maxAttempts = if (silent) 2 else 3
+        var attemptPlan = originalPlan
+        var attemptsUsed = 0
+        var best: BestGateway? = null
+        while (true) {
+            if (stopRequested.get()) return null
+            val ready = startOuterOnce(attemptPlan, silent)
+            if (ready == null) {
+                if (attemptsUsed == 0) return null
+                // A rescan/pin failed: rescue with the original settings
+                // and quick-reconnect, capped, rather than no connection.
+                if (stopRequested.get()) return null
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Gateway speed rescan failed; rescuing with original settings",
+                )
+                val rescuePlan = originalPlan.copy(
+                    budgetMs = minOf(originalPlan.budgetMs, GATEWAY_SPEED_RESCUE_BUDGET_MS),
+                    quickReconnect = true,
+                    peerGateway = null,
+                )
+                val rescued = startOuterOnce(rescuePlan, silent) ?: return null
+                return commitOuterReady(rescued, rescuePlan.settings)
+            }
+            attemptsUsed++
+            if (attemptPlan.peerGateway != null) {
+                // Pinned best gateway is up; accept without re-measuring.
+                if (!silent) PowStatusStore.note("Gateway speed accepted (pinned best gateway)")
+                return commitOuterReady(ready, attemptPlan.settings)
+            }
+            val result = measureGatewaySpeed(silent, background = false)
+            if (stopRequested.get()) {
+                stopOuterLeg()
+                return null
+            }
+            when (
+                PowGatewaySpeedProbe.decide(
+                    result = result,
+                    minKbps = currentSettings.gatewaySpeedMinKbps,
+                    attemptsUsed = attemptsUsed,
+                    maxAttempts = maxAttempts,
+                    bestKbps = best?.kbps,
+                    bestGatewayKnown = best?.gateway != null,
+                )
+            ) {
+                PowGatewaySpeedProbe.Decision.ACCEPT -> {
+                    if (!silent) {
+                        PowStatusStore.note(
+                            "Gateway speed accepted (${formatMbps(result.kbps)} MB/s)",
+                        )
+                    }
+                    return commitOuterReady(ready, attemptPlan.settings)
+                }
+                PowGatewaySpeedProbe.Decision.ACCEPT_INVALID -> {
+                    if (!silent) PowStatusStore.note("Gateway speed check skipped; connection continues")
+                    return commitOuterReady(ready, attemptPlan.settings)
+                }
+                PowGatewaySpeedProbe.Decision.RESCAN -> {
+                    if (best == null || result.kbps > best.kbps) {
+                        best = BestGateway(ready.gateway, ready.carrier, result.kbps)
+                    }
+                    if (!silent) {
+                        PowStatusStore.note(
+                            "Gateway slow (${formatMbps(result.kbps)} MB/s); " +
+                                "searching for a faster gateway",
+                        )
+                    }
+                    if (!stopOuterLeg() || stopRequested.get()) return null
+                    attemptPlan = gatewayRescanPlan(ready, GATEWAY_SPEED_BEST_RESCAN_BUDGET_MS)
+                }
+                PowGatewaySpeedProbe.Decision.PIN_BEST -> {
+                    val pinned = best ?: return commitOuterReady(ready, attemptPlan.settings)
+                    if (!silent) {
+                        PowStatusStore.note(
+                            "Gateway slow (${formatMbps(result.kbps)} MB/s); " +
+                                "returning to the fastest gateway found",
+                        )
+                    }
+                    if (!stopOuterLeg() || stopRequested.get()) return null
+                    attemptPlan = gatewayPinPlan(pinned)
+                }
+            }
+        }
+    }
+
+    /** Single core start; null on failure (logged/noted as before). */
+    private suspend fun startOuterOnce(
+        plan: OuterAttemptPlan,
+        silent: Boolean,
+    ): OfficialAetherCore.Ready? {
         if (stopRequested.get()) return null
         if (aetherCore.isRunning() && !stopOuterLeg()) return null
-        val budget = OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings)
         if (!silent) {
             PowStatusStore.update(PowPhase.OUTER, 20, "Connecting MASQUE", outerLabel = "MASQUE")
             AppLogRepository.info(
                 LogSource.POW,
-                "Outer attempt: MASQUE official core (${budget / 1000}s per carrier, ${currentSettings.scanMode})",
+                "Outer attempt: MASQUE official core (${plan.budgetMs / 1000}s per carrier, " +
+                    "${plan.settings.scanMode}" +
+                    (plan.peerGateway?.let { ", peer=$it" } ?: "") +
+                    (if (!plan.quickReconnect && plan.peerGateway == null) {
+                        ", no-quick-reconnect"
+                    } else {
+                        ""
+                    }) + ")",
             )
         }
         masquePath.reportUnavailable()
         val previousStep = aetherCore.onStep
         if (silent) aetherCore.onStep = { _, _ -> }
         val ready = try {
-            aetherCore.start(currentSettings, budget)
+            aetherCore.start(
+                plan.settings,
+                plan.budgetMs,
+                quickReconnect = plan.quickReconnect,
+                peerGateway = plan.peerGateway,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: OfficialAetherCore.Failure) {
@@ -845,17 +996,284 @@ class PowConnectionCoordinator(
             stopOuterLeg()
             return null
         }
+        return ready
+    }
+
+    private fun commitOuterReady(
+        ready: OfficialAetherCore.Ready,
+        settingsUsed: PowEngineSettings,
+    ): String {
         store.saveOuterProtocol("masque")
         lastOuterProtocol = "masque"
         wonTransport = ready.carrier
         wonIp = OfficialAetherCore.ipFlag(
-            currentSettings,
+            settingsUsed,
             OfficialAetherCore.Protocol.MASQUE,
         )
         outerCommitted = true
+        outerGeneration.incrementAndGet()
         masquePath.reportReady()
         AppLogRepository.success(LogSource.POW, "${ready.label} is carrying the outer leg")
         return ready.label
+    }
+
+    /**
+     * Rescan plan: thorough scan for this attempt only (never saved),
+     * no cached gateway, budget capped by the caller. The carrier is
+     * pinned to the one that just worked so an Auto session does not
+     * waste the rescan re-trying the other carrier; a manual user pin
+     * is kept exactly and never flipped.
+     */
+    private fun gatewayRescanPlan(
+        ready: OfficialAetherCore.Ready,
+        budgetMs: Long,
+    ): OuterAttemptPlan {
+        val pinnedChoice = when (currentSettings.carrierChoice) {
+            PowCoreConfig.CHOICE_MASQUE_H2, PowCoreConfig.CHOICE_MASQUE_H3 ->
+                currentSettings.carrierChoice
+            else -> when (ready.carrier) {
+                "h2" -> PowCoreConfig.CHOICE_MASQUE_H2
+                "h3" -> PowCoreConfig.CHOICE_MASQUE_H3
+                else -> currentSettings.carrierChoice
+            }
+        }
+        return OuterAttemptPlan(
+            settings = currentSettings.copy(
+                scanMode = PowCoreConfig.SCAN_THOROUGH,
+                carrierChoice = pinnedChoice,
+            ).validated(),
+            budgetMs = budgetMs,
+            quickReconnect = false,
+        )
+    }
+
+    private fun gatewayPinPlan(best: BestGateway): OuterAttemptPlan {
+        val pinnedChoice = when (currentSettings.carrierChoice) {
+            PowCoreConfig.CHOICE_MASQUE_H2, PowCoreConfig.CHOICE_MASQUE_H3 ->
+                currentSettings.carrierChoice
+            else -> when (best.carrier) {
+                "h2" -> PowCoreConfig.CHOICE_MASQUE_H2
+                "h3" -> PowCoreConfig.CHOICE_MASQUE_H3
+                else -> currentSettings.carrierChoice
+            }
+        }
+        return OuterAttemptPlan(
+            settings = currentSettings.copy(carrierChoice = pinnedChoice).validated(),
+            budgetMs = GATEWAY_SPEED_PIN_BUDGET_MS,
+            quickReconnect = true,
+            peerGateway = best.gateway,
+        )
+    }
+
+    private fun formatMbps(kbps: Int): String =
+        String.format(java.util.Locale.US, "%.1f", kbps / 1000.0)
+
+    /** Measure + log detail; the step stays concise, detail in raw log. */
+    private suspend fun measureGatewaySpeed(
+        silent: Boolean,
+        background: Boolean,
+    ): PowGatewaySpeedProbe.Result {
+        if (!silent) {
+            PowStatusStore.note(
+                if (background) {
+                    "Connected first; checking gateway speed in background"
+                } else {
+                    "Checking gateway speed before connecting"
+                },
+            )
+        }
+        val result = PowGatewaySpeedProbe.measure(CHAIN_SOCKS_PORT)
+        AppLogRepository.info(
+            LogSource.POW,
+            "Gateway speed probe: kbps=${result.kbps} bytes=${result.bytes} " +
+                "stalled=${result.stalled} valid=${result.valid} " +
+                "gateway=${aetherCore.selectedGateway} carrier=${aetherCore.activeCarrier} " +
+                "minKbps=${currentSettings.gatewaySpeedMinKbps} " +
+                "mode=${currentSettings.gatewaySpeedRankingMode}",
+        )
+        return result
+    }
+
+    /**
+     * Fast mode only: after the connection is already up, measure the
+     * gateway in the background and replace it at most once per session
+     * if it is slow. Never runs for chain entry (the Xray exit owns the
+     * path and a core restart would break it), Psiphon-only or a direct
+     * Psiphon fallback (no WARP leg to rank).
+     */
+    private fun scheduleGatewaySpeedCheck() {
+        if (currentSettings.gatewaySpeedRankingMode != PowEngineSettings.GATEWAY_SPEED_FAST) return
+        if (chainEntryMode || psiphonOnly || directPsiphon) return
+        if (stopRequested.get() || !innerReady || retuning.get()) return
+        if (gatewaySpeedReplacementUsed.get()) return
+        if (gatewaySpeedJob?.isActive == true) return
+        val generation = outerGeneration.get()
+        if (gatewaySpeedCheckedGeneration.get() == generation) return
+        val session = sessionGeneration.get()
+        gatewaySpeedJob = sessionScope.launch {
+            delay(GATEWAY_SPEED_SETTLE_MS)
+            runGatewaySpeedBackground(session, generation)
+        }
+    }
+
+    private suspend fun runGatewaySpeedBackground(session: Int, generation: Int) {
+        if (stopRequested.get() || session != sessionGeneration.get()) return
+        if (!innerReady || retuning.get() || !aetherCore.isReady()) return
+        if (outerGeneration.get() != generation) return
+        gatewaySpeedCheckedGeneration.set(generation)
+        val originalGateway = aetherCore.selectedGateway
+        val originalCarrier = aetherCore.activeCarrier
+        val result = measureGatewaySpeed(silent = false, background = true)
+        if (stopRequested.get() || session != sessionGeneration.get()) return
+        when (
+            PowGatewaySpeedProbe.decide(
+                result = result,
+                minKbps = currentSettings.gatewaySpeedMinKbps,
+                attemptsUsed = 1,
+                maxAttempts = 2,
+                bestKbps = null,
+                bestGatewayKnown = false,
+            )
+        ) {
+            PowGatewaySpeedProbe.Decision.ACCEPT -> {
+                PowStatusStore.note("Gateway speed accepted (${formatMbps(result.kbps)} MB/s)")
+                return
+            }
+            PowGatewaySpeedProbe.Decision.ACCEPT_INVALID -> {
+                PowStatusStore.note("Gateway speed check skipped; connection continues")
+                return
+            }
+            else -> Unit // slow/stalled: one background replacement below
+        }
+        PowStatusStore.note(
+            "Gateway slow (${formatMbps(result.kbps)} MB/s); " +
+                "searching in background for a faster gateway",
+        )
+        var recovered = false
+        var attempted = false
+        retuneMutex.withLock {
+            // A retune/stop raced the probe: do not replace a gateway we
+            // did not measure, and do not burn the one replacement.
+            if (stopRequested.get() || session != sessionGeneration.get()) return@withLock
+            if (outerGeneration.get() != generation || !innerReady) return@withLock
+            if (!gatewaySpeedReplacementUsed.compareAndSet(false, true)) return@withLock
+            attempted = true
+            recovered = replaceGatewayInBackground(originalGateway, originalCarrier)
+        }
+        if (!attempted) {
+            // New outer leg from a retune: check that one instead.
+            scheduleGatewaySpeedCheck()
+            return
+        }
+        if (stopRequested.get() || session != sessionGeneration.get()) return
+        if (recovered) {
+            publishConnected()
+        } else {
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Gateway speed replacement did not recover; starting network restore",
+            )
+            beginNetworkRestore("gateway-speed-replacement-failed")
+        }
+    }
+
+    /**
+     * The one fast-mode replacement, under [retuneMutex] with the same
+     * teardown/rebuild shape as [retuneLocked]: core restart (thorough
+     * scan, capped [GATEWAY_SPEED_FAST_RESCAN_BUDGET_MS]), pin-rescue to
+     * the original gateway, then original-settings rescue, then the
+     * Psiphon rebuild. This is the only outage fast mode can cause.
+     */
+    private suspend fun replaceGatewayInBackground(
+        originalGateway: String?,
+        originalCarrier: String,
+    ): Boolean {
+        setRetuning(true)
+        PowSocksConnectOnly.setFailFast(true)
+        PowSocksConnectOnly.dropRelays()
+        innerReady = false
+        return try {
+            if (!warpOnly) discardPsiphonClient()
+            delay(350)
+            if (stopRequested.get()) return false
+            if (!stopOuterLeg()) return false
+            val readyInfo = OfficialAetherCore.Ready(
+                label = "MASQUE",
+                carrier = originalCarrier,
+                gateway = originalGateway,
+                exitLocation = null,
+                elapsedMs = 0L,
+            )
+            var outer = raiseOuterLeg(
+                silent = false,
+                plan = gatewayRescanPlan(readyInfo, GATEWAY_SPEED_FAST_RESCAN_BUDGET_MS),
+                allowRanking = false,
+            )
+            if (outer == null && originalGateway != null && !stopRequested.get()) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Gateway speed rescan failed; pinning original gateway $originalGateway",
+                )
+                outer = raiseOuterLeg(
+                    silent = false,
+                    plan = gatewayPinPlan(BestGateway(originalGateway, originalCarrier, 0)),
+                    allowRanking = false,
+                )
+            }
+            if (outer == null && !stopRequested.get()) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Gateway pin rescue failed; rescuing with original settings",
+                )
+                outer = raiseOuterLeg(
+                    silent = false,
+                    plan = OuterAttemptPlan(
+                        settings = currentSettings,
+                        budgetMs = minOf(
+                            OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
+                            GATEWAY_SPEED_RESCUE_BUDGET_MS,
+                        ),
+                        quickReconnect = true,
+                    ),
+                    allowRanking = false,
+                )
+            }
+            if (outer == null || stopRequested.get()) return false
+            PowStatusStore.note("Gateway replaced; reconnecting")
+            if (warpOnly) {
+                innerReady = true
+                lastRetuneAt = SystemClock.elapsedRealtime()
+                return true
+            }
+            armRegionPhase(retune = true)
+            ladderIndex = rememberedLadderStart()
+            ladderAttempts = 0
+            val keepExit = PowRegions.egressRegion(currentSettings.exitCountryCode) != null
+            if (!connectPsiphonThroughLadder(keepExit, retune = true)) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Psiphon did not reconnect through the replaced gateway in time",
+                )
+                return false
+            }
+            if (stopRequested.get()) return false
+            innerReady = true
+            lastRetuneAt = SystemClock.elapsedRealtime()
+            AppLogRepository.success(LogSource.POW, "Gateway replaced in background via $outer")
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Gateway speed replacement failed: ${error.message}",
+            )
+            false
+        } finally {
+            innerCallbacksArmed.set(true)
+            PowSocksConnectOnly.setFailFast(false)
+            setRetuning(false)
+        }
     }
 
     private fun rememberConnectedMode() {
@@ -1970,6 +2388,12 @@ class PowConnectionCoordinator(
         private const val INNER_CONNECT_TIMEOUT_MS = 8 * 60_000L
         private const val INNER_RETUNE_TIMEOUT_MS = 20_000L
         private const val MAX_CRASH_RECOVERS = 4
+        // Gateway speed ranking caps: thorough never runs uncapped here.
+        private const val GATEWAY_SPEED_SETTLE_MS = 5_000L
+        private const val GATEWAY_SPEED_FAST_RESCAN_BUDGET_MS = 60_000L
+        private const val GATEWAY_SPEED_BEST_RESCAN_BUDGET_MS = 90_000L
+        private const val GATEWAY_SPEED_PIN_BUDGET_MS = 30_000L
+        private const val GATEWAY_SPEED_RESCUE_BUDGET_MS = 60_000L
     }
 }
 
