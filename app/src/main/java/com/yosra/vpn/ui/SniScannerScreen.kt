@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yosra.vpn.engine.EngineMode
+import com.yosra.vpn.engine.pow.OfficialAetherCore
 import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.settings.SniCatalog
@@ -173,9 +174,21 @@ private fun SniCatalogPage(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            when (engine) {
-                                EngineMode.TOR_WEBTUNNEL -> homeText("Tor uses the hostname of its bridge.", "Tor از نام میزبان پل خودش استفاده می‌کند.")
-                                else -> homeText("Applies to the next EoW MASQUE H2 connection.", "در اتصال بعدی EoW با MASQUE H2 اعمال می‌شود.")
+                            when {
+                                engine == EngineMode.TOR_WEBTUNNEL ->
+                                    homeText("Tor uses the hostname of its bridge.", "Tor از نام میزبان پل خودش استفاده می‌کند.")
+                                selected == PowEngineSettings.MASQUE_SNI_AUTO ->
+                                    homeText(
+                                        "Automatic means this list, in order: " +
+                                            OfficialAetherCore.AUTO_SNI_LIST.joinToString(", "),
+                                        "خودکار یعنی همین فهرست به همین ترتیب: " +
+                                            homeLtr(OfficialAetherCore.AUTO_SNI_LIST.joinToString(", ")),
+                                    )
+                                else ->
+                                    homeText(
+                                        "Manual choice: exactly this name is used, nothing else. Applies to the next EoW connection.",
+                                        "انتخاب دستی: دقیقاً همین نام استفاده می‌شود و هیچ نام دیگری نه. در اتصال بعدی EoW اعمال می‌شود.",
+                                    )
                             },
                             fontSize = 13.sp,
                             lineHeight = 19.sp,

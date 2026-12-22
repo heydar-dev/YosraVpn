@@ -101,6 +101,37 @@ internal object PowPsiphonProtocols {
         return config.toString()
     }
 
+    /**
+     * Handshake-helper config: a separate, temporary Psiphon that dials
+     * direct on the user's own network (no UpstreamProxyURL, so it never
+     * rides WARP or the TUN — the app package is disallowed from its own
+     * TUN and the service protects its sockets), strict to [country],
+     * on its own SOCKS port and data directory. It shares nothing with
+     * the exit Psiphon: not config, country, port or lifetime.
+     */
+    fun handshakeHelperConfig(
+        dataDirectory: String,
+        country: String,
+        strategy: PowPsiphonStrategy,
+    ): String {
+        val config = JSONObject(
+            buildConfig(
+                socksPort = PowCoreConfig.HANDSHAKE_SOCKS_PORT,
+                dataDirectory = dataDirectory,
+                preferredRegion = country,
+                strategy = strategy,
+                direct = true,
+            ),
+        )
+        // Direct mode adds split-tunnel regions for the exit leg; the
+        // helper must carry the handshake abroad, nothing direct.
+        config.remove("SplitTunnelRegions")
+        config.remove("UpstreamProxyURL")
+        config.put("DataRootDirectory", dataDirectory)
+        config.put("EgressRegion", country)
+        return config.toString()
+    }
+
     // Destinations Psiphon itself may leave untunneled (direct mode only:
     // there the untunneled dial goes out the phone's own network).
     val SPLIT_TUNNEL_REGIONS = listOf("IR")

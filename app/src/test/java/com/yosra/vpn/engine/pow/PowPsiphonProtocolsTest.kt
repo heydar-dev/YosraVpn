@@ -265,4 +265,30 @@ class PowPsiphonProtocolsTest {
             PowPsiphonProtocols.selectedLadder(false, "auto"),
         )
     }
+
+    @Test
+    fun handshakeHelperIsSeparateFromExitPsiphon() {
+        val strategy = PowPsiphonProtocols.ladder(direct = true).first()
+        val helper = JSONObject(
+            PowPsiphonProtocols.handshakeHelperConfig("/test/handshake", "DE", strategy),
+        )
+        // Direct on the user's network: no upstream proxy, so it never
+        // rides WARP (1820) or the TUN; strict country; own port and data.
+        assertEquals(false, helper.has("UpstreamProxyURL"))
+        assertEquals(false, helper.has("SplitTunnelRegions"))
+        assertEquals("DE", helper.getString("EgressRegion"))
+        assertEquals(1824, helper.getInt("LocalSocksProxyPort"))
+        assertEquals("/test/handshake", helper.getString("DataDirectory"))
+        assertEquals("/test/handshake", helper.getString("DataRootDirectory"))
+
+        // The exit Psiphon is untouched: same upstream, own country/port.
+        val exit = config(
+            PowPsiphonProtocols.ladder(direct = false).first(),
+            country = "US",
+        )
+        assertEquals("socks5://127.0.0.1:1820", exit.getString("UpstreamProxyURL"))
+        assertEquals("US", exit.getString("EgressRegion"))
+        assertEquals(1819, exit.getInt("LocalSocksProxyPort"))
+        assertEquals("/test/pow", exit.getString("DataDirectory"))
+    }
 }

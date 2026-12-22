@@ -658,6 +658,150 @@ private fun PowAdvancedCard(
                     onSelect = { store.save(settings.copy(masqueOpenerMode = it)) },
                 )
                 PowRowDivider()
+                PowPickerRow(
+                    icon = Icons.Outlined.Public,
+                    label = homeText("Foreign WARP exit", "خروجی خارجی WARP"),
+                    sheetTitle = homeText("Foreign WARP exit (gool)", "خروجی خارجی WARP"),
+                    subtitle = homeText(
+                        "WARP-only only; two tunnels, slower than WARP alone. Inactive with a Psiphon exit.",
+                        "فقط در حالت WARP تنها؛ دو تونل است و از WARP تنها کندتر می‌شود. با خروجی سایفون غیرفعال است.",
+                    ),
+                    choices = listOf(
+                        PowMenuChoice(
+                            PowEngineSettings.GOOL_OFF,
+                            homeText("Off", "خاموش"),
+                            homeText(
+                                "Plain WARP; exit country is wherever WARP lands.",
+                                "WARP ساده؛ کشور خروجی همان جایی است که WARP فرود می‌آید.",
+                            ),
+                            icon = Icons.Outlined.Block,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.GOOL_AUTO,
+                            homeText("Auto country", "کشور خودکار"),
+                            homeText(
+                                "Exit in the Netherlands, Britain, Finland or the US, whichever answers.",
+                                "خروجی در هلند، انگلیس، فنلاند یا آمریکا؛ هرکدام جواب داد.",
+                            ),
+                            icon = Icons.Outlined.Public,
+                        ),
+                        PowMenuChoice(
+                            "nl",
+                            homeText("Netherlands", "هلند"),
+                            homeText("Strict: refused if the exit is not Dutch.", "سخت‌گیرانه: اگر خروجی هلند نباشد رد می‌شود."),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "gb",
+                            homeText("Britain", "انگلیس"),
+                            homeText("Strict: refused if the exit is not British.", "سخت‌گیرانه: اگر خروجی انگلیس نباشد رد می‌شود."),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "fi",
+                            homeText("Finland", "فنلاند"),
+                            homeText("Strict: refused if the exit is not Finnish.", "سخت‌گیرانه: اگر خروجی فنلاند نباشد رد می‌شود."),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "us",
+                            homeText("United States", "آمریکا"),
+                            homeText("Strict: refused if the exit is not American.", "سخت‌گیرانه: اگر خروجی آمریکا نباشد رد می‌شود."),
+                            icon = Icons.Outlined.Route,
+                        ),
+                    ),
+                    selectedId = settings.goolExitMode,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(goolExitMode = it)) },
+                )
+                PowRowDivider()
+                PowPickerRow(
+                    icon = Icons.Outlined.Explore,
+                    label = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
+                    sheetTitle = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
+                    subtitle = homeText(
+                        "WARP-only and HTTP/3 only; slower start, then direct at full speed. Inactive with a Psiphon exit or foreign WARP exit.",
+                        "فقط WARP تنها و HTTP/3؛ شروع کندتر، بعد مستقیم با سرعت کامل. با خروجی سایفون یا خروجی خارجی WARP غیرفعال است.",
+                    ),
+                    choices = listOf(
+                        PowMenuChoice(
+                            PowEngineSettings.HANDSHAKE_OFF,
+                            homeText("Off", "خاموش"),
+                            homeText(
+                                "Plain WARP; exit country is wherever WARP lands.",
+                                "WARP ساده؛ کشور خروجی همان جایی است که WARP فرود می‌آید.",
+                            ),
+                            icon = Icons.Outlined.Block,
+                        ),
+                        PowMenuChoice(
+                            "de",
+                            homeText("Germany", "آلمان"),
+                            homeText(
+                                "Handshake in Germany; exit stays Germany, traffic then direct.",
+                                "هندشیک در آلمان؛ خروجی آلمان می‌ماند و ترافیک بعدش مستقیم است.",
+                            ),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "nl",
+                            homeText("Netherlands", "هلند"),
+                            homeText(
+                                "Handshake in Netherlands; exit stays Netherlands, traffic then direct.",
+                                "هندشیک در هلند؛ خروجی هلند می‌ماند و ترافیک بعدش مستقیم است.",
+                            ),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "fr",
+                            homeText("France", "فرانسه"),
+                            homeText(
+                                "Handshake in France; exit stays France, traffic then direct.",
+                                "هندشیک در فرانسه؛ خروجی فرانسه می‌ماند و ترافیک بعدش مستقیم است.",
+                            ),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "gb",
+                            homeText("Britain", "انگلیس"),
+                            homeText(
+                                "Handshake in Britain; exit stays Britain, traffic then direct.",
+                                "هندشیک در انگلیس؛ خروجی انگلیس می‌ماند و ترافیک بعدش مستقیم است.",
+                            ),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "us",
+                            homeText("United States", "آمریکا"),
+                            homeText(
+                                "Handshake in United States; exit stays United States, traffic then direct.",
+                                "هندشیک در آمریکا؛ خروجی آمریکا می‌ماند و ترافیک بعدش مستقیم است.",
+                            ),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "ca",
+                            homeText("Canada", "کانادا"),
+                            homeText(
+                                "Handshake in Canada; exit stays Canada, traffic then direct.",
+                                "هندشیک در کانادا؛ خروجی کانادا می‌ماند و ترافیک بعدش مستقیم است.",
+                            ),
+                            icon = Icons.Outlined.Route,
+                        ),
+                        PowMenuChoice(
+                            "se",
+                            homeText("Sweden", "سوئد"),
+                            homeText(
+                                "Handshake in Sweden; exit stays Sweden, traffic then direct.",
+                                "هندشیک در سوئد؛ خروجی سوئد می‌ماند و ترافیک بعدش مستقیم است.",
+                            ),
+                            icon = Icons.Outlined.Route,
+                        ),
+                    ),
+                    selectedId = settings.handshakeExitMode,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(handshakeExitMode = it)) },
+                )
+                PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,
                     title = homeText("Optimized mode", "حالت بهینه"),

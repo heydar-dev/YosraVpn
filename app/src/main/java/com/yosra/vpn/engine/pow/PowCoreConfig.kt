@@ -19,6 +19,9 @@ object PowCoreConfig {
 
     // Psiphon tunnel 2 ("two tunnels at once").
     const val SIDECAR_SOCKS_PORT = 1823
+
+    /** Temporary handshake-helper Psiphon SOCKS; never the exit Psiphon's. */
+    const val HANDSHAKE_SOCKS_PORT = 1824
     const val OUTER_AUTO = "auto"
     internal const val NATIVE_H3_OVER_H2 = "h3-over-h2"
     const val SCAN_TURBO = "turbo"

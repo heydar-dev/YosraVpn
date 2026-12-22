@@ -150,6 +150,7 @@ class OfficialAetherCore(context: Context) {
         attemptTimeoutMs: Long = defaultAttemptTimeoutMs(settings),
         quickReconnect: Boolean = true,
         peerGateway: String? = null,
+        handshakeViaUrl: String? = null,
     ): Ready = lifecycle.withLock {
         withContext(Dispatchers.IO) {
             val startedAtMs = SystemClock.elapsedRealtime()
@@ -162,6 +163,13 @@ class OfficialAetherCore(context: Context) {
                 }
                 onStep(reason, true)
                 throw Failure(kind, reason)
+            }
+            // A chosen handshake country must never silently degrade to
+            // plain WARP: without the helper's SOCKS URL there is no start.
+            if (validated.handshakeActive && handshakeViaUrl.isNullOrBlank()) {
+                val reason = "Foreign WARP exit needs the handshake helper; not started"
+                onStep(reason, true)
+                throw Failure(FailureKind.NO_DATA, reason)
             }
             check(binaryFile.canExecute() || binaryFile.setExecutable(true, false)) {
                 "EoW core ($BINARY_NAME) is not executable"
@@ -177,7 +185,9 @@ class OfficialAetherCore(context: Context) {
                 if (index > 0 && stopping.get()) throw CancellationException("Session stopped")
                 val attemptLabel = labelFor(protocol, carrier)
                 try {
-                    val child = launchProcess(validated, protocol, carrier, quickReconnect, peerGateway)
+                    val child = launchProcess(
+                        validated, protocol, carrier, quickReconnect, peerGateway, handshakeViaUrl,
+                    )
                     awaitReady(child, attemptTimeoutMs, attemptLabel)
                     ready.set(true)
                     onStep("$attemptLabel ready", false)
@@ -250,6 +260,7 @@ class OfficialAetherCore(context: Context) {
         carrier: Carrier?,
         quickReconnect: Boolean = true,
         peerGateway: String? = null,
+        handshakeViaUrl: String? = null,
     ): Process {
         val workDir = workDir().apply { mkdirs() }
         val tmpDir = File(workDir, "tmp").apply { mkdirs() }
@@ -262,6 +273,7 @@ class OfficialAetherCore(context: Context) {
             carrier = carrier,
             quickReconnect = quickReconnect,
             peerGateway = peerGateway,
+            handshakeViaUrl = handshakeViaUrl,
         )
         AppLogRepository.info(
             LogSource.POW,
@@ -530,8 +542,21 @@ class OfficialAetherCore(context: Context) {
         private const val EXIT_POLL_MS = 50L
         private const val SIGTERM = 15
 
-        /** Automatic MASQUE SNI list; www.chess.com first, as before. */
-        val AUTO_SNI_LIST = listOf("www.chess.com", "chatgpt.com")
+        /**
+         * Automatic MASQUE SNI list: www.chess.com first (it is the name
+         * that answers on the networks measured so far), then chatgpt.com
+         * and the official core's own Cloudflare names as fallbacks, so a
+         * blocked name no longer ends the search. A manual SNI Scanner
+         * choice replaces this list exactly.
+         */
+        val AUTO_SNI_LIST = listOf(
+            "www.chess.com",
+            "chatgpt.com",
+            "www.cloudflare.com",
+            "cdnjs.cloudflare.com",
+            "speed.cloudflare.com",
+            "developers.cloudflare.com",
+        )
 
         private val ANDROID_CERT_DIRS = listOf(
             "/apex/com.android.conscrypt/cacerts",
@@ -560,6 +585,9 @@ class OfficialAetherCore(context: Context) {
          */
         fun carrierAttempts(settings: PowEngineSettings): List<Carrier?> {
             val validated = settings.validated()
+            // Handshake-via moves the QUIC connection, so HTTP/3 only and
+            // no HTTP/2 fallback in this mode, whatever the carrier choice.
+            if (validated.handshakeActive) return listOf(Carrier.HTTP3)
             return when (validated.carrierChoice) {
                 PowCoreConfig.CHOICE_AUTO -> listOf(Carrier.HTTP3, Carrier.HTTP2)
                 PowCoreConfig.CHOICE_MASQUE_H2 -> listOf(Carrier.HTTP2)
@@ -618,6 +646,7 @@ class OfficialAetherCore(context: Context) {
             carrier: Carrier?,
             quickReconnect: Boolean = true,
             peerGateway: String? = null,
+            handshakeViaUrl: String? = null,
         ): List<String> {
             val validated = settings.validated()
             return buildList {
@@ -652,6 +681,43 @@ class OfficialAetherCore(context: Context) {
                     if (carrier == Carrier.HTTP3) {
                         add("--opener")
                         add(validated.masqueOpenerMode)
+                    }
+                    if (validated.goolActive) {
+                        // Foreign WARP exit (official core v2.5.0 cli.rs):
+                        // --gool runs a WireGuard WARP tunnel inside this
+                        // MASQUE tunnel and dials it through a public
+                        // NAT64; it must come after --protocol masque so
+                        // it wins. --nat64 names the country (or auto);
+                        // a chosen country also gets a strict --exit-loc
+                        // so a tunnel that came out elsewhere is refused
+                        // instead of silently used. Never --gool-classic
+                        // (WireGuard outside, exposed to UDP filtering).
+                        // Every attempt builds argv here, so H3/H2
+                        // fallback, ranking rescan and peer pin keep it.
+                        add("--gool")
+                        add("--nat64")
+                        add(validated.goolCountryCode ?: "auto")
+                        validated.goolCountryCode?.let { country ->
+                            add("--exit-loc")
+                            add(country)
+                        }
+                    }
+                    if (validated.handshakeActive && carrier == Carrier.HTTP3 &&
+                        !handshakeViaUrl.isNullOrBlank()
+                    ) {
+                        // Foreign exit via our own helper Psiphon: the
+                        // value is its SOCKS URL, never a country code,
+                        // so the core never looks for its pt binary (we
+                        // do not ship it). Strict --exit-loc with the
+                        // chosen country refuses a tunnel that came out
+                        // elsewhere. HTTP/3 only; ranking rescan and
+                        // peer pin rebuild argv here and keep the flag.
+                        add("--handshake-via")
+                        add(handshakeViaUrl)
+                        validated.handshakeCountryCode?.let { country ->
+                            add("--exit-loc")
+                            add(country)
+                        }
                     }
                 }
                 if (peerGateway != null) {

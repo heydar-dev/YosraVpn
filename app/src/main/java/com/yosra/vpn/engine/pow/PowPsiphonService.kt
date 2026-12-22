@@ -100,7 +100,9 @@ open class PowPsiphonService : Service() {
     }
 
     private fun readServerEntries(): String = runCatching {
-        val raw = if (javaClass == PowPsiphonService::class.java || this is PowPsiphonSidecarService) {
+        val raw = if (javaClass == PowPsiphonService::class.java || this is PowPsiphonSidecarService ||
+            this is PowPsiphonHandshakeService
+        ) {
             PowServerCatalog.current(this)
         } else assets.open(PowPsiphonIpc.ASSET_SERVER_ENTRIES).bufferedReader().use { it.readText().trim() }
         val config = JSONObject(configJson)

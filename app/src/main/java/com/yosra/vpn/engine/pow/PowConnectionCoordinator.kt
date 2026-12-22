@@ -87,6 +87,8 @@ class PowConnectionCoordinator(
     private val rxPackets = AtomicLong(0L)
     @Volatile private var psiphon: PowPsiphonClient? = null
     @Volatile private var lastPsiphonConfig = ""
+    /** Temporary handshake-helper Psiphon; separate from exit and tunnel 2. */
+    private val handshakeHelper by lazy { PowHandshakeHelper(service) }
     private val sidecar by lazy {
         PowPsiphonSidecar(service) { sent, received ->
             if (sent > 0) {
@@ -196,7 +198,14 @@ class PowConnectionCoordinator(
     /** Store settings with the chain-entry WARP-only exit forced (never persisted). */
     private fun effectiveStoreSettings(): PowEngineSettings =
         if (chainEntryMode) {
-            store.snapshot().copy(exitMode = PowEngineSettings.EXIT_WARP)
+            // Chain entry is a plain WARP entry for Xray: the foreign
+            // exit (gool) is a WARP-only user choice and must not slow
+            // or re-route the entry leg, so it is forced off here.
+            store.snapshot().copy(
+                exitMode = PowEngineSettings.EXIT_WARP,
+                goolExitMode = PowEngineSettings.GOOL_OFF,
+                handshakeExitMode = PowEngineSettings.HANDSHAKE_OFF,
+            )
         } else {
             store.snapshot()
         }
@@ -319,6 +328,54 @@ class PowConnectionCoordinator(
                     LogSource.POW,
                     "MASQUE opener mode=$openerMode (--opener $openerMode on HTTP/3 attempts)",
                 )
+                // Foreign WARP exit (gool) is a user setting too: show it
+                // in the steps, including when a Psiphon exit makes it
+                // inactive, so it never silently stacks two tunnels.
+                val goolMode = currentSettings.goolExitMode
+                if (currentSettings.goolActive) {
+                    val goolLabel = currentSettings.goolCountryCode ?: "auto"
+                    PowStatusStore.note("Foreign WARP exit $goolLabel")
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Foreign WARP exit (gool) mode=$goolMode " +
+                            "(--gool --nat64 $goolLabel" +
+                            (currentSettings.goolCountryCode?.let { " --exit-loc $it" } ?: "") +
+                            "); two tunnels, slower than WARP alone",
+                    )
+                } else if (goolMode != PowEngineSettings.GOOL_OFF) {
+                    PowStatusStore.note("Foreign WARP exit off (Psiphon exit selected)")
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Foreign WARP exit (gool) mode=$goolMode inactive: " +
+                            "exitMode=${currentSettings.exitMode} is not WARP-only",
+                    )
+                }
+                // Handshake helper: same honesty — active, or inactive
+                // with the exact reason, never silently stacked.
+                val handshakeMode = currentSettings.handshakeExitMode
+                if (currentSettings.handshakeActive) {
+                    val country = currentSettings.handshakeCountryCode.orEmpty()
+                    PowStatusStore.note("Handshake helper $country")
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Handshake helper country=$country (own temporary Psiphon, " +
+                            "direct, SOCKS ${PowCoreConfig.HANDSHAKE_SOCKS_PORT}); " +
+                            "HTTP/3 only, no HTTP/2 fallback in this mode",
+                    )
+                } else if (handshakeMode != PowEngineSettings.HANDSHAKE_OFF) {
+                    val reason = when {
+                        currentSettings.exitMode != PowEngineSettings.EXIT_WARP ->
+                            "Psiphon exit selected"
+                        currentSettings.goolExitMode != PowEngineSettings.GOOL_OFF ->
+                            "foreign WARP exit (gool) selected"
+                        else -> "not WARP-only"
+                    }
+                    PowStatusStore.note("Handshake helper off ($reason)")
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Handshake helper mode=$handshakeMode inactive: $reason",
+                    )
+                }
                 if (!proxyMode) {
                     PowTun2Socks.selectPrivateAddress()
                     sessionMtu = PowTunRelayConfig.mtuForChain(
@@ -983,15 +1040,51 @@ class PowConnectionCoordinator(
         masquePath.reportUnavailable()
         val previousStep = aetherCore.onStep
         if (silent) aetherCore.onStep = { _, _ -> }
-        val ready = try {
+        val startCore: suspend (String?) -> OfficialAetherCore.Ready = { handshakeViaUrl ->
             aetherCore.start(
                 plan.settings,
                 plan.budgetMs,
                 quickReconnect = plan.quickReconnect,
                 peerGateway = plan.peerGateway,
+                handshakeViaUrl = handshakeViaUrl,
             )
+        }
+        val ready = try {
+            if (plan.settings.handshakeActive) {
+                // HTTP/3 only: a manual HTTP/2 pin conflicts with the
+                // handshake move, so fail clearly instead of flipping
+                // either setting silently.
+                if (plan.settings.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H2) {
+                    val message = "Foreign exit via handshake needs HTTP/3; " +
+                        "HTTP/2 is pinned, so it was not started"
+                    AppLogRepository.warning(LogSource.POW, message)
+                    if (!silent) PowStatusStore.note(message, true)
+                    return null
+                }
+                val country = plan.settings.handshakeCountryCode.orEmpty()
+                // Fresh helper for every core start (first connect,
+                // ranking rescan and peer pin alike); withHelper always
+                // stops it afterwards, success or failure. Helper time
+                // is outside the core budget, and the step says what
+                // we are waiting for.
+                handshakeHelper.withHelper(
+                    country = country,
+                    onWaiting = {
+                        if (!silent) {
+                            PowStatusStore.note("Waiting for handshake helper $country")
+                        }
+                    },
+                ) { socksUrl -> startCore(socksUrl) }
+            } else {
+                startCore(null)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (failure: PowHandshakeHelper.Failure) {
+            val failureMessage = failure.message ?: "Handshake helper failed"
+            AppLogRepository.warning(LogSource.POW, failureMessage)
+            if (!silent) PowStatusStore.note(failureMessage, true)
+            return null
         } catch (failure: OfficialAetherCore.Failure) {
             val failureMessage = failure.message ?: "Official Aether core failed"
             AppLogRepository.warning(LogSource.POW, failureMessage)

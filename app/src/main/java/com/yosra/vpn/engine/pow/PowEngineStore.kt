@@ -152,6 +152,8 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_GATEWAY_SPEED_RANKING, validated.gatewaySpeedRankingMode)
             .putInt(KEY_GATEWAY_SPEED_MIN_KBPS, validated.gatewaySpeedMinKbps)
             .putString(KEY_MASQUE_OPENER, validated.masqueOpenerMode)
+            .putString(KEY_GOOL_EXIT, validated.goolExitMode)
+            .putString(KEY_HANDSHAKE_EXIT, validated.handshakeExitMode)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -303,6 +305,8 @@ class PowEngineStore private constructor(context: Context) {
             KEY_GATEWAY_SPEED_MIN_KBPS, PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
         ),
         masqueOpenerMode = readOpenerMode(),
+        goolExitMode = prefs.getString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_OFF).orEmpty(),
+        handshakeExitMode = prefs.getString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF).orEmpty(),
     ).validated()
 
     /**
@@ -387,6 +391,8 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_GATEWAY_SPEED_MIN_KBPS = "adv_gateway_speed_min_kbps"
         // Revived pre-migration STUN key, now the official opener mode.
         private const val KEY_MASQUE_OPENER = "adv_masque_stun_opener"
+        private const val KEY_GOOL_EXIT = "adv_gool_exit"
+        private const val KEY_HANDSHAKE_EXIT = "adv_handshake_via"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
         private const val KEY_LAST_IP = "last_connect_ip"

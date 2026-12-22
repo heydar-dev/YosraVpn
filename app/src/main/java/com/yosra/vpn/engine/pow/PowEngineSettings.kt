@@ -78,7 +78,47 @@ data class PowEngineSettings(
      * handshake; it does not change download speed after connecting.
      */
     val masqueOpenerMode: String = OPENER_AUTO,
+    /**
+     * Foreign WARP exit (official core gool: a WireGuard WARP tunnel
+     * inside the MASQUE tunnel, dialled through a public NAT64 so the
+     * exit lands in that NAT64's country): [GOOL_OFF] (default),
+     * [GOOL_AUTO] (any of NL/GB/FI/US) or one country. WARP-only only;
+     * with a Psiphon exit it stays inactive. Two tunnels, so slower
+     * than WARP alone — it buys the exit country, not speed.
+     */
+    val goolExitMode: String = GOOL_OFF,
+    /**
+     * Foreign exit via handshake helper (official core --handshake-via):
+     * [HANDSHAKE_OFF] (default) or one country, Germany first. A separate
+     * temporary Psiphon of our own, direct on the user's network in that
+     * country, carries only the MASQUE HTTP/3 handshake; the connection
+     * then moves to the user's line and traffic goes direct at full
+     * speed while the WARP exit stays in that country. WARP-only and
+     * HTTP/3 only; inactive with a Psiphon exit or with gool.
+     */
+    val handshakeExitMode: String = HANDSHAKE_OFF,
 ) {
+    /** True only when gool will actually run: WARP-only and not off. */
+    val goolActive: Boolean
+        get() = exitMode == EXIT_WARP && goolExitMode != GOOL_OFF
+
+    /** Strict gool exit country ("NL"/"GB"/"FI"/"US"), or null for auto/off. */
+    val goolCountryCode: String?
+        get() = goolExitMode.takeIf { it in GOOL_COUNTRIES }?.uppercase()
+
+    /**
+     * True only when the handshake helper will actually run: WARP-only,
+     * gool off and a country chosen. Never stacked on a Psiphon exit or
+     * on gool — those keep their own single exit path.
+     */
+    val handshakeActive: Boolean
+        get() = exitMode == EXIT_WARP && goolExitMode == GOOL_OFF &&
+            handshakeExitMode != HANDSHAKE_OFF
+
+    /** Strict handshake country ("DE" first), or null when off. */
+    val handshakeCountryCode: String?
+        get() = handshakeExitMode.takeIf { it in HANDSHAKE_COUNTRIES }?.uppercase()
+
     /**
      * True only when the user explicitly chose IPv6 in the MASQUE IP-type
      * setting ("IPv6" or "Both"). "Auto" lets the recipe decide and "IPv4"
@@ -212,6 +252,10 @@ data class PowEngineSettings(
             ),
             masqueOpenerMode = masqueOpenerMode.trim().lowercase()
                 .let { if (it in OPENER_MODES) it else OPENER_AUTO },
+            goolExitMode = goolExitMode.trim().lowercase()
+                .let { if (it in GOOL_MODES) it else GOOL_OFF },
+            handshakeExitMode = handshakeExitMode.trim().lowercase()
+                .let { if (it in HANDSHAKE_MODES) it else HANDSHAKE_OFF },
             masqueCarrierMode = CARRIER_AUTO,
         )
     }
@@ -255,6 +299,16 @@ data class PowEngineSettings(
         const val OPENER_QUIC_V2 = "quic-v2"
         const val OPENER_OFF = "off"
         val OPENER_MODES = listOf(OPENER_AUTO, OPENER_STUN, OPENER_QUIC_V2, OPENER_OFF)
+        const val GOOL_OFF = "off"
+        const val GOOL_AUTO = "auto"
+        /** NAT64 exit countries the official core offers, stored lowercase. */
+        val GOOL_COUNTRIES = listOf("nl", "gb", "fi", "us")
+        val GOOL_MODES = listOf(GOOL_OFF, GOOL_AUTO) + GOOL_COUNTRIES
+        const val HANDSHAKE_OFF = "off"
+        /** Handshake countries, Germany first: the helper must reach the
+         * Cloudflare node this line reaches, and from Iran DE does. */
+        val HANDSHAKE_COUNTRIES = listOf("de", "nl", "fr", "gb", "us", "ca", "se")
+        val HANDSHAKE_MODES = listOf(HANDSHAKE_OFF) + HANDSHAKE_COUNTRIES
         const val GATEWAY_SPEED_MIN_KBPS = 300
         const val GATEWAY_SPEED_MAX_KBPS = 10_000
         const val CARRIER_AUTO = "auto"
