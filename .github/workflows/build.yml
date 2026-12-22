@@ -7,6 +7,18 @@ name: Build YosraVpn
 # No signing keys or secrets are used here: the release APK is unsigned and
 # must be signed locally with the YosraVpn keystore before distribution.
 # The debug APK is signed with the standard debug key.
+#
+# EoW carrier: the official, unmodified Aether v2.5.0 Android binary
+# (CluvexStudio/Aether, tag v2.5.0, commit
+# 88393a60b4976f334446ce59f125fa7426fa4ec7), downloaded from the official
+# GitHub release with pinned sha256 checksums and shipped as libaether.so,
+# run as a separate child process. It is AGPL-3.0; YosraVpn itself stays
+# Apache-2.0 (see THIRD_PARTY_NOTICES.md). The official archive's pt/
+# helpers (psiphon-tunnel-core, lyrebird) are NOT shipped: YosraVpn keeps
+# its own Psiphon and its own Tor pluggable transports. The official binary
+# requires Android 10+ (API 29); EoW is unavailable on Android 7-9, where
+# Xray/Tor remain. There is no official x86 build, so the x86 APK has no
+# libaether.so either.
 
 on:
   workflow_dispatch:
@@ -93,38 +105,76 @@ jobs:
             exit "$status"
           fi
 
-      - name: Build Yosra EoW native core (libyosra.so)
-        # The EoW core MUST be rebuilt from current source: the copy in
-        # source-parts is old and rejects new config fields
-        # (masque_data_check etc.), breaking WARP at runtime. Restored
-        # Direct/ByeDPI libraries from old source-parts are deleted so the
-        # removed Direct engine can never re-enter the APK.
+      - name: Fetch official Aether v2.5.0 (pinned, checksum-verified)
+        # Official unmodified Aether v2.5.0 Android binaries from
+        # https://github.com/CluvexStudio/Aether/releases/tag/v2.5.0
+        # (tag object 4998cc018ed2bcc9bd059020b39cef328f3f02c8, commit
+        # 88393a60b4976f334446ce59f125fa7426fa4ec7). Version and sha256 are
+        # pinned here; a mismatch fails the build. Only the `aether`
+        # executable is taken, installed as libaether.so per ABI so Android
+        # extracts it executable from nativeLibraryDir. The archive's pt/
+        # helpers are not shipped (own Psiphon / own Tor PTs stay). The
+        # AGPL license and third-party notices from the same archive go
+        # into assets/licenses/. Restored libyosra/OpenVPN/Direct libraries
+        # from old source-parts are deleted so the removed engines can
+        # never re-enter the APK (packaging excludes in app/build.gradle.kts
+        # are the second line of defence).
+        env:
+          AETHER_VERSION: v2.5.0
         run: |
-          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          cargo install cargo-ndk --locked
-          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-          for abi in arm64-v8a armeabi-v7a x86_64; do
+          set -euo pipefail
+          mkdir -p official-aether-download
+          cd official-aether-download
+          base="https://github.com/CluvexStudio/Aether/releases/download/$AETHER_VERSION"
+          # abi archive sha256 (pinned from the official release)
+          while read -r abi archive sha256; do
+            curl -fsSL -o "$archive" "$base/$archive" </dev/null
+            echo "$sha256  $archive" | sha256sum -c -
+            mkdir -p "extracted/$abi"
+            tar -xzf "$archive" -C "extracted/$abi" aether
+            test -s "extracted/$abi/aether"
+            mkdir -p "../app/src/main/jniLibs/$abi"
+            install -m 0755 "extracted/$abi/aether" "../app/src/main/jniLibs/$abi/libaether.so"
+            test -s "../app/src/main/jniLibs/$abi/libaether.so"
+            echo "$abi libaether.so sha256: $(sha256sum "../app/src/main/jniLibs/$abi/libaether.so" | cut -d' ' -f1)"
+          done <<'EOF'
+          arm64-v8a aether-android-arm64.tar.gz 24e5ada7cab528da4c876c6686c3b67f3500a70e4a146139f18a620800c12c5f
+          armeabi-v7a aether-android-armv7.tar.gz 15b30531c8357da2181f693cd4d5cc99f17db03b1b8c0f1f3493b41e73ea4581
+          x86_64 aether-android-x86_64.tar.gz 5e821701ff77fb083f36101e3a7ed8417a38c407e204e5ff4b270c08221652df
+          EOF
+          # License texts for the shipped binary, from the same verified
+          # arm64 archive (pt/ licenses are not needed: pt/ is not shipped).
+          tar -xzf aether-android-arm64.tar.gz -C extracted/arm64-v8a \
+            LICENSES/aether-LICENSE.txt LICENSES/THIRD-PARTY-NOTICES.txt
+          mkdir -p ../app/src/main/assets/licenses
+          install -m 0644 extracted/arm64-v8a/LICENSES/aether-LICENSE.txt \
+            ../app/src/main/assets/licenses/aether-LICENSE.txt
+          install -m 0644 extracted/arm64-v8a/LICENSES/THIRD-PARTY-NOTICES.txt \
+            ../app/src/main/assets/licenses/aether-THIRD-PARTY-NOTICES.txt
+          cd ..
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
             rm -f "app/src/main/jniLibs/$abi/libyosra.so" \
+              "app/src/main/jniLibs/$abi/libopenvpn.so" \
+              "app/src/main/jniLibs/$abi/libovpnexec.so" \
               "app/src/main/jniLibs/$abi/libDirect.so" \
               "app/src/main/jniLibs/$abi/libdirect_jni.so" \
               "app/src/main/jniLibs/$abi/libbyedpi.so" \
               "core/android-libs/$abi/libDirect.so"
-            ANDROID_HOME="$ANDROID_HOME" bash core/build-android.sh -Abi "$abi" -Core Pow
-            test -s "app/src/main/jniLibs/$abi/libyosra.so"
+            test ! -e "app/src/main/jniLibs/$abi/libyosra.so"
+            test ! -e "app/src/main/jniLibs/$abi/libopenvpn.so"
+            test ! -e "app/src/main/jniLibs/$abi/libovpnexec.so"
             test ! -e "app/src/main/jniLibs/$abi/libDirect.so"
-            test ! -e "app/src/main/jniLibs/$abi/libdirect_jni.so"
-            test ! -e "app/src/main/jniLibs/$abi/libbyedpi.so"
           done
-          strings app/src/main/jniLibs/arm64-v8a/libyosra.so | grep -q masque_data_check
-          strings app/src/main/jniLibs/arm64-v8a/libyosra.so | grep -q aether_gate_stack
-          ! strings app/src/main/jniLibs/arm64-v8a/libyosra.so | grep -q direct_start
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -s "app/src/main/jniLibs/$abi/libaether.so"
+          done
 
       - name: Free disk/memory before Gradle
         # PT sources + Go build cache + source-parts are no longer needed;
         # freeing them avoids disk/memory pressure during APK packaging.
         run: |
           df -h .; free -m || true
-          rm -rf .pt-build pt-build.log source-parts YosraVpn-source.zip
+          rm -rf .pt-build pt-build.log source-parts YosraVpn-source.zip official-aether-download
           rm -rf "$HOME/.cache/go-build" "$HOME/go/pkg/mod" || true
           df -h .
 
@@ -181,6 +231,41 @@ jobs:
           mkdir -p dist
           find "$SRC_DIR/app/build/outputs/apk" -name '*.apk' -exec cp -v {} dist/ \;
           ls -la dist
+
+      - name: Verify APK contents (libaether present, removed libs absent)
+        # Mandatory gate: every APK that ships an ABI with an official
+        # Aether build must contain libaether.so for that ABI, and no APK
+        # may contain the removed libyosra / libDirect / OpenVPN libraries.
+        # The x86 APK has no official Aether build and is only checked for
+        # the removed libraries.
+        run: |
+          python3 - <<'PYEOF'
+          import glob, sys, zipfile
+          removed = ("libyosra.so", "libDirect.so", "libdirect_jni.so",
+                     "libbyedpi.so", "libopenvpn.so", "libovpnexec.so")
+          aether_abis = ("arm64-v8a", "armeabi-v7a", "x86_64")
+          apks = sorted(glob.glob("dist/*.apk"))
+          if not apks:
+              sys.exit("::error::no APKs in dist/ to verify")
+          failed = False
+          for apk in apks:
+              names = zipfile.ZipFile(apk).namelist()
+              libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
+              bad = [n for n in libs if n.rsplit("/", 1)[-1] in removed]
+              if bad:
+                  failed = True
+                  print(f"::error::{apk} contains removed libraries: {bad}")
+              present = {n.split("/")[1] for n in libs
+                         if n.rsplit("/", 1)[-1] == "libaether.so"}
+              shipped = {n.split("/")[1] for n in libs}
+              want = shipped & set(aether_abis)
+              if want and not want <= present:
+                  failed = True
+                  print(f"::error::{apk} missing libaether.so for {sorted(want - present)}")
+              print(f"{apk}: libaether.so ABIs={sorted(present)} "
+                    f"shipped ABIs={sorted(shipped)} removed={bad}")
+          sys.exit(1 if failed else 0)
+          PYEOF
 
       # Small artifact for test-build delivery: only the unsigned release
       # arm64-v8a APK (YosraVpn-<version>-arm64-v8a.apk). The debug APK is

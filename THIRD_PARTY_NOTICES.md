@@ -74,6 +74,50 @@ The YosraVpn integration and application-owned additions are licensed under
 Apache-2.0 as stated in the repository `LICENSE`. The upstream license text and
 notices bundled in this component remain applicable to upstream material.
 
+## Aether (official binary, EoW carrier)
+
+- Version: `v2.5.0`
+- Tag: `v2.5.0` (annotated tag object
+  `4998cc018ed2bcc9bd059020b39cef328f3f02c8`)
+- Commit: `88393a60b4976f334446ce59f125fa7426fa4ec7`
+- Purpose: WARP / MASQUE carrier for the EoW engine, run as a separate
+  child process (`libaether.so` in the APK, executed from the app's native
+  library directory; it is an executable, not a JNI library)
+- License: GNU Affero General Public License v3 (AGPL-3.0) — this applies
+  to the Aether binary; YosraVpn itself remains Apache-2.0
+- Source: https://github.com/CluvexStudio/Aether/tree/v2.5.0
+- Release: https://github.com/CluvexStudio/Aether/releases/tag/v2.5.0
+- Bundled license texts: `assets/licenses/aether-LICENSE.txt` (the AGPL
+  text, `LICENSES/aether-LICENSE.txt` in the official archive) and
+  `assets/licenses/aether-THIRD-PARTY-NOTICES.txt` (notices for Aether's
+  own third-party dependencies, `LICENSES/THIRD-PARTY-NOTICES.txt` in the
+  official archive), installed by CI from the checksum-verified archive
+- Minimum Android: 10 (API 29), as built upstream; EoW is unavailable on
+  Android 7–9, where the Xray and Tor engines remain available
+
+The binary is the official, unmodified release build. CI downloads the
+Android archives below from the official release, verifies the pinned
+sha256, and ships only the `aether` executable from each archive. The
+archives' `pt/` helpers (`psiphon-tunnel-core`, `lyrebird`) are not
+shipped: YosraVpn keeps its own Psiphon and its own Tor pluggable
+transports.
+
+Official archive sha256:
+
+```text
+aether-android-arm64.tar.gz   24e5ada7cab528da4c876c6686c3b67f3500a70e4a146139f18a620800c12c5f
+aether-android-armv7.tar.gz   15b30531c8357da2181f693cd4d5cc99f17db03b1b8c0f1f3493b41e73ea4581
+aether-android-x86_64.tar.gz  5e821701ff77fb083f36101e3a7ed8417a38c407e204e5ff4b270c08221652df
+```
+
+Bundled `libaether.so` (the archive's `aether` executable) sha256:
+
+```text
+arm64-v8a   116ba398d5fd83fd95732293a233ba5a5c25753620f1678ccbd096501cef72a1
+armeabi-v7a 5848b79c6a691f088cd09989031ea5dce1108ab35f40ac6085d7ecbfe32530a6
+x86_64      a58d55fbb3d0bf518783bc8705b14095a6596aeee13cecb14db17b0061bef6b0
+```
+
 ## Psiphon tunnel-core
 
 - Purpose: inner circumvention hop for the EoW engine (`psiphontunnel-2.0.44.aar`)

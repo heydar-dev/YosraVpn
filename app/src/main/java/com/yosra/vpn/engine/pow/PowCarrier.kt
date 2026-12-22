@@ -52,17 +52,6 @@ internal data class PowRadioIdentity(
         return false
     }
 
-    /** Irancell ↔ MCI (or any known carrier class / MCC-MNC flip). */
-    fun isConfirmedCarrierFlip(previous: PowRadioIdentity): Boolean {
-        if (!isSimOrOperatorChange(previous)) return false
-        val classFlip = carrierClass != "unknown" && previous.carrierClass != "unknown" &&
-            carrierClass != previous.carrierClass
-        val opFlip = operatorCode.isNotBlank() && previous.operatorCode.isNotBlank() &&
-            operatorCode != previous.operatorCode
-        val subFlip = dataSubscriptionId >= 0 && previous.dataSubscriptionId >= 0 &&
-            dataSubscriptionId != previous.dataSubscriptionId
-        return classFlip || opFlip || subFlip
-    }
 }
 
 internal object PowCarrier {

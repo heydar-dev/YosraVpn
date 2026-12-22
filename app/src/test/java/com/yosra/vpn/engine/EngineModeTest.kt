@@ -60,6 +60,22 @@ class EngineModeTest {
     }
 
     @Test
+    fun eowNeedsAndroid10AndXrayTorRemainBelowIt() {
+        assertEquals(29, EngineMode.EOW_MIN_SDK)
+        // Android 7-9 (API 24-28): EoW unavailable, Xray/Tor remain.
+        for (sdk in 24..28) {
+            assertFalse("sdk $sdk", EngineMode.Yosra_POW.isAvailableOn(sdk))
+            assertTrue("sdk $sdk", EngineMode.XRAY_CF.isAvailableOn(sdk))
+            assertTrue("sdk $sdk", EngineMode.TOR_WEBTUNNEL.isAvailableOn(sdk))
+        }
+        for (sdk in listOf(29, 35)) {
+            assertTrue("sdk $sdk", EngineMode.Yosra_POW.isAvailableOn(sdk))
+            assertTrue("sdk $sdk", EngineMode.XRAY_CF.isAvailableOn(sdk))
+            assertTrue("sdk $sdk", EngineMode.TOR_WEBTUNNEL.isAvailableOn(sdk))
+        }
+    }
+
+    @Test
     fun torExitLookupDoesNotReuseXrayProfileCache() {
         assertEquals(
             "${ExitIpInfoRepository.TOR_LOOKUP_ID}:auto",

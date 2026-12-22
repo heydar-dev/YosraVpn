@@ -263,6 +263,11 @@ internal fun HomeHeader(
             compact = compact,
             enabled = pendingEngine == null,
             onSelect = { target ->
+                // EoW needs Android 10+; the rail greys it out and
+                // explains, and the store refuses it as a backstop.
+                if (!target.isAvailableOn(android.os.Build.VERSION.SDK_INT)) {
+                    return@EngineSwitchRail
+                }
                 if (pendingEngine != null || target == engineStore.snapshot()) return@EngineSwitchRail
                 if (canChangeEngineMode(ConnectionStateStore.state.value)) {
                     engineStore.setMode(target)
@@ -1634,32 +1639,15 @@ private fun psiphonRoute(label: String): String = when {
     else -> label
 }
 
-private fun wireGuardIpFamily(text: String): String =
-    when (Regex("""requested=(\S+)""").find(text)?.groupValues?.get(1)?.lowercase()) {
-        "ipv6" -> "IPv6"
-        "ipv4" -> "IPv4"
-        "both", "auto" -> "IPv4/IPv6"
-        else -> ""
-    }
-
 private fun carrierDetailFa(detail: String): String = detail
-    .substringBefore(" · flip")
     .replace("auto (H3 first, H2 fallback)", "خودکار (H3 اول، H2 جایگزین)")
     .replace("MASQUE HTTP/2", "MASQUE روی HTTP/2")
-    .replace("MASQUE HTTP/3 experimental", "MASQUE روی HTTP/3 آزمایشی")
     .replace("MASQUE HTTP/3", "MASQUE روی HTTP/3")
-    .replace("WARP-in-WARP", "WARP روی WARP")
     .trim()
 
 private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
-    PowStatusCopy.h3ScanStage(persian, text)?.let { return PowStepCopy(it) }
     if (!persian) {
         return when {
-            text.startsWith("Key account key won via ") || text.startsWith("Key account key saved via ") -> {
-                val route = text.substringAfter(" via ").substringBefore(" ").trim().trimEnd(')')
-                PowStepCopy("Key saved", route)
-            }
-            text.startsWith("Key racing ") -> PowStepCopy("Getting key", "ECH · split · current network")
             text.startsWith("MASQUE accepted") -> PowStepCopy("MASQUE connected", lastWord(text))
             text.startsWith("Trying saved clean address") -> PowStepCopy("Trying saved address", lastWord(text))
             text.startsWith("Saved clean address accepted") -> PowStepCopy("Saved address answered", lastWord(text))
@@ -1674,49 +1662,28 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             }
             text.startsWith("MASQUE carrier start") -> PowStepCopy(
                 "MASQUE carrier: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
-                if ("flip on" in text) "flip on blackhole" else "flip off",
             )
             text.startsWith("Carrier type") -> PowStepCopy("Carrier type", text.removePrefix("Carrier type ").trim())
             text.startsWith("Carrier priority") -> PowStepCopy("Carrier priority", text.removePrefix("Carrier priority").trim().trimStart(':').trim())
-            text.startsWith("Carrier flip") -> PowStepCopy("Carrier flip", text.removePrefix("Carrier flip ").trim())
-            text.startsWith("MASQUE data check") -> PowStepCopy("Data check", text.removePrefix("MASQUE data check ").trim())
             text.startsWith("Network IPv6") -> PowStepCopy(
                 "Network IPv6: " + text.removePrefix("Network IPv6 ").trim(),
-            )
-            text.startsWith("WireGuard endpoint scan") -> PowStepCopy(
-                "WireGuard endpoint scan",
-                wireGuardIpFamily(text),
-            )
-            text.startsWith("WireGuard IPv6 fallback") -> PowStepCopy(
-                "WireGuard IPv6 fallback",
-                text.removePrefix("WireGuard IPv6 fallback").trim().trimStart(':').trim(),
-            )
-            text.startsWith("WireGuard scan failed") -> PowStepCopy(
-                "WireGuard scan failed",
-                text.removePrefix("WireGuard scan failed").trim().trimStart(':').trim(),
             )
             text.startsWith("IPv6 hint") -> PowStepCopy(
                 "Suggestion: IPv6 is off on this network",
                 "Turning IPv6 on in the APN (protocol IPv4/IPv6) may help",
             )
-            text.startsWith("Idle bridge proof") -> PowStepCopy("Idle bridge proof failed", lastWord(text))
             text.startsWith("Network handover") -> PowStepCopy("Network handover", "path carries nothing")
             text.startsWith("Chained exit: raising") -> PowStepCopy("Chained exit", "raising WARP entry")
             text.startsWith("Chained exit: WARP entry up") -> PowStepCopy("Chained exit", "testing exit inside tunnel")
-            text.startsWith("Starting RiseupVPN exit") || text.startsWith("Starting VPN Gate exit") ->
-                PowStepCopy(text.substringBefore(" over WARP") + " over WARP", text.substringAfter("over WARP").trim().trim('(', ')'))
             text.contains("exit verified:") ->
                 PowStepCopy(text.substringBefore(" exit verified") + " exit verified", text.substringAfter("exit verified:").trim())
             text.startsWith("Exit country requested") -> PowStepCopy("Exit country", text.removePrefix("Exit country ").trim())
             text.startsWith("Psiphon country") && "retrying same country" in text ->
                 PowStepCopy("Psiphon country not connected yet", "retrying same country")
-            text.startsWith("Measuring download speed") -> PowStepCopy("Measuring download speed")
             text.startsWith("MASQUE scan wave") && "result:" in text ->
                 PowStepCopy("MASQUE scan wave result", text.substringAfter("result:").trim())
             text.startsWith("MASQUE scan wave") ->
                 PowStepCopy("MASQUE deep scan wave", text.substringAfter(":").trim())
-            text.startsWith("MASQUE scan continuing") ->
-                PowStepCopy("Scan continuing wider", text.substringAfter(":").trim())
             text.startsWith("MASQUE scan result") ->
                 PowStepCopy("MASQUE scan result", text.substringAfter(":").trim())
             text.startsWith("MASQUE known gateways result") ->
@@ -1727,19 +1694,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 PowStepCopy("MASQUE HTTP/2 scan", text.substringAfter(":").trim())
             text.startsWith("MASQUE HTTP/3 pin") ->
                 PowStepCopy("HTTP/3 pin kept", text.substringAfter(":").trim())
-            text.startsWith("MASQUE H3 experimental scan") ->
-                PowStepCopy("H3 experimental scan", text.substringAfter(":").trim())
-            text.startsWith("WireGuard scan result") ->
-                PowStepCopy("WireGuard scan result", text.substringAfter(":").trim())
-            text.startsWith("WireGuard scan continuing") ->
-                PowStepCopy("WireGuard scan continuing", text.substringAfter(":").trim())
-            text.startsWith("H3 New Method scan:") ->
-                PowStepCopy("H3 New Method scan", text.substringAfter(":").trim())
-            text.startsWith("Gateway ranking:") ->
-                PowStepCopy("Gateway ranked by speed", text.substringAfter(":").trim())
-            text.startsWith("Parallel carriers:") && text.contains("active") ->
-                PowStepCopy("Parallel carriers", text.substringAfter(":").trim().substringBefore(" ("))
-            text.contains("STUN opener") -> PowStepCopy("STUN opener sent")
             else -> PowStepCopy(text)
         }
     }
@@ -1747,8 +1701,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Starting Yosra EoW") -> PowStepCopy("راه‌اندازی Yosra EoW")
         text.startsWith("Reconnecting for country") -> PowStepCopy("اتصال دوباره برای کشور انتخاب‌شده", lastWord(text))
         text.startsWith("Connecting MASQUE") -> PowStepCopy("اتصال به MASQUE")
-        text.startsWith("Connecting WireGuard") -> PowStepCopy("اتصال به WireGuard")
-        text.startsWith("Connecting WoW") -> PowStepCopy("اتصال به WARP-in-WARP")
         text.startsWith("Starting Psiphon directly") -> PowStepCopy("راه‌اندازی تونل امن", "Psiphon")
         text.startsWith("Starting Psiphon through") ->
             PowStepCopy("راه‌اندازی تونل امن", "Psiphon · " + text.removePrefix("Starting Psiphon through ").trim())
@@ -1759,21 +1711,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Creating device") -> PowStepCopy("ساخت VPN دستگاه")
         text.startsWith("Routing device") -> PowStepCopy("هدایت ترافیک به تونل")
         text.startsWith("Yosra EoW ready") -> PowStepCopy("اتصال برقرار شد")
-        text.startsWith("Key account key won via ") || text.startsWith("Key account key saved via ") -> {
-            val route = text.substringAfter(" via ").substringBefore(" ").trim().trimEnd(')')
-            val label = when (route) {
-                "ech" -> "ECH"
-                "fragment" -> "تکه‌کردن ClientHello"
-                "external" -> "از شبکه فعلی"
-                else -> route
-            }
-            PowStepCopy("کلید گرفته شد", label)
-        }
-        text.startsWith("Key racing ") -> PowStepCopy("گرفتن کلید", "ECH · تکه‌کردن · شبکه فعلی")
-        text.startsWith("Key ") || text.startsWith("Key:") -> PowStepCopy(
-            "کلید حساب",
-            text.removePrefix("Key:").removePrefix("Key ").trim().take(80),
-        )
         text.startsWith("Clean HTTP/2 list:") -> PowStepCopy("آی‌پی‌های تمیز HTTP/2", text.substringAfter(":").trim())
         text.startsWith("Clean list empty") -> PowStepCopy("آی‌پی تمیزی نیست؛ شروع اسکن HTTP/2")
         text.startsWith("Every saved address failed. Scan was not started") ->
@@ -1807,7 +1744,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("UDP/1701 did not answer") -> PowStepCopy("UDP/1701 جواب نداد")
         text.startsWith("MASQUE carrier start") -> PowStepCopy(
             "حامل MASQUE: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
-            if ("flip on" in text) "چرخش هنگام سیاه‌چاله روشن" else "چرخش خاموش",
         )
         text.startsWith("Carrier type") -> PowStepCopy("نوع حامل", carrierDetailFa(text.removePrefix("Carrier type ").trim()))
         text.startsWith("Carrier priority") -> PowStepCopy(
@@ -1817,12 +1753,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 .replace("carried data", "داده رد کرد")
                 .replace("neither H3 nor H2 carried data", "هیچ‌کدام داده رد نکردند"),
         )
-        text.startsWith("Carrier flip") -> PowStepCopy("چرخش حامل", text.removePrefix("Carrier flip ").trim())
-        text.startsWith("MASQUE data check") -> PowStepCopy(
-            "بررسی عبور واقعی داده",
-            (if (" on" in text) "روشن · " + text.substringAfter("(").substringBefore(")") else "خاموش") +
-                if ("keepalive" in text) " · نگه‌داری " + text.substringAfter("keepalive ").trim() else "",
-        )
         text.startsWith("Network IPv6") -> PowStepCopy(
             "IPv6 شبکه: " + when (text.removePrefix("Network IPv6 ").trim().substringBefore(" ")) {
                 "on" -> "روشن"
@@ -1831,30 +1761,13 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             },
             text.substringAfter("·", "").trim(),
         )
-        text.startsWith("WireGuard endpoint scan") -> PowStepCopy(
-            "اسکن سرورهای WireGuard",
-            wireGuardIpFamily(text),
-        )
-        text.startsWith("WireGuard IPv6 fallback") -> PowStepCopy(
-            "IPv6 مسیر ندارد؛ اسکن WireGuard روی IPv4",
-            text.removePrefix("WireGuard IPv6 fallback").trim().trimStart(':').trim(),
-        )
-        text.startsWith("WireGuard scan failed") -> PowStepCopy(
-            "اسکن WireGuard جواب نداد",
-            text.removePrefix("WireGuard scan failed").trim().trimStart(':').trim(),
-        )
         text.startsWith("IPv6 hint") -> PowStepCopy(
             "پیشنهاد: IPv6 روی این شبکه خاموش است",
             "روشن‌کردن IPv6 در APN (پروتکل IPv4/IPv6) ممکن است کمک کند",
         )
-        text.startsWith("Idle bridge proof") -> PowStepCopy("اثبات پل در سکون ناموفق", lastWord(text))
-        text.startsWith("Network handover") -> PowStepCopy("جابه‌جایی شبکه", "مسیر داده رد نمی‌کند؛ بررسی چرخش حامل")
+        text.startsWith("Network handover") -> PowStepCopy("جابه‌جایی شبکه", "مسیر داده رد نمی‌کند")
         text.startsWith("Chained exit: raising") -> PowStepCopy("خروجی زنجیره‌ای", "بالا آوردن ورودی WARP")
         text.startsWith("Chained exit: WARP entry up") -> PowStepCopy("خروجی زنجیره‌ای", "تست خروجی از داخل تونل")
-        text.startsWith("Starting RiseupVPN exit") ->
-            PowStepCopy("شروع خروجی RiseupVPN روی وارپ", text.substringAfter("over WARP").trim().trim('(', ')'))
-        text.startsWith("Starting VPN Gate exit") ->
-            PowStepCopy("شروع خروجی VPN Gate روی وارپ", text.substringAfter("over WARP").trim().trim('(', ')'))
         text.contains("exit verified:") -> PowStepCopy(
             "خروجی " + text.substringBefore(" exit verified") + " تأیید شد",
             text.substringAfter("exit verified:").trim()
@@ -1869,13 +1782,10 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         )
         text.startsWith("Psiphon country") && "retrying same country" in text ->
             PowStepCopy("سایفون هنوز در کشور انتخابی وصل نشده", "تلاش دوباره در همان کشور")
-        text.startsWith("Measuring download speed") -> PowStepCopy("سنجش سرعت دانلود پیش از اتصال")
         text.startsWith("MASQUE scan wave") && "result:" in text ->
             PowStepCopy("نتیجهٔ موج اسکن MASQUE", text.substringAfter("result:").trim())
         text.startsWith("MASQUE scan wave") ->
             PowStepCopy("موج اسکن عمیق MASQUE", text.substringAfter(":").trim())
-        text.startsWith("MASQUE scan continuing") ->
-            PowStepCopy("اسکن وسیع‌تر ادامه دارد", text.substringAfter(":").trim())
         text.startsWith("MASQUE scan result") ->
             PowStepCopy("نتیجهٔ اسکن MASQUE", text.substringAfter(":").trim())
         text.startsWith("MASQUE known gateways result") ->
@@ -1886,19 +1796,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("اسکن HTTP/2", text.substringAfter(":").trim())
         text.startsWith("MASQUE HTTP/3 pin") ->
             PowStepCopy("حالت HTTP/3 ثابت ماند", text.substringAfter(":").trim())
-        text.startsWith("MASQUE H3 experimental scan") ->
-            PowStepCopy("اسکن آزمایشی H3", text.substringAfter(":").trim())
-        text.startsWith("WireGuard scan result") ->
-            PowStepCopy("نتیجهٔ اسکن WireGuard", text.substringAfter(":").trim())
-        text.startsWith("WireGuard scan continuing") ->
-            PowStepCopy("اسکن WireGuard ادامه دارد", text.substringAfter(":").trim())
-        text.startsWith("H3 New Method scan:") ->
-            PowStepCopy("اسکن روش جدید H3", text.substringAfter(":").trim())
-        text.startsWith("Gateway ranking:") ->
-            PowStepCopy("گیت‌وی بر اساس سرعت انتخاب شد", text.substringAfter(":").trim())
-        text.startsWith("Parallel carriers:") && text.contains("active") ->
-            PowStepCopy("حامل‌های موازی", text.substringAfter(":").trim().substringBefore(" ("))
-        text.contains("STUN opener") -> PowStepCopy("بازکننده STUN ارسال شد")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
     }
 }

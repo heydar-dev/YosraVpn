@@ -85,23 +85,10 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     val selectedCode = settings.requestedExitCountry
     val recommendedSet = remember { PowRegions.RECOMMENDED.toSet() }
-    val gateProvider = when (settings.exitMode) {
-        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP ->
-            com.yosra.vpn.engine.exit.ExitProvider.RISEUP
-        com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_VPNGATE ->
-            com.yosra.vpn.engine.exit.ExitProvider.VPN_GATE
-        else -> com.yosra.vpn.engine.exit.ExitProvider.AUTOMATIC
-    }
-    val gateCodes = exitCountries(gateProvider)
-    val allCodes = remember(settings, gateCodes) {
-        if (settings.usesGateExit) {
-            // Never re-add a stale selected country the live directory
-            // no longer lists; it stays selected (strict) but unlisted
-            // until the user picks an available country or Auto.
-            gateCodes
-        } else {
-            PowRegions.options(store.availableRegions())
-        }
+    // Psiphon is the only exit with a country choice; the bundled list
+    // shows from the first run and live regions replace it once fetched.
+    val allCodes = remember(settings) {
+        PowRegions.options(store.availableRegions())
     }
     val recommended = remember(query, allCodes) {
         PowRegions.RECOMMENDED.filter { it in allCodes && PowRegions.matches(it, query) }

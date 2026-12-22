@@ -18,6 +18,12 @@ enum class EngineMode(val id: String) {
     val isXray: Boolean get() = this == XRAY_CF
     val isPow: Boolean get() = this == Yosra_POW
 
+    /**
+     * EoW runs the official Aether core, which needs Android 10+
+     * (API 29). On Android 7-9 EoW is unavailable and Xray/Tor remain.
+     */
+    fun isAvailableOn(sdkInt: Int): Boolean = !isPow || sdkInt >= EOW_MIN_SDK
+
     fun next(): EngineMode = when (this) {
         XRAY_CF -> TOR_WEBTUNNEL
         TOR_WEBTUNNEL -> Yosra_POW
@@ -27,6 +33,9 @@ enum class EngineMode(val id: String) {
     fun toggled(): EngineMode = next()
 
     companion object {
+        /** Minimum Android API for EoW (official Aether core): Android 10. */
+        const val EOW_MIN_SDK = 29
+
         fun fromStored(raw: String?): EngineMode {
             val key = raw?.trim().orEmpty()
             // Removed Direct engine: its stored selections migrate to EoW.
@@ -41,6 +50,9 @@ enum class EngineMode(val id: String) {
 enum class EngineModeChangeResult {
     APPLIED,
     BLOCKED_WHILE_ACTIVE,
+
+    /** EoW selected on Android 7-9, where the official core cannot run. */
+    UNAVAILABLE_ON_DEVICE,
 }
 
 fun canChangeEngineMode(state: ConnectionState): Boolean =

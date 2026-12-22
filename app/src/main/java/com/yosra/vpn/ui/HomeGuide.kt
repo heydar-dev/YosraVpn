@@ -199,8 +199,8 @@ internal fun HomeGuideOverlay(
             }
             val body = when (step) {
                 HomeGuideStep.Engine -> homeText(
-                    "These icons switch the connection engine. Tap the one you want — EoW (Exit over WARP) uses a WARP/MASQUE carrier with a selectable exit (Psiphon/Riseup/VPN Gate/no exit).",
-                    "با این آیکون‌ها می‌تونی موتور اتصال را عوض کنی. روی هر کدام که می‌خوای بزن — خروجی روی وارپ (EoW) حامل WARP/MASQUE با خروجی انتخابی (سایفون/Riseup/VPN Gate/بدون خروجی) است.",
+                    "These icons switch the connection engine. Tap the one you want — EoW (Exit over WARP) uses a WARP/MASQUE carrier with a Psiphon exit, or WARP only. EoW needs Android 10 or newer.",
+                    "با این آیکون‌ها می‌تونی موتور اتصال را عوض کنی. روی هر کدام که می‌خوای بزن — خروجی روی وارپ (EoW) حامل WARP/MASQUE با خروجی سایفون است، یا فقط WARP. خروجی روی وارپ به اندروید ۱۰ یا بالاتر نیاز دارد.",
                 )
                 HomeGuideStep.Country -> homeText(
                     "From this row on Home you can pick the Tor exit country. If you are not sure, Automatic is the best choice.",

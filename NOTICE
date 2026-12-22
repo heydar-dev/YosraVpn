@@ -12,3 +12,14 @@ notices, and licenses are preserved. Component and license details are listed
 in THIRD_PARTY_NOTICES.md, and the corresponding license texts are bundled in
 the third_party/ directory (including the *-LICENSE.txt files referenced
 there) and in the component directories noted in THIRD_PARTY_NOTICES.md.
+
+This distribution also bundles the official, unmodified Aether v2.5.0
+binary (CluvexStudio/Aether, tag v2.5.0, commit
+88393a60b4976f334446ce59f125fa7426fa4ec7; source:
+https://github.com/CluvexStudio/Aether/tree/v2.5.0), shipped as
+libaether.so and run as a separate process for the EoW carrier. Aether is
+licensed under the GNU Affero General Public License v3; its license text
+and third-party notices are bundled in assets/licenses/aether-LICENSE.txt
+and assets/licenses/aether-THIRD-PARTY-NOTICES.txt. The AGPL applies to
+that binary; YosraVpn itself remains licensed under the Apache License,
+Version 2.0 as stated above.

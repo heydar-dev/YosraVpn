@@ -21,14 +21,9 @@ class PowPathMemoryTest {
         assertNull(PowPathMemory.parseTomlPeer("profile = \"balanced\""))
     }
 
-    @Test
-    fun masqueCacheKeepsIpAndPort() {
-        val gateways = PowPathMemory.parseMasqueGateways(
-            """{"gateways":[{"ip":"162.159.198.2","port":443,"rtt_ms":80},{"ip":"162.159.199.1","port":1701}]}""",
-        )
-        assertEquals(listOf("162.159.198.2:443", "162.159.199.1:1701"), gateways)
-        assertTrue(PowPathMemory.parseMasqueGateways("{}").isEmpty())
-    }
+    // The MASQUE gateway cache fed gateway throughput ranking, removed
+    // with the in-house core; the official core keeps its own saved
+    // gateway (--quick-reconnect).
 
     @Test
     fun networkLabelStaysHuman() {
@@ -57,15 +52,12 @@ class PowPathMemoryTest {
 
     @Test
     fun learnedPathSummaryStaysOneLine() {
-        val snap = PowLearnedPathSnapshot(
+        val snap = PowLearnedPathSnapshot.EMPTY.copy(
             currentNetworkKey = "wifi:home",
             globalOuter = "masque",
-            networks = emptyList(),
             masqueLastPeer = "162.159.198.2:443",
-            wowLastPeer = null,
-            masqueCachedGateways = emptyList(),
         )
         assertEquals("MASQUE · 162.159.198.2:443", snap.summary())
-        assertEquals("WireGuard", PowLearnedPathSnapshot.EMPTY.copy(globalOuter = "wireguard").summary())
+        assertEquals("MASQUE", PowLearnedPathSnapshot.EMPTY.copy(globalOuter = "masque").summary())
     }
 }

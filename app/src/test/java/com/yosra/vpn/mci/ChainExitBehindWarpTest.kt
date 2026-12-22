@@ -1,6 +1,5 @@
 package com.yosra.vpn.mci
 
-import com.yosra.vpn.engine.pow.PowCoreConfig
 import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.profiles.ProxyProfile
 import com.yosra.vpn.settings.AdvancedSettingsData
@@ -12,7 +11,8 @@ import org.junit.Test
 
 /** Chained exit behind WARP: opt-in, off by default, config-only dialer chaining. */
 class ChainExitBehindWarpTest {
-    private val chainPort = PowCoreConfig.CHAIN_SOCKS_PORT
+    // Official Aether WARP carrier SOCKS (Psiphon/Xray chain dial it).
+    private val chainPort = 1820
 
     private fun occurrences(text: String, needle: String): Int =
         text.split(needle).size - 1

@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Hub
@@ -171,13 +170,8 @@ private fun PowLivePathContent(modifier: Modifier) {
     val mode = live.mode.ifBlank { settings.exitMode }
     val warpUsed = mode != PowEngineSettings.EXIT_PSIPHON
     val psiphonUsed = mode == PowEngineSettings.EXIT_CHAIN || mode == PowEngineSettings.EXIT_PSIPHON
-    val gateUsed = mode == PowEngineSettings.EXIT_RISEUP || mode == PowEngineSettings.EXIT_VPNGATE
-    val exitUsed = psiphonUsed || gateUsed
-    val exitName = when (mode) {
-        PowEngineSettings.EXIT_RISEUP -> "RiseupVPN"
-        PowEngineSettings.EXIT_VPNGATE -> "VPN Gate"
-        else -> "Psiphon"
-    }
+    val exitUsed = psiphonUsed
+    val exitName = "Psiphon"
     val retuning = live.retuning && connected
 
     fun stateFor(used: Boolean, readyAt: Int): PathState = when {
@@ -241,13 +235,13 @@ private fun PowLivePathContent(modifier: Modifier) {
         PathNode(
             "psiphon", Icons.Outlined.Shield, exitName,
             if (exitUsed) listOf(
-                if (gateUsed) "OpenVPN" else live.psiphonProtocol.ifBlank { "—" }, exitCountry,
+                live.psiphonProtocol.ifBlank { "—" }, exitCountry,
             ).joinToString(" · ")
             else homeText("Not used in this mode", "توی این حالت استفاده نمی‌شه"),
             ":$psiphonPort",
             stateFor(exitUsed, 3),
             listOf(
-                homeText("Protocol", "پروتکل") to if (gateUsed) "OpenVPN" else live.psiphonProtocol.ifBlank { "—" },
+                homeText("Protocol", "پروتکل") to live.psiphonProtocol.ifBlank { "—" },
                 homeText("Exit country", "کشور خروجی") to exitCountry,
                 homeText("Route", "مسیر") to if (mode == PowEngineSettings.EXIT_PSIPHON) homeText("Direct", "مستقیم") else homeText("Through WARP", "از روی WARP"),
                 homeText("SOCKS port", "پورت SOCKS") to homeLtr("127.0.0.1:$psiphonPort"),
@@ -269,7 +263,6 @@ private fun PowLivePathContent(modifier: Modifier) {
             PathNodeCard(node, expanded = openKey == node.key) {
                 if (node.details.isNotEmpty()) openKey = if (openKey == node.key) null else node.key
             }
-            if (node.key == "psiphon" && live.ghost && psiphonUsed) GhostChip()
             if (index < nodes.lastIndex) {
                 val next = nodes[index + 1]
                 val bypass = node.state == PathState.BYPASSED || next.state == PathState.BYPASSED
@@ -387,22 +380,6 @@ private fun StatusChip(state: PathState) {
         Box(Modifier.size(6.dp).background(c, CircleShape))
         Spacer(Modifier.width(5.dp))
         Text(state.label(), color = c, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, fontFamily = homeLocalizedFont())
-    }
-}
-
-@Composable
-private fun GhostChip() {
-    val c = YosraColors.ConnectingCyan
-    Row(
-        Modifier.fillMaxWidth().padding(start = 28.dp, top = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.AutoMirrored.Outlined.CallSplit, null, tint = c, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-            homeText("Ghost handover tunnel warming", "تونل جایگزین (ghost) در حال آماده‌شدن") + "  " + homeLtr(":1822"),
-            color = c, fontSize = 11.sp, fontFamily = homeLocalizedFont(),
-        )
     }
 }
 

@@ -82,12 +82,15 @@ internal object ConciseStepCopy {
     /**
      * Steps that are pure diagnostics: the same fact is already in the raw log
      * (and, where it matters, in a neighbouring kept step such as carrier type).
-     * The concise STUN-opener line is deliberately kept.
      */
     fun isDemotedPowStep(text: String, state: PowStepState): Boolean {
         val t = text.trim()
         return when {
             t.startsWith("MASQUE data check") -> true
+            t.startsWith("MASQUE STUN opener") -> true
+            t.startsWith("Carrier flip") -> true
+            t.startsWith("H2 keepalive") -> true
+            t.startsWith("Key fetch") -> true
             // Duplicate of the kept "Carrier type" step.
             t.startsWith("MASQUE carrier start") -> true
             t.startsWith("Key racing") -> true

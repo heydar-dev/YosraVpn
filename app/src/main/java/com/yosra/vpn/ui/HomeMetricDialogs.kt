@@ -657,20 +657,17 @@ internal fun HomePowCountryDialog(
     onSelect: (String) -> Unit,
     onManage: (() -> Unit)?,
     onDismissRequest: () -> Unit,
-    gateExit: Boolean = false,
-    provider: com.yosra.vpn.engine.exit.ExitProvider = com.yosra.vpn.engine.exit.ExitProvider.AUTOMATIC,
 ) {
     val isPersian = LocalHomePersian.current
     val localizedFont = homeLocalizedFont()
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val current = PowRegions.normalize(selectedCode)
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val available = if (gateExit) exitCountries(provider)
-        else PowRegions.options(com.yosra.vpn.engine.pow.PowEngineStore.get(ctx).availableRegions())
-    val codes = remember(current, gateExit, available) {
-        // Gate exits: a stale selected country the live directory no
-        // longer lists must not be re-added as if available.
-        val extra = current.takeIf { !gateExit && it.isNotEmpty() && it !in available }
+    val available = PowRegions.options(
+        com.yosra.vpn.engine.pow.PowEngineStore.get(ctx).availableRegions(),
+    )
+    val codes = remember(current, available) {
+        val extra = current.takeIf { it.isNotEmpty() && it !in available }
         listOf(PowRegions.AUTOMATIC) + available + listOfNotNull(extra)
     }
     val firstRowFocus = remember { FocusRequester() }
@@ -704,7 +701,7 @@ internal fun HomePowCountryDialog(
                     nameLocale = nameLocale,
                     selected = selected,
                     connected = connected && selected,
-                    provider = if (gateExit) exitProviderName(provider) else null,
+                    provider = null,
                     onClick = { onSelect(code) },
                     modifier = if (index == 0) Modifier.focusRequester(firstRowFocus) else Modifier,
                 )
@@ -721,7 +718,7 @@ internal fun HomePowCountryDialog(
                 Icon(Icons.Outlined.Tune, null, tint = DialogBlue, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.size(6.dp))
                 Text(
-                    if (gateExit) homeText("Exit Provider", "سرویس خروجی") else homeText("Manage countries", "مدیریت کشورها"),
+                    homeText("Manage countries", "مدیریت کشورها"),
                     color = DialogBlue,
                     fontSize = 11.sp,
                     fontFamily = localizedFont,

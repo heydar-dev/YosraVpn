@@ -25,7 +25,7 @@ YosraVpn is a free Android VPN that needs no config and no account: install the 
 
 - **Xray** — one-tap auto configs from free sources, plus profile management (VLESS, VMess, Trojan, Shadowsocks, WireGuard, Reality)
 - **Tor** — WebTunnel, obfs4, Snowflake, meek_lite and Conjure bridges with automatic best-bridge selection and exit-country choice
-- **EoW (Exit over WARP)** — WARP/MASQUE carrier (Automatic tries HTTP/3 first, then HTTP/2) + selectable exit (Psiphon/Riseup/VPN Gate/no exit), no config needed
+- **EoW (Exit over WARP)** — WARP/MASQUE carrier (Automatic tries HTTP/3 first, then HTTP/2) + Psiphon exit or no exit, no config needed; official Aether core, needs Android 10 or newer
 
 Shared features: device VPN mode or local SOCKS5 proxy, per-app bypass, home-screen widget, Quick Settings tile, live logs, route speed test, settings backup, and a Persian/English UI.
 

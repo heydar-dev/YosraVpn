@@ -635,14 +635,6 @@ fun MainScreen(
                 visible = homePowCountriesVisible && engineMode.isPow,
                 selectedCode = powSettings.requestedExitCountry,
                 connected = state == ConnectionState.CONNECTED,
-                gateExit = powSettings.usesGateExit,
-                provider = if (powSettings.exitMode ==
-                    com.yosra.vpn.engine.pow.PowEngineSettings.EXIT_RISEUP
-                ) {
-                    com.yosra.vpn.engine.exit.ExitProvider.RISEUP
-                } else {
-                    com.yosra.vpn.engine.exit.ExitProvider.VPN_GATE
-                },
                 onSelect = { code ->
                     val cur = powEngineStore.snapshot()
                     val next = cur.withRequestedExitCountry(code)

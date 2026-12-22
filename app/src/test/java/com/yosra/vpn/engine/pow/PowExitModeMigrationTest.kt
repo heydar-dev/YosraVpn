@@ -5,67 +5,71 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * EoW exit choices after the official-core migration: Psiphon over WARP
+ * (chain), WARP only and Psiphon direct remain. The removed Riseup /
+ * VPN Gate OpenVPN exits land on the Psiphon chain; their countries were
+ * chosen apart from the Psiphon country and are never transferred.
+ */
 class PowExitModeMigrationTest {
+
     @Test
-    fun newExitModesValidateAndSyncChainPsiphon() {
-        val riseup = PowEngineSettings(exitMode = "riseup", riseupCountry = "NL").validated()
-        assertEquals(PowEngineSettings.EXIT_RISEUP, riseup.exitMode)
-        assertEquals("nl", riseup.riseupCountry)
-        assertTrue(riseup.usesGateExit)
-        assertFalse(riseup.chainPsiphon)
-        assertEquals("nl", riseup.requestedExitCountry)
+    fun remainingExitModesKeepTheirMeaning() {
+        val chain = PowEngineSettings(exitMode = "chain", exitCountryCode = "DE").validated()
+        assertEquals("chain", chain.exitMode)
+        assertTrue(chain.chainPsiphon)
+        assertEquals("de", chain.exitCountryCode)
+        assertEquals("de", chain.requestedExitCountry)
 
-        val gate = PowEngineSettings(exitMode = "vpngate", gateCountry = "JP", gateCacheHours = 24)
-            .validated()
-        assertEquals(PowEngineSettings.EXIT_VPNGATE, gate.exitMode)
-        assertEquals("jp", gate.gateCountry)
-        assertEquals(24, gate.gateCacheHours)
-        assertTrue(gate.usesGateExit)
-        assertEquals("jp", gate.requestedExitCountry)
+        val psiphon = PowEngineSettings(exitMode = "psiphon").validated()
+        assertEquals("psiphon", psiphon.exitMode)
+        assertTrue(psiphon.chainPsiphon)
 
-        // Old modes keep their meaning; unknown values fall back to the chain.
-        assertTrue(PowEngineSettings(exitMode = "chain").validated().chainPsiphon)
-        assertTrue(PowEngineSettings(exitMode = "psiphon").validated().chainPsiphon)
-        assertFalse(PowEngineSettings(exitMode = "warp").validated().chainPsiphon)
-        assertEquals(
-            PowEngineSettings.EXIT_CHAIN,
-            PowEngineSettings(exitMode = "bogus").validated().exitMode,
-        )
-        // A stray cache window lands back on the default.
-        assertEquals(
-            PowEngineSettings.GATE_CACHE_DEFAULT_HOURS,
-            PowEngineSettings(gateCacheHours = 3).validated().gateCacheHours,
-        )
+        val warp = PowEngineSettings(exitMode = "warp").validated()
+        assertEquals("warp", warp.exitMode)
+        assertFalse(warp.chainPsiphon)
+        // WARP-only asks for no exit country.
+        assertEquals("", warp.requestedExitCountry)
     }
 
     @Test
-    fun legacyDirectExitMovesIntoEow() {
-        val moved = PowEngineSettings.DEFAULT.withLegacyGateExit("riseup", "fr", "jp", 1)
-        assertEquals(PowEngineSettings.EXIT_RISEUP, moved.exitMode)
-        assertEquals("fr", moved.riseupCountry)
-        assertEquals("jp", moved.gateCountry)
-        assertEquals(1, moved.gateCacheHours)
-
-        val movedGate = PowEngineSettings.DEFAULT.withLegacyGateExit("vpngate", "", "de", 6)
-        assertEquals(PowEngineSettings.EXIT_VPNGATE, movedGate.exitMode)
-        assertEquals("de", movedGate.gateCountry)
-
-        // Direct automatic / Psiphon never override the EoW default chain.
-        for (provider in listOf("automatic", "psiphon", null, "bogus")) {
-            val kept = PowEngineSettings.DEFAULT.withLegacyGateExit(provider, "fr", "jp", 6)
-            assertEquals(provider, PowEngineSettings.EXIT_CHAIN, kept.exitMode)
-            // Countries still carry over for when the user picks the exit.
-            assertEquals("fr", kept.riseupCountry)
+    fun removedGateExitsLandOnPsiphonChain() {
+        for (removed in listOf("riseup", "vpngate", " Riseup ", "VPNGATE")) {
+            val migrated = PowEngineSettings(
+                exitMode = removed,
+                exitCountryCode = "de",
+            ).validated()
+            assertEquals(removed, "chain", migrated.exitMode)
+            assertTrue(removed, migrated.chainPsiphon)
+            // The Psiphon country the user chose apart stays exactly as
+            // chosen; a removed exit's country never overwrites it.
+            assertEquals(removed, "de", migrated.exitCountryCode)
+            assertEquals(removed, "de", migrated.requestedExitCountry)
+            assertEquals(removed, migrated, migrated.validated())
         }
     }
 
     @Test
-    fun legacyDirectExitNeverHijacksAHandPickedEowExit() {
-        val warp = PowEngineSettings(exitMode = "warp", riseupCountry = "ca")
-            .withLegacyGateExit("riseup", "fr", "jp", 24)
-        assertEquals(PowEngineSettings.EXIT_WARP, warp.exitMode)
-        // EoW's own country wins; the empty gate country still fills in.
-        assertEquals("ca", warp.riseupCountry)
-        assertEquals("jp", warp.gateCountry)
+    fun unknownExitModeFallsBackToChain() {
+        val migrated = PowEngineSettings(exitMode = "bogus").validated()
+        assertEquals("chain", migrated.exitMode)
+        assertTrue(migrated.chainPsiphon)
+    }
+
+    @Test
+    fun countryPickerWritesThePsiphonCountryOnly() {
+        val chain = PowEngineSettings(exitMode = "chain").withRequestedExitCountry("FR")
+        assertEquals("fr", chain.exitCountryCode)
+        assertEquals("fr", chain.requestedExitCountry)
+
+        val psiphon = PowEngineSettings(exitMode = "psiphon").withRequestedExitCountry("NL")
+        assertEquals("nl", psiphon.exitCountryCode)
+        assertEquals("nl", psiphon.requestedExitCountry)
+
+        // WARP-only has no exit country to write.
+        val warp = PowEngineSettings(exitMode = "warp", exitCountryCode = "de")
+            .withRequestedExitCountry("JP")
+        assertEquals("warp", warp.exitMode)
+        assertEquals("", warp.requestedExitCountry)
     }
 }

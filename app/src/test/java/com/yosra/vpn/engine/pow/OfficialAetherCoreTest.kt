@@ -1,0 +1,321 @@
+package com.yosra.vpn.engine.pow
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Official Aether v2.5.0 child-process layer. Removed carrier/exit choices
+ * are written as the raw stored strings an old install or backup carries,
+ * so these tests keep pinning the migration even after the old constants
+ * and settings fields are deleted.
+ */
+class OfficialAetherCoreTest {
+
+    private fun arguments(
+        settings: PowEngineSettings,
+        carrier: OfficialAetherCore.Carrier?,
+    ): List<String> = OfficialAetherCore.buildArguments(
+        binaryPath = "/data/app/lib/libaether.so",
+        configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
+        settings = settings,
+        protocol = OfficialAetherCore.protocolFor(settings),
+        carrier = carrier,
+    )
+
+    private fun valueAfter(argv: List<String>, flag: String): String? =
+        argv.getOrNull(argv.indexOf(flag) + 1).takeIf { flag in argv }
+
+    @Test
+    fun autoCarrierTriesH3ThenH2AndManualPinsNeverFlip() {
+        val auto = PowEngineSettings(carrierChoice = "auto")
+        assertEquals(
+            listOf(OfficialAetherCore.Carrier.HTTP3, OfficialAetherCore.Carrier.HTTP2),
+            OfficialAetherCore.carrierAttempts(auto),
+        )
+        // A manual pin is a single attempt: no fallback, no flip.
+        val h2 = PowEngineSettings(carrierChoice = "masque-h2")
+        assertEquals(
+            listOf(OfficialAetherCore.Carrier.HTTP2),
+            OfficialAetherCore.carrierAttempts(h2),
+        )
+        val h3 = PowEngineSettings(carrierChoice = "masque-h3")
+        assertEquals(
+            listOf(OfficialAetherCore.Carrier.HTTP3),
+            OfficialAetherCore.carrierAttempts(h3),
+        )
+    }
+
+    @Test
+    fun removedCarriersMigrateToMasqueAttempts() {
+        // Removed H3-over-H2 meant "reach H3": Auto (H3 first, H2 fallback).
+        val overH2 = PowEngineSettings(carrierChoice = "masque-h3-over-h2")
+        assertEquals("auto", overH2.validated().carrierChoice)
+        assertEquals(
+            listOf(OfficialAetherCore.Carrier.HTTP3, OfficialAetherCore.Carrier.HTTP2),
+            OfficialAetherCore.carrierAttempts(overH2),
+        )
+        // Experimental was plain H3, so it stays a manual H3 pin.
+        val experimental = PowEngineSettings(carrierChoice = "masque-h3-experimental")
+        assertEquals("masque-h3", experimental.validated().carrierChoice)
+        assertEquals(
+            listOf(OfficialAetherCore.Carrier.HTTP3),
+            OfficialAetherCore.carrierAttempts(experimental),
+        )
+        // WireGuard / WoW meant "connect somehow": Auto MASQUE.
+        for (removed in listOf("wireguard", "wow")) {
+            val settings = PowEngineSettings(carrierChoice = removed)
+            assertEquals(removed, "auto", settings.validated().carrierChoice)
+            assertEquals(
+                removed,
+                listOf(OfficialAetherCore.Carrier.HTTP3, OfficialAetherCore.Carrier.HTTP2),
+                OfficialAetherCore.carrierAttempts(settings),
+            )
+            assertEquals(
+                OfficialAetherCore.Protocol.MASQUE,
+                OfficialAetherCore.protocolFor(settings),
+            )
+            val argv = arguments(settings, OfficialAetherCore.Carrier.HTTP3)
+            assertEquals(removed, "masque", valueAfter(argv, "--protocol"))
+            assertTrue(removed, "--masque-sni" in argv)
+        }
+    }
+
+    @Test
+    fun masqueArgumentsBindChainPortWithChessSniFirst() {
+        val settings = PowEngineSettings(carrierChoice = "auto")
+        val h3 = arguments(settings, OfficialAetherCore.Carrier.HTTP3)
+        assertEquals("/data/app/lib/libaether.so", h3.first())
+        assertEquals("127.0.0.1:1820", valueAfter(h3, "--bind"))
+        assertEquals("masque", valueAfter(h3, "--protocol"))
+        assertEquals("balanced", valueAfter(h3, "--scan"))
+        assertEquals("both", valueAfter(h3, "--ip"))
+        assertEquals("www.chess.com,chatgpt.com", valueAfter(h3, "--masque-sni"))
+        assertTrue("--h3" in h3)
+        assertFalse("--h2" in h3)
+        // The official opener (STUN + QUIC-v2) is the core's own auto mode;
+        // our removed STUN toggle is never passed as a setting.
+        assertEquals("auto", valueAfter(h3, "--opener"))
+        assertTrue("--quick-reconnect" in h3)
+        assertEquals("info", valueAfter(h3, "--log-level"))
+        assertEquals(
+            "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
+            valueAfter(h3, "--config"),
+        )
+
+        val h2 = arguments(settings, OfficialAetherCore.Carrier.HTTP2)
+        assertTrue("--h2" in h2)
+        assertFalse("--h3" in h2)
+        // The opener only shapes the H3 dial; H2 gets no opener flag.
+        assertFalse("--opener" in h2)
+    }
+
+    @Test
+    fun settingsTranslateToOfficialFlagsOnly() {
+        val settings = PowEngineSettings(
+            carrierChoice = "masque-h3",
+            scanMode = "turbo",
+            masqueIpVersion = "v6",
+            masqueH2Sni = "example.com,www.chess.com",
+        )
+        val argv = arguments(settings, OfficialAetherCore.Carrier.HTTP3)
+        assertEquals("turbo", valueAfter(argv, "--scan"))
+        assertEquals("v6", valueAfter(argv, "--ip"))
+        // A manual SNI list is passed exactly as chosen.
+        assertEquals("example.com,www.chess.com", valueAfter(argv, "--masque-sni"))
+        assertEquals("auto", valueAfter(argv, "--opener"))
+
+        // Scan modes pass through; an unknown stored value lands on balanced.
+        for (mode in listOf("turbo", "balanced", "thorough")) {
+            val scanned = arguments(
+                PowEngineSettings(carrierChoice = "auto", scanMode = mode),
+                OfficialAetherCore.Carrier.HTTP3,
+            )
+            assertEquals(mode, mode, valueAfter(scanned, "--scan"))
+        }
+        val unknown = arguments(
+            PowEngineSettings(carrierChoice = "auto", scanMode = "nope"),
+            OfficialAetherCore.Carrier.HTTP3,
+        )
+        assertEquals("balanced", valueAfter(unknown, "--scan"))
+
+        // An invalid manual SNI falls back to the automatic chess-first list.
+        val badSni = arguments(
+            PowEngineSettings(carrierChoice = "auto", masqueH2Sni = "192.0.2.1"),
+            OfficialAetherCore.Carrier.HTTP3,
+        )
+        assertEquals("www.chess.com,chatgpt.com", valueAfter(badSni, "--masque-sni"))
+    }
+
+    @Test
+    fun fragmentFlagOnlyForH2WithFragmentOn() {
+        val on = PowEngineSettings(
+            carrierChoice = "masque-h2",
+            h2FragmentMode = PowEngineSettings.H2_FRAG_ON,
+        )
+        assertTrue("--fragment" in arguments(on, OfficialAetherCore.Carrier.HTTP2))
+        // Fragment shapes the H2 ClientHello only; H3 never gets the flag.
+        assertFalse("--fragment" in arguments(on, OfficialAetherCore.Carrier.HTTP3))
+        for (mode in listOf(PowEngineSettings.H2_FRAG_AUTO, PowEngineSettings.H2_FRAG_OFF)) {
+            val settings = PowEngineSettings(carrierChoice = "masque-h2", h2FragmentMode = mode)
+            assertFalse(mode, "--fragment" in arguments(settings, OfficialAetherCore.Carrier.HTTP2))
+        }
+    }
+
+    @Test
+    fun ipFamilyExplicitChoiceWinsAndAutoKeepsPlanFamily() {
+        // Manual H3 plan family is IPv4, Auto/H2 both.
+        val h3 = arguments(
+            PowEngineSettings(carrierChoice = "masque-h3"),
+            OfficialAetherCore.Carrier.HTTP3,
+        )
+        assertEquals("v4", valueAfter(h3, "--ip"))
+        val h2 = arguments(
+            PowEngineSettings(carrierChoice = "masque-h2"),
+            OfficialAetherCore.Carrier.HTTP2,
+        )
+        assertEquals("both", valueAfter(h2, "--ip"))
+        // An explicit user family always wins over the plan.
+        for (family in listOf("v4", "v6", "both")) {
+            val argv = arguments(
+                PowEngineSettings(carrierChoice = "masque-h3", masqueIpVersion = family),
+                OfficialAetherCore.Carrier.HTTP3,
+            )
+            assertEquals(family, family, valueAfter(argv, "--ip"))
+        }
+    }
+
+    @Test
+    fun noRemovedFeatureReachesTheOfficialCli() {
+        val settings = PowEngineSettings(carrierChoice = "auto", exitMode = "riseup")
+        for (carrier in OfficialAetherCore.Carrier.entries) {
+            val argv = arguments(settings, carrier)
+            val joined = argv.joinToString(" ").lowercase()
+            for (removed in listOf(
+                "wireguard", "gool", "wow", "riseup", "vpngate", "openvpn",
+                "stun", "ranking", "parallel", "h3-over-h2", "oob", "keepalive",
+            )) {
+                assertFalse("$carrier must not pass $removed: $argv", removed in joined)
+            }
+            assertEquals("masque", valueAfter(argv, "--protocol"))
+        }
+    }
+
+    @Test
+    fun removedGateExitsMigrateToPsiphonChain() {
+        for (removed in listOf("riseup", "vpngate")) {
+            val migrated = PowEngineSettings(exitMode = removed).validated()
+            assertEquals(removed, "chain", migrated.exitMode)
+            assertTrue(removed, migrated.chainPsiphon)
+        }
+    }
+
+    @Test
+    fun androidGateIsClearBelowApi29() {
+        assertEquals(29, OfficialAetherCore.MIN_SDK)
+        assertEquals("libaether.so", OfficialAetherCore.BINARY_NAME)
+        assertNull(OfficialAetherCore.sdkAvailabilityError(29))
+        assertNull(OfficialAetherCore.sdkAvailabilityError(35))
+        // Android 7-9 (API 24-28): EoW unavailable, Xray/Tor remain.
+        for (sdk in 24..28) {
+            val reason = OfficialAetherCore.sdkAvailabilityError(sdk)
+            assertTrue("sdk $sdk", reason!!.contains("Android 10"))
+            assertTrue("sdk $sdk", reason.contains("Xray or Tor"))
+            assertTrue("sdk $sdk", reason.contains("API $sdk"))
+        }
+    }
+
+    @Test
+    fun carrierLabelsAreConcise() {
+        assertEquals(
+            "MASQUE HTTP/3",
+            OfficialAetherCore.labelFor(
+                OfficialAetherCore.Protocol.MASQUE,
+                OfficialAetherCore.Carrier.HTTP3,
+            ),
+        )
+        assertEquals(
+            "MASQUE HTTP/2",
+            OfficialAetherCore.labelFor(
+                OfficialAetherCore.Protocol.MASQUE,
+                OfficialAetherCore.Carrier.HTTP2,
+            ),
+        )
+    }
+
+    @Test
+    fun logLinesMapToConciseOneLanguageSteps() {
+        assertEquals(
+            "MASQUE gateway selected 162.159.198.2:443",
+            OfficialAetherCore.stepForLogLine(
+                OfficialAetherCore.logMessage("[+] selected MASQUE gateway 162.159.198.2:443 (rtt 84ms)"),
+            )?.text,
+        )
+        assertEquals(
+            "162.159.198.2:443",
+            OfficialAetherCore.gatewayOf("selected MASQUE gateway 162.159.198.2:443 (rtt 84ms)"),
+        )
+        assertEquals(
+            "WARP exit location DE",
+            OfficialAetherCore.stepForLogLine("exit location DE accepted")?.text,
+        )
+        assertEquals(
+            "DE",
+            OfficialAetherCore.exitLocationOf("exit location de accepted"),
+        )
+        val rejected = OfficialAetherCore.stepForLogLine("exit location IR rejected")
+        assertEquals("WARP exit location IR rejected", rejected?.text)
+        assertTrue(rejected!!.failed)
+        assertEquals(
+            "Gateway scan started · balanced · 2660 candidates",
+            OfficialAetherCore.stepForLogLine(
+                "scan mode=balanced candidates=2660 ports=[443,500]",
+            )?.text,
+        )
+        assertEquals(
+            "Trying saved gateway",
+            OfficialAetherCore.stepForLogLine("quick-reconnect: trying last gateway")?.text,
+        )
+        assertEquals(
+            "Registering WARP identity",
+            OfficialAetherCore.stepForLogLine("registering new WARP identity")?.text,
+        )
+        assertEquals(
+            "WARP identity ready",
+            OfficialAetherCore.stepForLogLine("identity ready")?.text,
+        )
+        val refused = OfficialAetherCore.stepForLogLine("identity refused by server")
+        assertEquals("WARP identity refused. Requesting a new one.", refused?.text)
+        assertTrue(refused!!.failed)
+        assertEquals(
+            "WARP tunnel established",
+            OfficialAetherCore.stepForLogLine("MASQUE tunnel established")?.text,
+        )
+        assertEquals(
+            "WARP SOCKS listening",
+            OfficialAetherCore.stepForLogLine("SOCKS listening on 127.0.0.1:1820")?.text,
+        )
+        val noGateway = OfficialAetherCore.stepForLogLine("scan failed: no usable gateway")
+        assertEquals("No usable gateway found", noGateway?.text)
+        assertTrue(noGateway!!.failed)
+        // Raw detail only: no step.
+        assertNull(OfficialAetherCore.stepForLogLine("probe 162.159.198.9:443 timeout after 6s"))
+        // Header stripping keeps the machine message.
+        assertEquals(
+            "selected MASQUE gateway 162.159.198.2:443",
+            OfficialAetherCore.logMessage("[2026-12-22 INFO aether] selected MASQUE gateway 162.159.198.2:443"),
+        )
+        // Steps are canonical English only; the UI renders one language.
+        val steps = listOf(
+            "selected MASQUE gateway 162.159.198.2:443",
+            "exit location DE accepted",
+            "scan mode=turbo candidates=100",
+            "identity refused",
+            "tunnel connected",
+        ).mapNotNull { OfficialAetherCore.stepForLogLine(it)?.text }
+        assertEquals(5, steps.size)
+        assertTrue(steps.none { step -> step.any { it in '\u0600'..'\u06FF' } })
+    }
+}

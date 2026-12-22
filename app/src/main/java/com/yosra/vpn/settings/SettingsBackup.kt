@@ -20,8 +20,6 @@ import com.yosra.vpn.engine.EngineMode
 import com.yosra.vpn.engine.EngineModeChangeResult
 import com.yosra.vpn.engine.EngineModeStore
 import com.yosra.vpn.engine.canChangeEngineMode
-import com.yosra.vpn.engine.exit.ExitProvider
-import com.yosra.vpn.engine.pow.PowAdaptiveObfuscation
 import com.yosra.vpn.engine.pow.PowCoreConfig
 import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.engine.pow.PowEngineStore
@@ -173,8 +171,6 @@ object SettingsBackup {
         val pow = PowEngineStore.get(app).snapshot()
         val tor = TorEngineStore.get(app).snapshot()
         val sni = sniPrefs(app)
-        val adaptive = app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, false)
         val ai = app.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE).getBoolean(AI_ENABLED, true)
         val panels = ConnectPanelStore.get(app)
 
@@ -196,7 +192,7 @@ object SettingsBackup {
         settings.putTyped(PROFILES, "string", profiles.backupProfilesJson())
         settings.putTyped(SELECTED, "string", profiles.backupSelectedId())
         putAdvanced(settings, advanced)
-        putPow(settings, pow, adaptive)
+        putPow(settings, pow)
         putTor(settings, tor)
         settings.putTyped(SNI_URL, "string", sni.url)
         settings.putTyped(SNI_WORKERS, "int", sni.workers)
@@ -233,8 +229,6 @@ object SettingsBackup {
         val gpsNow = GpsSpoofStore.get(app).snapshot()
         val advancedNow = AdvancedSettingsStore(app).snapshot()
         val powNow = PowEngineStore.get(app).snapshot()
-        val adaptiveNow = app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, false)
         val torNow = TorEngineStore.get(app).snapshot()
         val sniNow = sniPrefs(app)
         val aiNow = app.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE).getBoolean(AI_ENABLED, true)
@@ -244,7 +238,11 @@ object SettingsBackup {
 
         val theme = bag.choice(THEME, themeNow.name, AppTheme.CLASSIC.name, AppTheme.entries.map { it.name }.toSet(), lower = false)
         val language = bag.choice(LANGUAGE, languageNow.name, DrawerLanguage.PERSIAN.name, setOf("PERSIAN", "ENGLISH"), lower = false)
-        val engine = bag.engine(ENGINE, engineNow)
+        // EoW needs Android 10+ (official Aether core): a backup naming
+        // EoW restored on Android 7-9 lands on Xray, never on a dead engine.
+        val engine = bag.engine(ENGINE, engineNow).let { chosen ->
+            if (chosen.isPow && Build.VERSION.SDK_INT < 29) EngineMode.XRAY_CF else chosen
+        }
         val guard = NetworkGuardSettings(
             killSwitch = bag.bool(KILL, guardNow.killSwitch),
             autoConnect = bag.bool(AUTO, guardNow.autoConnect),
@@ -275,24 +273,13 @@ object SettingsBackup {
         val profiles = readOptionalString(settings, PROFILES, tally)
         val selected = readOptionalString(settings, SELECTED, tally)
         val advanced = mergeAdvanced(advancedNow, bag)
-        val powMerged = mergePow(powNow, bag)
-        val adaptive = bag.bool(ADAPTIVE, adaptiveNow)
+        val pow = mergePow(powNow, bag)
         val tor = mergeTor(torNow, bag)
-        // Old backups may carry the Riseup / VPN Gate choice only in the
-        // removed Direct section: carry just that gate exit into EoW
-        // (guarded inside, so a hand-picked EoW exit is never overridden).
-        // Every other Direct field is ignored.
-        val legacyGate = readLegacyGateExit(bag)
-        val pow = if (!bag.has("${POW}riseup_country") && !bag.has("${POW}gate_country")) {
-            powMerged.withLegacyGateExit(
-                providerId = legacyGate.provider.id,
-                legacyRiseupCountry = legacyGate.riseupCountry,
-                legacyGateCountry = legacyGate.gateCountry,
-                legacyGateCacheHours = legacyGate.gateCacheHours,
-            )
-        } else {
-            powMerged
-        }
+        // Old backups may carry a removed Riseup / VPN Gate exit (in the
+        // EoW section or the removed Direct section): the EoW value is
+        // migrated to the Psiphon chain in mergePow/validated(), and the
+        // Direct gate fields are unknown keys now, counted as ignored.
+        val legacyDirect = readLegacyDirect(bag)
         val sniUrl = bag.text(SNI_URL, sniNow.url) { raw ->
             val clean = raw.trim()
             clean.takeIf { it.length in 1..SniMakerController.MAX_URL_CHARS }
@@ -325,7 +312,7 @@ object SettingsBackup {
         val routing = mergeRouting(context, routingNow, split, tally)
         val iran = when {
             settings.has(IRAN) -> guard.iranDirect
-            settings.has("${LEGACY_DIRECT}iranDirect") -> legacyGate.iranDirect
+            settings.has("${LEGACY_DIRECT}iranDirect") -> legacyDirect.iranDirect
             settings.has("${ADV}iranDirect") -> advanced.iranDirect
             else -> guardNow.iranDirect
         }
@@ -340,7 +327,6 @@ object SettingsBackup {
             selectedId = selected,
             advanced = advanced.copy(iranDirect = iran),
             pow = pow,
-            adaptive = adaptive,
             tor = tor,
             sniUrl = sniUrl,
             sniWorkers = sniWorkers,
@@ -357,7 +343,8 @@ object SettingsBackup {
         return Planned(
             theme = AppTheme.CLASSIC,
             language = DrawerLanguage.PERSIAN,
-            engine = EngineMode.Yosra_POW,
+            // EoW is unavailable below Android 10; reset lands on Xray there.
+            engine = if (Build.VERSION.SDK_INT < 29) EngineMode.XRAY_CF else EngineMode.Yosra_POW,
             guard = NetworkGuardSettings(),
             domains = emptyList(),
             gps = false,
@@ -365,7 +352,6 @@ object SettingsBackup {
             selectedId = com.yosra.vpn.profiles.ProxyProfile.AUTO_ID,
             advanced = AdvancedSettingsData.DEFAULT,
             pow = PowEngineSettings.DEFAULT,
-            adaptive = false,
             tor = TorEngineSettings.DEFAULT,
             sniUrl = sni.DEFAULT_SUBSCRIPTION_URL,
             sniWorkers = sni.DEFAULT_WORKERS,
@@ -398,10 +384,6 @@ object SettingsBackup {
         }
         AdvancedSettingsStore(app).save(planned.advanced)
         PowEngineStore.get(app).save(planned.pow)
-        app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, planned.adaptive)
-            .apply()
         TorEngineStore.get(app).save(planned.tor)
         NetworkGuardStore.get(app).replace(planned.guard)
         alignIran(app)
@@ -434,7 +416,6 @@ object SettingsBackup {
         val selectedId: String?,
         val advanced: AdvancedSettingsData,
         val pow: PowEngineSettings,
-        val adaptive: Boolean,
         val tor: TorEngineSettings,
         val sniUrl: String,
         val sniWorkers: Int,
@@ -457,7 +438,6 @@ object SettingsBackup {
         val selectedId: String,
         val advanced: AdvancedSettingsData,
         val pow: PowEngineSettings,
-        val adaptive: Boolean,
         val tor: TorEngineSettings,
         val sniUrl: String,
         val sniWorkers: Int,
@@ -483,8 +463,6 @@ object SettingsBackup {
             selectedId = profiles.backupSelectedId(),
             advanced = AdvancedSettingsStore(app).snapshot(),
             pow = PowEngineStore.get(app).snapshot(),
-            adaptive = app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, false),
             tor = TorEngineStore.get(app).snapshot(),
             sniUrl = sni.url,
             sniWorkers = sni.workers,
@@ -505,10 +483,6 @@ object SettingsBackup {
         ProfileStore(app).restoreProfilePrefs(snap.profilesJson, snap.selectedId)
         AdvancedSettingsStore(app).save(snap.advanced)
         PowEngineStore.get(app).save(snap.pow)
-        app.getSharedPreferences(POW_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(PowAdaptiveObfuscation.KEY_ADAPTIVE, snap.adaptive)
-            .apply()
         TorEngineStore.get(app).save(snap.tor)
         NetworkGuardStore.get(app).replace(snap.guard)
         alignIran(app)
@@ -839,13 +813,12 @@ object SettingsBackup {
             // Old backups have no carrier_choice: blank re-derives it from link_recipe.
             carrierChoice = bag.choice("${p}carrier_choice", "", "", PowCoreConfig.CARRIER_CHOICES),
             chainPsiphon = current.chainPsiphon,
-            exitMode = bag.choice("${p}exit_mode", current.exitMode, d.exitMode, PowEngineSettings.EXIT_MODES),
-            riseupCountry = bag.country("${p}riseup_country", current.riseupCountry, PowRegions::normalize),
-            gateCountry = bag.country("${p}gate_country", current.gateCountry, PowRegions::normalize),
-            gateCacheHours = bag.num("${p}gate_cache_hours", current.gateCacheHours, d.gateCacheHours) {
-                it in PowEngineSettings.GATE_CACHE_CHOICES
-            },
-            keyFetch = bag.choice("${p}key_fetch", current.keyFetch, d.keyFetch, PowCoreConfig.KEY_FETCHES),
+            // Removed Riseup/VPN Gate values are accepted here and
+            // migrated to the Psiphon chain by validated().
+            exitMode = bag.choice(
+                "${p}exit_mode", current.exitMode, d.exitMode,
+                PowEngineSettings.EXIT_MODES + setOf("riseup", "vpngate"),
+            ),
             psiphonTunnelPool = bag.bool("${p}psiphon_tunnel_pool", current.psiphonTunnelPool),
             quicTuned = bag.bool("${p}quic_tuned", current.quicTuned),
             logcatMirror = bag.bool("${p}adv_logcat_mirror", current.logcatMirror),
@@ -858,27 +831,8 @@ object SettingsBackup {
             masqueH2Sni = bag.text("${p}adv_masque_h2_sni", current.masqueH2Sni) { raw ->
                 PowEngineSettings.normalizeMasqueH2Sni(raw)
             } ?: d.masqueH2Sni,
-            masqueDataCheck = bag.bool("${p}adv_masque_data_check", current.masqueDataCheck),
-            masqueValidateSecs = bag.num("${p}adv_masque_validate_secs", current.masqueValidateSecs, d.masqueValidateSecs) {
-                it in PowEngineSettings.MASQUE_VALIDATE_CHOICES
-            },
-            h2KeepaliveSecs = bag.num("${p}adv_h2_keepalive_secs", current.h2KeepaliveSecs, d.h2KeepaliveSecs) {
-                it in PowEngineSettings.H2_KEEPALIVE_CHOICES
-            },
-            h2KeepaliveTimeoutSecs = bag.num(
-                "${p}adv_h2_keepalive_timeout_secs",
-                current.h2KeepaliveTimeoutSecs,
-                d.h2KeepaliveTimeoutSecs,
-            ) { it in PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES },
             masqueCarrierMode = bag.choice("${p}adv_masque_carrier_mode", current.masqueCarrierMode, d.masqueCarrierMode, PowEngineSettings.CARRIER_CHOICES.toSet()),
-            carrierFlipEnabled = bag.bool("${p}adv_carrier_flip", current.carrierFlipEnabled),
-            idleBridgeCheck = bag.bool("${p}adv_idle_bridge_check", current.idleBridgeCheck),
             chainExitBehindWarp = bag.bool("${p}adv_chain_exit_behind_warp", current.chainExitBehindWarp),
-            // Old backups have no key: bag.bool falls back to current, which
-            // is off unless the user already turned it on in this install.
-            masqueStunOpener = bag.bool("${p}adv_masque_stun_opener", current.masqueStunOpener),
-            gatewayThroughputRanking = bag.bool("${p}adv_gateway_throughput_ranking", current.gatewayThroughputRanking),
-            parallelMasqueCarriers = bag.bool("${p}adv_parallel_masque_carriers", current.parallelMasqueCarriers),
             tunTcpBufferKb = bag.num("${p}adv_tun_tcp_buffer_kb", current.tunTcpBufferKb, d.tunTcpBufferKb) {
                 it in PowEngineSettings.TUN_TCP_BUFFER_CHOICES_KB
             },
@@ -938,48 +892,16 @@ object SettingsBackup {
         ).validated()
     }
 
-    private data class LegacyGateExit(
-        val provider: ExitProvider,
-        val riseupCountry: String,
-        val gateCountry: String,
-        val gateCacheHours: Int,
-        val iranDirect: Boolean,
-    )
+    private data class LegacyDirect(val iranDirect: Boolean)
 
     /**
-     * Reads only the shared Riseup / VPN Gate exit (and the domestic
-     * iranDirect flag) from a pre-removal Direct backup section. All other
-     * Direct settings in an old backup are unknown keys and count ignored.
+     * Reads only the domestic iranDirect flag from a pre-removal Direct
+     * backup section. Every other Direct setting in an old backup —
+     * including its Riseup / VPN Gate exit — is an unknown key now and
+     * counts as ignored; the EoW exit itself migrates in mergePow.
      */
-    private fun readLegacyGateExit(bag: Bag): LegacyGateExit {
-        val p = LEGACY_DIRECT
-        val provider = if (bag.has("${p}exitProvider")) {
-            ExitProvider.stored(bag.choice(
-                "${p}exitProvider",
-                ExitProvider.AUTOMATIC.id,
-                ExitProvider.AUTOMATIC.id,
-                ExitProvider.entries.map { it.id }.toSet(),
-            ))
-        } else if (bag.has("${p}exitCountryCode")) {
-            ExitProvider.stored(
-                null,
-                bag.country("${p}exitCountryCode", "", PowRegions::normalize),
-            )
-        } else {
-            ExitProvider.AUTOMATIC
-        }
-        return LegacyGateExit(
-            provider = provider,
-            riseupCountry = bag.country("${p}riseupCountry", "", PowRegions::normalize),
-            gateCountry = bag.country("${p}gateCountry", "", PowRegions::normalize),
-            gateCacheHours = bag.num(
-                "${p}gateCacheHours",
-                PowEngineSettings.GATE_CACHE_DEFAULT_HOURS,
-                PowEngineSettings.GATE_CACHE_DEFAULT_HOURS,
-            ) { it in listOf(1, 6, 24) },
-            iranDirect = bag.bool("${p}iranDirect", false),
-        )
-    }
+    private fun readLegacyDirect(bag: Bag): LegacyDirect =
+        LegacyDirect(iranDirect = bag.bool("${LEGACY_DIRECT}iranDirect", false))
 
     private fun putAdvanced(settings: JSONObject, value: AdvancedSettingsData) {
         val p = ADV
@@ -1036,23 +958,18 @@ object SettingsBackup {
         settings.putTyped("${p}prewarm", "bool", value.prewarm)
     }
 
-    private fun putPow(settings: JSONObject, value: PowEngineSettings, adaptive: Boolean) {
+    private fun putPow(settings: JSONObject, value: PowEngineSettings) {
         val p = POW
         settings.putTyped("${p}exit_country", "string", value.exitCountryCode)
         settings.putTyped("${p}outer_transport", "string", value.outerTransport)
         settings.putTyped("${p}obfuscation_profile", "string", value.obfuscationProfile)
         settings.putTyped("${p}h2_fragmentation", "bool", value.h2Fragmentation)
-        settings.putTyped("${p}h2_fragment_adaptive", "bool", adaptive)
         settings.putTyped("${p}scan_mode", "string", value.scanMode)
         settings.putTyped("${p}optimized_mode", "bool", value.optimizedMode)
         settings.putTyped("${p}link_recipe", "string", value.linkRecipe)
         settings.putTyped("${p}carrier_choice", "string", value.carrierChoice)
         settings.putTyped("${p}chain_psiphon", "bool", value.chainPsiphon)
         settings.putTyped("${p}exit_mode", "string", value.exitMode)
-        settings.putTyped("${p}riseup_country", "string", value.riseupCountry)
-        settings.putTyped("${p}gate_country", "string", value.gateCountry)
-        settings.putTyped("${p}gate_cache_hours", "int", value.gateCacheHours)
-        settings.putTyped("${p}key_fetch", "string", value.keyFetch)
         settings.putTyped("${p}psiphon_tunnel_pool", "bool", value.psiphonTunnelPool)
         settings.putTyped("${p}quic_tuned", "bool", value.quicTuned)
         settings.putTyped("${p}adv_logcat_mirror", "bool", value.logcatMirror)
@@ -1063,17 +980,8 @@ object SettingsBackup {
         settings.putTyped("${p}adv_h2_fingerprint", "string", value.h2Fingerprint)
         settings.putTyped("${p}adv_masque_ip_version", "string", value.masqueIpVersion)
         settings.putTyped("${p}adv_masque_h2_sni", "string", value.masqueH2Sni)
-        settings.putTyped("${p}adv_masque_data_check", "bool", value.masqueDataCheck)
-        settings.putTyped("${p}adv_masque_validate_secs", "int", value.masqueValidateSecs)
-        settings.putTyped("${p}adv_h2_keepalive_secs", "int", value.h2KeepaliveSecs)
-        settings.putTyped("${p}adv_h2_keepalive_timeout_secs", "int", value.h2KeepaliveTimeoutSecs)
         settings.putTyped("${p}adv_masque_carrier_mode", "string", value.masqueCarrierMode)
-        settings.putTyped("${p}adv_carrier_flip", "bool", value.carrierFlipEnabled)
-        settings.putTyped("${p}adv_idle_bridge_check", "bool", value.idleBridgeCheck)
         settings.putTyped("${p}adv_chain_exit_behind_warp", "bool", value.chainExitBehindWarp)
-        settings.putTyped("${p}adv_masque_stun_opener", "bool", value.masqueStunOpener)
-        settings.putTyped("${p}adv_gateway_throughput_ranking", "bool", value.gatewayThroughputRanking)
-        settings.putTyped("${p}adv_parallel_masque_carriers", "bool", value.parallelMasqueCarriers)
         settings.putTyped("${p}adv_tun_tcp_buffer_kb", "int", value.tunTcpBufferKb)
         settings.putTyped("${p}psiphon_connection_strategy", "string", value.psiphonStrategy)
         settings.putTyped("${p}psiphon_fallback", "bool", value.psiphonFallback)
@@ -1161,7 +1069,6 @@ object SettingsBackup {
     private const val GPS = "gps_spoof_v1/enabled"
     private const val PROFILES = "yosra_proxy_profiles_v2/profiles"
     private const val SELECTED = "yosra_proxy_profiles_v2/selected"
-    private const val ADAPTIVE = "yosra_pow_engine_v1/h2_fragment_adaptive"
     private const val SNI_URL = "sni_config_maker/subscription_url"
     private const val SNI_WORKERS = "sni_config_maker/test_workers"
     private const val SNI_TIMEOUT = "sni_config_maker/test_timeout_ms"
@@ -1171,7 +1078,7 @@ object SettingsBackup {
 
     private val KNOWN = setOf(
         THEME, LANGUAGE, ENGINE, KILL, AUTO, LAN, LAN_MODE, LAN_PORT, DNS, WEBRTC, QUIC, IPV6, IRAN, DOMAINS, GPS,
-        PROFILES, SELECTED, ADAPTIVE, SNI_URL, SNI_WORKERS, SNI_TIMEOUT, AI, PANEL_STATUS, PANEL_STEPS,
+        PROFILES, SELECTED, SNI_URL, SNI_WORKERS, SNI_TIMEOUT, AI, PANEL_STATUS, PANEL_STEPS,
         "${ADV}connectionMode", "${ADV}primaryAddress", "${ADV}primaryPort", "${ADV}primaryMaxSplit",
         "${ADV}irancellAddress", "${ADV}irancellPort", "${ADV}irancellMaxSplit",
         "${ADV}fallbackAddress", "${ADV}fallbackPort", "${ADV}fallbackMaxSplit",
@@ -1188,19 +1095,21 @@ object SettingsBackup {
         "${ADV}tunAddress", "${ADV}nativeDns", "${ADV}dnsResolverUrl", "${ADV}tunRoute",
         "${ADV}dnsServeStale", "${ADV}tcpFastOpen", "${ADV}bigBuffers", "${ADV}prewarm",
         "${POW}exit_country", "${POW}outer_transport", "${POW}obfuscation_profile",
-        "${POW}link_recipe", "${POW}carrier_choice", "${POW}saved_ips_only",
-        "${POW}chain_psiphon", "${POW}exit_mode", "${POW}riseup_country",
-        "${POW}gate_country", "${POW}gate_cache_hours", "${POW}adv_chain_exit_behind_warp",
-        "${POW}adv_masque_stun_opener", "${POW}adv_tun_tcp_buffer_kb",
+        // Keys of removed features (Riseup/VPN Gate, key fetch,
+        // data-check/keepalive, flip/idle, STUN, ranking, parallel
+        // carriers) are deliberately absent: in an old backup they are
+        // unknown keys, counted as ignored and never applied. Removed
+        // values of surviving keys (exit_mode, carrier_choice,
+        // link_recipe) still migrate in mergePow/validated().
+        "${POW}link_recipe", "${POW}carrier_choice",
+        "${POW}chain_psiphon", "${POW}exit_mode",
+        "${POW}adv_chain_exit_behind_warp", "${POW}adv_tun_tcp_buffer_kb",
         "${POW}h2_fragmentation", "${POW}scan_mode", "${POW}optimized_mode",
-        "${POW}key_fetch", "${POW}psiphon_tunnel_pool", "${POW}quic_tuned",
+        "${POW}psiphon_tunnel_pool", "${POW}quic_tuned",
         "${POW}adv_logcat_mirror", "${POW}adv_h2_obfuscation", "${POW}adv_tun_mtu",
         "${POW}adv_h2_fragment_mode", "${POW}socket_protect_enabled",
         "${POW}adv_h2_fingerprint", "${POW}adv_masque_ip_version",
-        "${POW}adv_masque_h2_sni", "${POW}adv_masque_data_check",
-        "${POW}adv_masque_validate_secs", "${POW}adv_h2_keepalive_secs",
-        "${POW}adv_h2_keepalive_timeout_secs", "${POW}adv_masque_carrier_mode",
-        "${POW}adv_carrier_flip", "${POW}adv_idle_bridge_check",
+        "${POW}adv_masque_h2_sni", "${POW}adv_masque_carrier_mode",
         "${POW}psiphon_connection_strategy", "${POW}psiphon_fallback",
         "${TOR}bridge_lines", "${TOR}socks_port", "${TOR}control_port", "${TOR}fragment_mode",
         "${TOR}fragment_packet", "${TOR}fragment_length", "${TOR}fragment_delay",
@@ -1209,8 +1118,6 @@ object SettingsBackup {
         "${TOR}bridge_refresh", "${TOR}bridge_refresh_url", "${TOR}logcat_mirror",
         "${TOR}dual_guards", "${TOR}throughput_scoring", "${TOR}big_buffers", "${TOR}fast_relays",
         "${TOR}multi_circuit", "${TOR}slow_circuit_swap", "${TOR}tun_mtu",
-        "${LEGACY_DIRECT}exitCountryCode", "${LEGACY_DIRECT}exitProvider",
-        "${LEGACY_DIRECT}riseupCountry", "${LEGACY_DIRECT}gateCountry",
-        "${LEGACY_DIRECT}gateCacheHours", "${LEGACY_DIRECT}iranDirect",
+        "${LEGACY_DIRECT}iranDirect",
     )
 }

@@ -26,11 +26,7 @@ val releaseSigningAvailable = signingPropertiesFile.isFile &&
     signingProperties.getProperty("storeFile").orEmpty().isNotBlank()
 
 val gpsMockTest = providers.gradleProperty("yosraGpsMockTest").orNull == "true"
-val powDiagnosticLibs = providers.gradleProperty("yosraPowDiagnosticLibs").orNull?.let { rootProject.file(it) }
-if (powDiagnosticLibs != null) {
-    check(!gpsMockTest && powDiagnosticLibs.resolve("arm64-v8a/libyosra.so").isFile)
-    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("pow-masque-diagnostic/app"))
-} else if (gpsMockTest) {
+if (gpsMockTest) {
     layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("gps-mock-test/app"))
 }
 
@@ -51,9 +47,6 @@ android {
         buildConfigField("boolean", "GPS_MOCK_TEST", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        if (powDiagnosticLibs != null) {
-            externalNativeBuild.cmake.arguments += "-DYosra_JNI_LIBS=${powDiagnosticLibs.invariantSeparatorsPath}"
-        }
     }
 
     signingConfigs {
@@ -115,17 +108,6 @@ android {
     }
 
     sourceSets.getByName("debug").java.srcDir("src/renderBenchmark/java")
-    if (powDiagnosticLibs != null) {
-        buildTypes.configureEach {
-            ndk.abiFilters.clear()
-            ndk.abiFilters += "arm64-v8a"
-        }
-        sourceSets.getByName("main").jniLibs.setSrcDirs(listOf(powDiagnosticLibs))
-        sourceSets.getByName("release") {
-            java.srcDir("src/powDiagnostic/java")
-            manifest.srcFile("src/powDiagnostic/AndroidManifest.xml")
-        }
-    }
     if (gpsMockTest) {
         sourceSets.getByName("debug").manifest.srcFile("src/gpsMockTest/AndroidManifest.xml")
     }
@@ -157,10 +139,10 @@ android {
 
     splits {
         abi {
-            isEnable = powDiagnosticLibs == null
+            isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-            isUniversalApk = powDiagnosticLibs == null
+            isUniversalApk = true
         }
     }
 
@@ -169,10 +151,19 @@ android {
             useLegacyPackaging = true
             // Go PT binaries are already built with -s -w; stripping them
             // again is slow and memory-heavy in CI (daemon OOM).
-            keepDebugSymbols += listOf("**/liblyrebird.so", "**/libconjure.so")
+            // libaether.so is the official unmodified Aether v2.5.0 binary
+            // (see THIRD_PARTY_NOTICES.md): it must ship byte-identical, so
+            // AGP must not strip it either. Legacy packaging above also
+            // extracts it as an executable file for the child process.
+            keepDebugSymbols += listOf("**/liblyrebird.so", "**/libconjure.so", "**/libaether.so")
             // Restored source-parts from pre-removal builds must never
-            // reintroduce the removed Direct engine libraries.
-            excludes += listOf("**/libDirect.so", "**/libdirect_jni.so", "**/libbyedpi.so")
+            // reintroduce the removed Direct engine libraries, the old
+            // in-house EoW core (libyosra, replaced by official Aether) or
+            // the OpenVPN libraries of the removed Riseup/VPN Gate exits.
+            excludes += listOf(
+                "**/libDirect.so", "**/libdirect_jni.so", "**/libbyedpi.so",
+                "**/libyosra.so", "**/libopenvpn.so", "**/libovpnexec.so",
+            )
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -367,56 +358,29 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
-val nativeCoreAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-val coreLibraries = mapOf("Pow" to "libyosra.so")
+// Official Aether core (unmodified v2.5.0 binary, child process).
+// CI downloads the pinned release archive per ABI, verifies its sha256
+// and installs the binary as libaether.so; see .github/workflows/build.yml
+// and THIRD_PARTY_NOTICES.md. The old in-house core is not built any more.
+val officialAetherAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val nativeNoticeAssets = layout.buildDirectory.dir("generated/nativeCoreNotices/assets")
 val copyNativeCoreNotices = tasks.register<Sync>("copyNativeCoreNotices") {
     from(rootProject.file("THIRD_PARTY_NOTICES.md"))
-    from(rootProject.file("core/aether/LICENSE")) { rename { "AGPL-3.0.txt" } }
-    from(rootProject.file("core/aether/TRADEMARK.md")) { rename { "AETHER-TRADEMARK.md" } }
     into(nativeNoticeAssets.map { it.dir("licenses") })
 }
 android.sourceSets.getByName("main").assets.srcDir(nativeNoticeAssets)
 tasks.named("preBuild").configure { dependsOn(copyNativeCoreNotices) }
 
-for ((core, library) in coreLibraries) {
-    for (abi in nativeCoreAbis) {
-        val output = file("src/main/jniLibs/$abi/$library")
-        if (output.isFile) continue
-        val suffix = abi.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) }
-        val task = tasks.register<Exec>("buildYosra${core}Core$suffix") {
-            group = "build"
-            description = "Build the Yosra $core native core for $abi"
-            val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-            val script = rootProject.file(if (windows) "core/build-android.ps1" else "core/build-android.sh")
-            val command = if (windows) {
-                listOf("powershell.exe", "-ExecutionPolicy", "Bypass", "-File", script.absolutePath)
-            } else {
-                listOf("bash", script.absolutePath)
-            }
-            commandLine(command + listOf("-Abi", abi, "-Core", core))
-            environment("ANDROID_HOME", android.sdkDirectory.absolutePath)
-            inputs.dir(rootProject.file("core/aether/src"))
-            inputs.files(rootProject.file("core/aether/Cargo.toml"), rootProject.file("core/aether/Cargo.lock"), script)
-            outputs.file(output)
-        }
-        tasks.named("preBuild").configure { dependsOn(task) }
-    }
-}
-
 tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     doLast {
-        for ((core, library) in coreLibraries) {
-            for (abi in nativeCoreAbis) {
-                val binary = file("src/main/jniLibs/$abi/$library")
-                val contents = if (binary.isFile) binary.readText(Charsets.ISO_8859_1) else ""
-                val correctCore = contents.contains("aether_start_json") &&
-                    contents.contains("masque_data_check") &&
-                    contents.contains("aether_gate_stack") &&
-                    !contents.contains("direct_start") &&
-                    !contents.contains("Direct IP sweep ")
-                check(correctCore) {
-                    "Rebuild $library for $abi with core/build-android.ps1 -Abi $abi -Core $core."
+        for (abi in officialAetherAbis) {
+            val binary = file("src/main/jniLibs/$abi/libaether.so")
+            check(binary.isFile && binary.length() > 1_000_000L) {
+                "Official Aether libaether.so missing for $abi; CI fetches the pinned v2.5.0 archive."
+            }
+            for (removed in listOf("libyosra.so", "libopenvpn.so", "libovpnexec.so", "libDirect.so")) {
+                check(!file("src/main/jniLibs/$abi/$removed").isFile) {
+                    "$removed must not ship after the official-core migration ($abi)."
                 }
             }
         }

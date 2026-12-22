@@ -65,9 +65,9 @@ class HomeLocalizationTest {
 
     @Test
     fun homeLtrLocalizesPersianSentenceInsteadOfForcingLtr() {
-        val mixed = homeLtr("خروجی RiseupVPN تأیید شد")
+        val mixed = homeLtr("خروجی Psiphon تأیید شد")
         assertFalse(mixed.startsWith("\u2068"))
-        assertTrue(mixed.contains("\u2068RiseupVPN\u2069"))
+        assertTrue(mixed.contains("\u2068Psiphon\u2069"))
         assertEquals("\u2068127.0.0.1:1820\u2069", homeLtr("127.0.0.1:1820"))
     }
 

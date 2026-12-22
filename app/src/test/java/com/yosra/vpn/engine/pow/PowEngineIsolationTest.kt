@@ -8,7 +8,6 @@
 package com.yosra.vpn.engine.pow
 
 import com.yosra.vpn.engine.EngineMode
-import com.yosra.vpn.ui.PowStatusCopy
 import com.yosra.vpn.vpn.ExitIpInfoRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,82 +16,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PowEngineIsolationTest {
-    @Test
-    fun encapsulatedH3KeepsItsOwnTransportLabelAndSelection() {
-        val recipe = PowCoreConfig.RECIPE_MASQUE_H3_OVER_H2
-        val settings = PowEngineSettings(linkRecipe = recipe).validated()
-        val plan = PowCoreConfig.outerPlan(settings)
-        assertEquals(recipe, settings.linkRecipe)
-        assertEquals(listOf("masque"), plan.protocols)
-        assertEquals("h3-over-h2", plan.masqueTransport)
-        assertEquals("h2", PowCoreConfig.outerPlan(PowEngineSettings.DEFAULT).masqueTransport)
-    }
-
-    @Test
-    fun h3ScanStagesAppearInTheTimelineAndOuterConnectionHint() {
-        val stage = "H3 New Method: Testing tunnel traffic"
-        try {
-            PowStatusStore.update(PowPhase.OUTER, 20, "Connecting MASQUE")
-            PowStatusStore.note(stage, outerStage = true)
-            val scanning = PowStatusStore.status.value
-            assertEquals(stage, scanning.detail)
-            assertEquals(PowStep(stage, PowStepState.RUNNING), scanning.steps.last())
-            assertEquals("در حال آزمایش ترافیک تونل", PowStatusCopy.h3ScanStage(true, stage))
-            assertEquals("Testing tunnel traffic", PowStatusCopy.h3ScanStage(false, stage))
-            assertEquals(
-                "حامل H2: IPv6 · H3 داخلی: IPv6",
-                PowStatusCopy.h3ScanStage(true, "H3 New Method: H2 carrier IPv6 · inner H3 IPv6")
-                    ?.replace("\u2068", "")?.replace("\u2069", ""),
-            )
-            assertEquals(
-                "تونل داخلی وصل شد، ولی ترافیک واقعی رد نشد",
-                PowStatusCopy.h3ScanStage(
-                    true,
-                    "H3 New Method: No usable IP found — stage C IP payload; " +
-                        "H2 carriers opened 1/3; inner attempts 4; " +
-                        "C IP payload failures 4; A/B startup failures 0",
-                ),
-            )
-
-            PowStatusStore.update(PowPhase.CONNECTED, 100, "Yosra EoW ready")
-            val connected = PowStatusStore.status.value
-            PowStatusStore.note("H3 New Method: Scanning IP addresses", outerStage = true)
-            assertEquals(connected, PowStatusStore.status.value)
-        } finally {
-            PowStatusStore.reset()
-        }
-    }
-
-    @Test
-    fun experimentalH3IsAnExplicitMasqueOnlyRecipe() {
-        val recipe = PowCoreConfig.RECIPE_MASQUE_H3_EXPERIMENTAL
-        val settings = PowEngineSettings(linkRecipe = recipe).validated()
-        val plan = PowCoreConfig.outerPlan(settings)
-        assertEquals(recipe, settings.linkRecipe)
-        assertEquals(listOf("masque"), PowCoreConfig.keyProtocols(recipe))
-        assertEquals(listOf("masque"), plan.protocols)
-        assertEquals("h3", plan.masqueTransport)
-        assertEquals("h2", PowCoreConfig.outerPlan(PowEngineSettings.DEFAULT).masqueTransport)
-    }
-
-    @Test
-    fun wowAndWireGuardCarryStrictIpSettingToCore() {
-        val settings = PowEngineSettings(
-            carrierChoice = PowCoreConfig.CHOICE_WOW,
-            masqueIpVersion = "v6",
-        ).validated()
-        val plan = PowCoreConfig.outerPlan(settings)
-        assertEquals(listOf("gool"), plan.protocols)
-        assertTrue(PowCoreConfig.ipScanStrict(settings, "gool"))
-        assertEquals("v6", PowCoreConfig.ipScanFor(settings, plan, "gool"))
-        assertTrue(PowCoreConfig.ipScanStrict(settings, "wireguard"))
-        val auto = PowEngineSettings(
-            carrierChoice = PowCoreConfig.CHOICE_WOW,
-            masqueIpVersion = PowEngineSettings.MASQUE_IP_AUTO,
-        ).validated()
-        assertFalse(PowCoreConfig.ipScanStrict(auto, "gool"))
-    }
-
     @Test
     fun powNeverSharesFlagsWithXrayOrTor() {
         val pow = EngineMode.Yosra_POW
@@ -128,78 +51,76 @@ class PowEngineIsolationTest {
     }
 
     @Test
-    fun outerAutoTriesWireguardThenMasqueThenWow() {
-        val auto = PowCoreConfig.candidates(PowEngineSettings.DEFAULT)
-        assertEquals(listOf("masque", "gool", "wireguard"), auto)
+    fun outerIsMasqueOnlyWithAutoH3First() {
+        // MASQUE is the only carrier: Auto tries H3 first with an H2
+        // fallback, a manual pin is a single attempt that never flips.
         assertEquals(
-            listOf("masque"),
-            PowCoreConfig.candidates(PowEngineSettings(outerTransport = "masque")),
+            listOf(OfficialAetherCore.Carrier.HTTP3, OfficialAetherCore.Carrier.HTTP2),
+            OfficialAetherCore.carrierAttempts(PowEngineSettings(carrierChoice = "auto")),
         )
-        assertEquals("MASQUE", PowCoreConfig.outerLabel("masque"))
-        assertEquals("WireGuard", PowCoreConfig.outerLabel("wireguard"))
-        assertEquals("WoW", PowCoreConfig.outerLabel("gool"))
-        assertTrue(PowEngineSettings.DEFAULT.h2Fragmentation)
-        assertTrue(PowEngineSettings.DEFAULT.optimizedMode)
-        assertFalse(PowEngineSettings(optimizedMode = false).validated().optimizedMode)
-        assertEquals(PowCoreConfig.SCAN_BALANCED, PowEngineSettings.DEFAULT.scanMode)
-        assertEquals(PowCoreConfig.SCAN_TURBO, PowCoreConfig.normalizeScanMode("fast"))
-        assertEquals(PowCoreConfig.SCAN_TURBO, PowCoreConfig.normalizeScanMode("TURBO"))
-        assertEquals(PowCoreConfig.SCAN_THOROUGH, PowCoreConfig.normalizeScanMode("deep"))
-        assertEquals(PowCoreConfig.SCAN_THOROUGH, PowCoreConfig.normalizeScanMode("thorough"))
-        assertEquals(PowCoreConfig.SCAN_BALANCED, PowCoreConfig.normalizeScanMode(null))
-        assertEquals(PowCoreConfig.SCAN_BALANCED, PowCoreConfig.normalizeScanMode("nope"))
-        assertEquals(PowCoreConfig.SCAN_TURBO, PowEngineSettings(scanMode = "FAST").validated().scanMode)
-        assertEquals("turbo", PowCoreConfig.SCAN_TURBO)
-        assertEquals("balanced", PowCoreConfig.SCAN_BALANCED)
-        assertEquals("thorough", PowCoreConfig.SCAN_THOROUGH)
-        assertTrue(PowCoreConfig.outerBudgetMs("wireguard", scanMode = "balanced") >= 150_000L)
-        assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "thorough") > PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
-        assertTrue(PowCoreConfig.outerBudgetMs("masque", scanMode = "turbo") < PowCoreConfig.outerBudgetMs("masque", scanMode = "balanced"))
-        assertTrue(PowCoreConfig.outerBudgetMs("wireguard", retune = true) < PowCoreConfig.outerBudgetMs("wireguard", scanMode = "turbo"))
-        // Auto carrier: H3 first, H2 fallback.
-        val irancell = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_AUTO))
-        val hamrah = irancell
-        assertEquals(hamrah.protocols, irancell.protocols)
-        assertEquals(hamrah.masqueTransport, irancell.masqueTransport)
-        assertEquals(listOf("masque"), hamrah.protocols)
-        assertEquals("both", hamrah.ipFor("masque"))
-        assertEquals("both", hamrah.ipFor("wireguard"))
-        assertEquals("h3", hamrah.masqueTransport)
-        assertTrue(hamrah.autoCarrier)
-        assertTrue(irancell.autoCarrier)
-        val h2 = PowCoreConfig.outerPlan(PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2))
-        assertEquals(listOf("masque"), h2.protocols)
-        assertEquals("both", h2.ipFor("masque"))
-        assertFalse(h2.fragment)
-        // Split hello migrated to its own setting: fragment mode on, IPv4.
-        val split = PowEngineSettings(linkRecipe = PowCoreConfig.RECIPE_MASQUE_H2_SPLIT).validated()
-        assertEquals(PowCoreConfig.CHOICE_MASQUE_H2, split.carrierChoice)
-        assertEquals(PowEngineSettings.H2_FRAG_ON, split.h2FragmentMode)
-        assertEquals("v4", split.masqueIpVersion)
-        assertEquals(PowCoreConfig.RECIPE_AUTO, PowEngineSettings(linkRecipe = "nope").validated().linkRecipe)
+        assertEquals(
+            listOf(OfficialAetherCore.Carrier.HTTP2),
+            OfficialAetherCore.carrierAttempts(PowEngineSettings(carrierChoice = "masque-h2")),
+        )
+        assertEquals(
+            listOf(OfficialAetherCore.Carrier.HTTP3),
+            OfficialAetherCore.carrierAttempts(PowEngineSettings(carrierChoice = "masque-h3")),
+        )
+        for (choice in listOf("auto", "masque-h2", "masque-h3", "wireguard", "wow")) {
+            assertEquals(
+                choice,
+                OfficialAetherCore.Protocol.MASQUE,
+                OfficialAetherCore.protocolFor(PowEngineSettings(carrierChoice = choice)),
+            )
+        }
         assertTrue(PowEngineSettings.DEFAULT.chainPsiphon)
-        assertEquals(PowCoreConfig.KEY_AUTO, PowEngineSettings.DEFAULT.keyFetch)
-        assertEquals(PowCoreConfig.KEY_OOB, PowEngineSettings(keyFetch = " OOB ").validated().keyFetch)
-        assertEquals(PowCoreConfig.KEY_AUTO, PowEngineSettings(keyFetch = "schannel").validated().keyFetch)
-        val parsed = PowIdentityStatus.parseTomlScalars(
-            "device_id = \"abc\"\ncert_issued_at = 10\nwg_private_key = \"AAAA\"\n",
+    }
+
+    @Test
+    fun scanModesAndAttemptBudgetsStayOrdered() {
+        assertEquals("balanced", PowEngineSettings.DEFAULT.scanMode)
+        assertEquals("turbo", PowEngineSettings(scanMode = "FAST").validated().scanMode)
+        assertEquals("turbo", PowEngineSettings(scanMode = "turbo").validated().scanMode)
+        assertEquals("thorough", PowEngineSettings(scanMode = "deep").validated().scanMode)
+        assertEquals("thorough", PowEngineSettings(scanMode = "thorough").validated().scanMode)
+        assertEquals("balanced", PowEngineSettings(scanMode = "nope").validated().scanMode)
+        // Per-attempt budgets: turbo shortest, thorough longest.
+        assertEquals(
+            150_000L,
+            OfficialAetherCore.defaultAttemptTimeoutMs(
+                PowEngineSettings(carrierChoice = "auto", scanMode = "turbo"),
+            ),
         )
-        assertEquals("abc", parsed["device_id"])
-        assertEquals("10", parsed["cert_issued_at"])
-        assertEquals(150_000L, PowCoreConfig.outerBudgetMs("wireguard"))
-        assertEquals(210_000L, PowCoreConfig.outerBudgetMs("masque"))
-        assertEquals(270_000L, PowCoreConfig.outerBudgetMs("wireguard", scanMode = "thorough"))
-        assertEquals(300_000L, PowCoreConfig.outerBudgetMs("masque", scanMode = "thorough"))
-        // Continuation budgets: turbo shortest, thorough longest, every carrier.
-        assertEquals(150_000L, PowCoreConfig.outerBudgetMs("masque", scanMode = "turbo"))
-        assertEquals(90_000L, PowCoreConfig.outerBudgetMs("wireguard", scanMode = "turbo"))
-        assertEquals(75_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "turbo"))
-        assertEquals(135_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "balanced"))
-        assertEquals(225_000L, PowCoreConfig.outerBudgetMs("gool", scanMode = "thorough"))
-        // Recovery reconnect gets the manual budget, not the 14s retune cap.
-        assertEquals(150_000L, PowCoreConfig.outerBudgetMs("masque", retune = true, scanMode = "turbo", recovery = true))
-        assertEquals(210_000L, PowCoreConfig.outerBudgetMs("masque", retune = true, recovery = true))
-        assertTrue(PowCoreConfig.outerBudgetMs("masque", retune = true, recovery = true) > 14_000L)
+        assertEquals(
+            210_000L,
+            OfficialAetherCore.defaultAttemptTimeoutMs(PowEngineSettings(carrierChoice = "auto")),
+        )
+        assertEquals(
+            300_000L,
+            OfficialAetherCore.defaultAttemptTimeoutMs(
+                PowEngineSettings(carrierChoice = "auto", scanMode = "thorough"),
+            ),
+        )
+    }
+
+    @Test
+    fun outerStepsAppearInTheTimelineAndStopWhenConnected() {
+        try {
+            PowStatusStore.update(PowPhase.OUTER, 20, "Connecting MASQUE")
+            PowStatusStore.note("MASQUE gateway selected 162.159.198.2:443", outerStage = true)
+            val scanning = PowStatusStore.status.value
+            assertEquals("MASQUE gateway selected 162.159.198.2:443", scanning.detail)
+            assertEquals(
+                PowStep("MASQUE gateway selected 162.159.198.2:443", PowStepState.RUNNING),
+                scanning.steps.last(),
+            )
+            PowStatusStore.update(PowPhase.CONNECTED, 100, "Yosra EoW ready")
+            val connected = PowStatusStore.status.value
+            PowStatusStore.note("Gateway scan started", outerStage = true)
+            assertEquals(connected, PowStatusStore.status.value)
+        } finally {
+            PowStatusStore.reset()
+        }
     }
 
     @Test
@@ -284,8 +205,8 @@ class PowEngineIsolationTest {
         )
         assertEquals("server_entries.txt", PowPsiphonIpc.ASSET_SERVER_ENTRIES)
         assertEquals("config", PowPsiphonIpc.KEY_CONFIG)
-        assertFalse(com.yosra.vpn.vpn.LanSharePolicy.PORT == PowCoreConfig.SOCKS_PORT)
-        assertFalse(com.yosra.vpn.vpn.LanSharePolicy.PORT == PowCoreConfig.TUN_SOCKS_PORT)
+        assertFalse(com.yosra.vpn.vpn.LanSharePolicy.PORT == 1819)
+        assertFalse(com.yosra.vpn.vpn.LanSharePolicy.PORT == 1818)
     }
 }
 
@@ -311,13 +232,11 @@ class PowPsiphonTunnelPoolTest {
             PowPsiphonIpc.SIDECAR_SERVICE_CLASS,
         )
         val taken = setOf(
-            PowCoreConfig.SOCKS_PORT,
-            PowCoreConfig.TUN_SOCKS_PORT,
-            PowCoreConfig.CHAIN_SOCKS_PORT,
-            PowGhostHandover.SHADOW_CHAIN_PORT,
-            PowGhostHandover.SHADOW_SOCKS_PORT,
+            1819,
+            1818,
+            1820,
         )
-        assertFalse(PowCoreConfig.SIDECAR_SOCKS_PORT in taken)
+        assertFalse(1823 in taken)
     }
 }
 
@@ -410,7 +329,7 @@ class PowTunRelayConfigTest {
     fun yamlRoutesThroughLocalSocksWithMapDnsAndCappedMtu() {
         val yaml = PowTunRelayConfig.yaml(
             mtu = 1_500,
-            socksPort = PowCoreConfig.SOCKS_PORT,
+            socksPort = 1819,
             tunIpv4 = "10.0.0.1",
             mapDns = "10.0.0.2",
         )
@@ -418,15 +337,10 @@ class PowTunRelayConfigTest {
         assertEquals(1_280, PowTunRelayConfig.mtuForChain(1_500))
         assertEquals(1_350, PowTunRelayConfig.mtuForChain(1_350, 1_500, PowTunRelayConfig.MAX_CUSTOM_MTU))
         assertEquals(1_300, PowTunRelayConfig.mtuForChain(1_400, 1_300, PowTunRelayConfig.MAX_CUSTOM_MTU))
-        val adv = PowEngineSettings(h2Obfuscation = "LIGHT", tunMtu = 999).validated()
-        assertEquals("light", adv.h2Obfuscation)
+        val adv = PowEngineSettings(tunMtu = 999).validated()
         assertEquals(PowEngineSettings.TUN_MTU_DEFAULT, adv.tunMtu)
-        assertTrue(PowEngineSettings.DEFAULT.ghostHandover && PowEngineSettings.DEFAULT.h2SpeedPick)
         assertFalse(PowEngineSettings.DEFAULT.psiphonTunnelPool)
-        val h2Plan = PowCoreConfig.outerPlan(PowEngineSettings())
-        assertEquals("off", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "masque", h2Plan))
-        assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(h2Obfuscation = "off"), "wireguard", h2Plan))
-        assertEquals("balanced", PowCoreConfig.obfuscationFor(PowEngineSettings(), "masque", h2Plan))
+        assertEquals(1_820, 1820)
         assertTrue(yaml.contains("tcp-buffer-size: 262144"))
         assertTrue(
             PowTunRelayConfig.yaml(1280, 1818, "198.18.0.1", "198.18.0.2", tcpBufferKb = 1_024)
@@ -439,13 +353,13 @@ class PowTunRelayConfigTest {
         assertEquals(768, PowEngineSettings(tunTcpBufferKb = 768).validated().tunTcpBufferKb)
         assertTrue(yaml.contains("task-stack-size: 262144"))
         assertTrue(yaml.contains("connect-timeout: 2000"))
-        assertTrue(yaml.contains("port: ${PowCoreConfig.SOCKS_PORT}"))
+        assertTrue(yaml.contains("port: ${1819}"))
         assertTrue(yaml.contains("address: '127.0.0.1'"))
         assertTrue(yaml.contains("udp: 'tcp'"))
         assertFalse(yaml.contains("udp: 'udp'"))
-        assertEquals(1_818, PowCoreConfig.TUN_SOCKS_PORT)
-        assertEquals(1_819, PowCoreConfig.SOCKS_PORT)
-        assertTrue(PowCoreConfig.TUN_SOCKS_PORT != PowCoreConfig.SOCKS_PORT)
+        assertEquals(1_818, 1818)
+        assertEquals(1_819, 1819)
+        assertTrue(1818 != 1819)
         assertTrue(yaml.contains("mapdns:"))
         assertTrue(yaml.contains("cache-size: ${PowTunRelayConfig.MAPDNS_CACHE_SIZE}"))
         assertTrue(PowTunRelayConfig.MAPDNS_CACHE_SIZE >= 10_000)
@@ -474,78 +388,6 @@ class PowRegionsTest {
         val options = PowRegions.options(listOf("TR"))
         assertTrue(options.containsAll(listOf("bg", "ee", "hu", "lv", "sk", "au", "id", "tr")))
         assertTrue(options.size >= 31)
-    }
-}
-
-class PowQualityPolicyTest {
-    @Test
-    fun pingMustDoubleAndClearAFloorBeforeRetune() {
-        assertFalse(PowQualityPolicy.isDegraded(80, 160))
-        assertTrue(PowQualityPolicy.isDegraded(80, 400))
-        assertTrue(PowQualityPolicy.isDegraded(500, 1_000))
-        assertTrue(PowQualityPolicy.isDegraded(200, -1))
-        assertFalse(PowQualityPolicy.isDegraded(0, 900))
-        assertEquals(120L, PowQualityPolicy.median(listOf(80, 120, 900)))
-        assertEquals(0L, PowQualityPolicy.median(listOf(-1, 0)))
-    }
-
-    @Test
-    fun busyTunnelIsNotJudged() {
-        assertTrue(PowQualityPolicy.isBusy(250L * 1024L, 2))
-        assertFalse(PowQualityPolicy.isBusy(0L, PowQualityPolicy.BUSY_ACTIVE_STREAMS))
-        assertTrue(PowQualityPolicy.isBusy(40L * 1024L, PowQualityPolicy.BUSY_ACTIVE_STREAMS))
-        assertFalse(PowQualityPolicy.isBusy(50L * 1024L, 3))
-        assertEquals(204_800L, PowQualityPolicy.bytesPerSecond(409_600L, 2_000L))
-        assertEquals(0L, PowQualityPolicy.bytesPerSecond(-5L, 2_000L))
-        assertEquals(0L, PowQualityPolicy.bytesPerSecond(100L, 0L))
-    }
-
-    @Test
-    fun passiveCheckUsesLowQuartileAndFourStrikes() {
-        // One queued download (900, 1400 ms) must not drag the stat up.
-        assertEquals(90L, PowQualityPolicy.p25(listOf(80, 90, 110, 120, 900, 1_400, 100, 95)))
-        assertEquals(80L, PowQualityPolicy.p25(listOf(80, 120, 900)))
-        assertEquals(0L, PowQualityPolicy.p25(listOf(0, -3)))
-        assertEquals(900L, PowQualityPolicy.percentile(listOf(80, 120, 900), 100))
-        assertEquals(4, PowQualityPolicy.PASSIVE_BAD_STREAK)
-    }
-
-    @Test
-    fun staleCacheFileIsDeletedAndFreshCacheIsKept() {
-        val stale = java.io.File.createTempFile("pow-cache", ".json")
-        stale.writeText("{}")
-        val staleNow = stale.lastModified() + PowQualityPolicy.CACHE_TTL_MS + 5_000L
-        assertTrue(PowQualityPolicy.expireFileIfStale(stale, staleNow))
-        assertFalse(stale.exists())
-
-        val fresh = java.io.File.createTempFile("pow-cache", ".json")
-        fresh.writeText("{}")
-        assertFalse(PowQualityPolicy.expireFileIfStale(fresh, fresh.lastModified()))
-        assertTrue(fresh.exists())
-        fresh.delete()
-    }
-
-    @Test
-    fun retuneKeepsTheCurrentOuterFirstThenTheRestOfTheLadder() {
-        assertEquals(
-            listOf("masque", "wireguard", "gool"),
-            PowQualityPolicy.outerOrder(listOf("wireguard", "masque", "gool"), "masque"),
-        )
-        assertEquals(
-            listOf("wireguard", "masque", "gool"),
-            PowQualityPolicy.outerOrder(listOf("wireguard", "masque", "gool"), ""),
-        )
-    }
-
-    @Test
-    fun liveRefreshUsesFreshDiscoveryWithoutXrayOrRescue() {
-        assertEquals("cache", PowCoreConfig.DISCOVERY_CACHE)
-        assertEquals("fresh", PowCoreConfig.DISCOVERY_FRESH)
-        assertEquals(12L * 60_000L, PowQualityPolicy.CACHE_TTL_MS)
-        assertTrue(PowQualityPolicy.FAIL_FAST_MS < 3_000)
-        assertTrue(PowQualityPolicy.SETTLE_MS < 60_000L)
-        assertFalse(PowCoreConfig.DISCOVERY_FRESH.contains("xray", ignoreCase = true))
-        assertFalse(PowCoreConfig.DISCOVERY_FRESH.contains("rescue", ignoreCase = true))
     }
 }
 

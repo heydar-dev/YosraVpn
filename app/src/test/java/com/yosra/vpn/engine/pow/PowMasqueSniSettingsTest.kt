@@ -10,8 +10,8 @@ class PowMasqueSniSettingsTest {
     @Test
     fun normalizesPlainHostnames() {
         assertEquals("chatgpt.com", PowEngineSettings.normalizeMasqueH2Sni(" ChatGPT.COM. "))
-        // New installs default to auto (chatgpt.com first, then the other
-        // Cloudflare-fronted names in the core).
+        // New installs default to auto; the official core is then given
+        // www.chess.com first (see OfficialAetherCoreTest).
         assertEquals("auto", PowEngineSettings().validated().masqueH2Sni)
         assertEquals("auto", PowEngineSettings(masqueH2Sni = "auto").validated().masqueH2Sni)
         assertEquals("auto", PowEngineSettings.normalizeMasqueH2Sni(" AUTO. "))
@@ -57,35 +57,10 @@ class PowMasqueSniSettingsTest {
     }
 
     @Test
-    fun newTuningSettingsDefaultToCoreValuesAndSnapToChoices() {
-        val defaults = PowEngineSettings().validated()
-        assertTrue(defaults.masqueDataCheck)
-        assertTrue(defaults.psiphonFallback)
-        assertEquals(10, defaults.masqueValidateSecs)
-        assertEquals(15, defaults.h2KeepaliveSecs)
-        assertEquals(20, defaults.h2KeepaliveTimeoutSecs)
-
-        // Out-of-range stored values snap to the nearest picker choice.
-        val snapped = PowEngineSettings(
-            masqueValidateSecs = 1,
-            h2KeepaliveSecs = 999,
-            h2KeepaliveTimeoutSecs = 0,
-        ).validated()
-        assertEquals(5, snapped.masqueValidateSecs)
-        assertEquals(30, snapped.h2KeepaliveSecs)
-        assertEquals(5, snapped.h2KeepaliveTimeoutSecs)
-
-        val kept = PowEngineSettings(
-            masqueDataCheck = false,
-            masqueValidateSecs = 20,
-            h2KeepaliveSecs = 5,
-            h2KeepaliveTimeoutSecs = 10,
-            psiphonFallback = false,
-        ).validated()
-        assertFalse(kept.masqueDataCheck)
-        assertEquals(20, kept.masqueValidateSecs)
-        assertEquals(5, kept.h2KeepaliveSecs)
-        assertEquals(10, kept.h2KeepaliveTimeoutSecs)
-        assertFalse(kept.psiphonFallback)
+    fun psiphonFallbackDefaultsOnAndSurvivesValidation() {
+        // Our old MASQUE data-check / H2 keepalive tuning is gone with the
+        // in-house core; the Psiphon method fallback stays.
+        assertTrue(PowEngineSettings().validated().psiphonFallback)
+        assertFalse(PowEngineSettings(psiphonFallback = false).validated().psiphonFallback)
     }
 }

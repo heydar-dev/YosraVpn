@@ -52,7 +52,11 @@ class ConciseStepCopyTest {
         assertEquals(PowStepState.FAILED, result[0].state)
     }
 
-    @Test fun diagnosticStepsAreDemotedButStunAndCarrierKept() {
+    @Test fun diagnosticAndRemovedFeatureStepsAreDemotedCarrierKept() {
+        // Dependency: our STUN opener, carrier flip, data-check/keepalive
+        // and OOB key racing are removed with the in-house core, so their
+        // old step lines must demote like other diagnostics instead of
+        // showing as connection steps. The concise carrier line stays.
         val result = rows(
             listOf(
                 PowStep("Carrier type auto (H3 first, H2 fallback) · flip on blackhole", PowStepState.DONE),
@@ -63,7 +67,7 @@ class ConciseStepCopyTest {
             ),
         )
         assertEquals(
-            listOf("Carrier type auto (H3 first, H2 fallback)", "MASQUE STUN opener on"),
+            listOf("Carrier type auto (H3 first, H2 fallback)"),
             result.map { it.title },
         )
     }
@@ -105,12 +109,12 @@ class ConciseStepCopyTest {
 
     @Test fun shortenDetailCapsLongFailureAtWordBoundary() {
         val short = ConciseStepCopy.shortenDetail(
-            "VPN Gate exit failed for requested country (Netherlands): " +
-                "OpenVPN handshake timed out after many retries on every relay in the list",
+            "Psiphon exit failed for requested country (Netherlands): " +
+                "handshake timed out after many retries on every server in the list",
             maxChars = 96,
         )
         assertTrue(short.length <= 97)
-        assertTrue(short.startsWith("VPN Gate exit failed for requested country (Netherlands)"))
+        assertTrue(short.startsWith("Psiphon exit failed for requested country (Netherlands)"))
         assertTrue(short.endsWith("…"))
     }
 

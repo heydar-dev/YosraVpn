@@ -7,6 +7,8 @@
 
 package com.yosra.vpn.ui
 
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
@@ -54,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -108,7 +111,14 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
 internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.XRAY_CF -> homeText("Cloudflare SNI engine", "موتور کلودفلر")
     EngineMode.TOR_WEBTUNNEL -> homeText("Tor engine", "موتور تور")
-    EngineMode.Yosra_POW -> homeText("EoW engine", "موتور خروجی روی وارپ (EoW)")
+    EngineMode.Yosra_POW -> if (isAvailableOn(Build.VERSION.SDK_INT)) {
+        homeText("EoW engine", "موتور خروجی روی وارپ (EoW)")
+    } else {
+        homeText(
+            "EoW engine, needs Android 10 or newer",
+            "موتور خروجی روی وارپ (EoW)، به اندروید ۱۰ یا بالاتر نیاز دارد",
+        )
+    }
 }
 
 private fun EngineMode.identityIcon(): ImageVector = when (this) {
@@ -138,6 +148,14 @@ internal fun EngineSwitchRail(
 ) {
     val active = pending ?: selected
     val visibleModes = EngineMode.entries
+    // EoW needs Android 10+ (official Aether core): below that its rail
+    // item is greyed out and tapping it explains why, instead of
+    // selecting an engine that can never connect. Xray/Tor stay normal.
+    val context = LocalContext.current
+    val eowUnavailableMessage = homeText(
+        "EoW needs Android 10 or newer; Xray and Tor remain available on this device.",
+        "خروجی روی وارپ (EoW) به اندروید ۱۰ یا بالاتر نیاز دارد؛ روی این گوشی Xray و Tor در دسترس‌اند.",
+    )
     val tuned = styleTokens()
     val width: Dp = if (tuned != null) neonDp(compact, 46f, 42f, tuned.railWidth) else if (compact) 42.dp else 46.dp
     val small: Dp = if (tuned != null) neonDp(compact, 38f, 34f, tuned.railItem) else if (compact) 34.dp else 38.dp
@@ -190,14 +208,26 @@ internal fun EngineSwitchRail(
         )
         Column(verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.CenterHorizontally) {
             visibleModes.forEach { mode ->
+                val unavailable = !mode.isAvailableOn(Build.VERSION.SDK_INT)
                 EngineSwitchItem(
                     mode = mode,
-                    selected = active == mode,
+                    selected = active == mode && !unavailable,
                     spinning = pending == mode,
                     enabled = enabled,
+                    unavailable = unavailable,
                     width = width - pad * 2,
-                    height = if (active == mode) big else small,
-                    onClick = { onSelect(mode) },
+                    height = if (active == mode && !unavailable) big else small,
+                    onClick = {
+                        if (unavailable) {
+                            Toast.makeText(
+                                context,
+                                eowUnavailableMessage,
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            onSelect(mode)
+                        }
+                    },
                 )
             }
         }
@@ -210,6 +240,7 @@ private fun EngineSwitchItem(
     selected: Boolean,
     spinning: Boolean,
     enabled: Boolean,
+    unavailable: Boolean = false,
     width: Dp,
     height: Dp,
     onClick: () -> Unit,
@@ -218,6 +249,7 @@ private fun EngineSwitchItem(
     val h by animateDpAsState(height, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), label = "engine-item-h")
     val tint by animateColorAsState(
         when {
+            unavailable -> Color(0xFF5B6878)
             selected -> Color.White
             com.yosra.vpn.ui.theme.YosraThemeState.isNeon ->
                 styleTokens()!!.railSelected.copy(alpha = styleTokens()!!.railIdleAlpha)
@@ -245,6 +277,7 @@ private fun EngineSwitchItem(
     Column(
         modifier = Modifier
             .size(width, h)
+            .alpha(if (unavailable) 0.45f else 1f)
             .then(if (scaling) Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value } else Modifier)
             .clip(RoundedCornerShape(percent = 50))
             .trackHomeSlot(mode.toHomeRemoteSlot())
@@ -273,6 +306,16 @@ private fun EngineSwitchItem(
                         },
                     )
                     .then(if (spinDeg != null) Modifier.graphicsLayer { rotationZ = spinDeg.value } else Modifier),
+            )
+        }
+        if (unavailable) {
+            Text(
+                text = homeLtr("10+"),
+                color = Color(0xFF5B6878),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 1.dp),
             )
         }
         AnimatedVisibility(

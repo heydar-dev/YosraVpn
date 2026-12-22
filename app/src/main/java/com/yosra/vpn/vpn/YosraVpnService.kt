@@ -2693,10 +2693,6 @@ class YosraVpnService : VpnService() {
         return protect(socket)
     }
 
-    fun onEvent(json: String) {
-        if (activeEngine.isPow || chainEntryActive) powCoordinator.onNativeEvent(json)
-    }
-
     companion object {
         private val routeLifecycle = VpnRouteLifecycle(CoroutineScope(SupervisorJob() + Dispatchers.IO))
         private const val DISCONNECT_DRAIN_WARNING_MS = 5_000L

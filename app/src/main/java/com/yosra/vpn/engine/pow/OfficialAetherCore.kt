@@ -1,0 +1,737 @@
+// YosraVpn EoW.
+// Part of YosraVpn.
+// Licensed under the YosraVpn license; see LICENSE.
+// Copyright (c) 2026 YosraVpn contributors
+// SPDX-License-Identifier: Apache-2.0
+// The Aether core itself is a separate, unmodified upstream program run as a
+// child process; no Aether source is included in this file.
+
+package com.yosra.vpn.engine.pow
+
+import android.content.Context
+import android.os.Build
+import android.os.Process as AndroidProcess
+import android.os.SystemClock
+import com.yosra.vpn.logging.AppLogRepository
+import com.yosra.vpn.logging.LogSource
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Runs the official, unmodified Aether core (`libaether.so`) as a child
+ * process and exposes its MASQUE/WARP SOCKS listener on
+ * [PowCoreConfig.CHAIN_SOCKS_PORT] (127.0.0.1:1820) — exactly where the old
+ * in-process native core listened, so Psiphon (`UpstreamProxyURL`), the
+ * WARP-only TUN leg and the Xray chained exit keep dialling the same port.
+ *
+ * The method names deliberately mirror the [the old in-process core] calls the coordinator
+ * already makes ([isRunning], [isReady], [lastError], [lastLog]) so the
+ * coordinator swap stays small. Unlike [the old in-process core] there is no JNI, no
+ * prepare step and no VpnService attach: the child shares this app's uid and
+ * the app package is disallowed from its own TUN, so its sockets never enter
+ * the tunnel and need no protect() fd passing.
+ *
+ * Carrier policy: Auto tries MASQUE HTTP/3 first and, only in Auto, falls
+ * back to a fresh `--h2` process when H3 does not prove it carries data
+ * within the attempt budget. A manual H2/H3 pin is a single attempt and is
+ * never flipped here.
+ */
+class OfficialAetherCore(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    /** Concise one-language connection step; detail stays in the raw log. */
+    var onStep: (text: String, failed: Boolean) -> Unit = { text, failed ->
+        PowStatusStore.note(text, failed)
+    }
+
+    /** Every raw core line, unmapped. */
+    var onRawLog: (line: String) -> Unit = { line ->
+        AppLogRepository.debug(LogSource.POW, "Aether: ${line.take(500)}")
+    }
+
+    /**
+     * The core process ended on its own (not via [stop]/[signalStop]).
+     * [label] is the same outer label the coordinator logs today, e.g.
+     * "MASQUE". Called from the log-reader thread.
+     */
+    var onProcessDied: ((label: String) -> Unit)? = null
+
+    private val lifecycle = Mutex()
+    private val generation = AtomicInteger(0)
+    private val stopping = AtomicBoolean(false)
+    private val ready = AtomicBoolean(false)
+
+    @Volatile private var process: Process? = null
+    @Volatile private var logThread: Thread? = null
+    @Volatile private var lastStep: String = ""
+
+    /** "h3" / "h2" while a MASQUE attempt is live, "" otherwise. */
+    @Volatile var activeCarrier: String = ""
+        private set
+
+    /** Last gateway the core reported selecting, e.g. "162.159.198.2:443". */
+    @Volatile var selectedGateway: String? = null
+        private set
+
+    /** Last WARP exit location the core reported, e.g. "DE". */
+    @Volatile var exitLocation: String? = null
+        private set
+
+    @Volatile private var lastErrorLine: String = ""
+    @Volatile private var lastLogLine: String = ""
+
+    val binaryFile: File
+        get() = File(appContext.applicationInfo.nativeLibraryDir, BINARY_NAME)
+
+    /** Null when EoW can run here; otherwise the clear, user-facing reason. */
+    fun availabilityError(): String? =
+        sdkAvailabilityError(Build.VERSION.SDK_INT)
+            ?: if (binaryFile.isFile && binaryFile.length() > 0L) {
+                null
+            } else {
+                "EoW core ($BINARY_NAME) is not packaged for this device"
+            }
+
+    val available: Boolean get() = availabilityError() == null
+
+    val unavailableReason: String get() = availabilityError().orEmpty()
+
+    fun isRunning(): Boolean = process?.let(::isAlive) == true
+
+    /**
+     * True only after the SOCKS greeting answered and a real HTTP round
+     * trip passed through the tunnel.
+     * Cleared on stop and on process death.
+     */
+    fun isReady(): Boolean = ready.get() && isRunning()
+
+    fun lastError(): String = lastErrorLine
+
+    fun lastLog(): String = lastLogLine
+
+    data class Ready(
+        /** Coordinator outer label: always "MASQUE". */
+        val label: String,
+        /** "h3" / "h2". */
+        val carrier: String,
+        val gateway: String?,
+        val exitLocation: String?,
+        val elapsedMs: Long,
+    )
+
+    enum class FailureKind { UNSUPPORTED_ANDROID, MISSING_BINARY, EXITED, TIMEOUT, NO_DATA }
+
+    class Failure(
+        val kind: FailureKind,
+        message: String,
+    ) : Exception(message)
+
+    /**
+     * Starts the core and waits until it proves it carries data.
+     *
+     * [attemptTimeoutMs] is the budget for one carrier attempt; Auto may
+     * spend it twice (H3, then H2). The default follows the existing scan
+     * budgets ([PowCoreConfig.outerBudgetMs]). Throws [Failure] with a clear
+     * reason, or [CancellationException] after killing the child.
+     */
+    suspend fun start(
+        settings: PowEngineSettings,
+        attemptTimeoutMs: Long = defaultAttemptTimeoutMs(settings),
+    ): Ready = lifecycle.withLock {
+        withContext(Dispatchers.IO) {
+            val startedAtMs = SystemClock.elapsedRealtime()
+            val validated = settings.validated()
+            availabilityError()?.let { reason ->
+                val kind = if (Build.VERSION.SDK_INT < MIN_SDK) {
+                    FailureKind.UNSUPPORTED_ANDROID
+                } else {
+                    FailureKind.MISSING_BINARY
+                }
+                onStep(reason, true)
+                throw Failure(kind, reason)
+            }
+            check(binaryFile.canExecute() || binaryFile.setExecutable(true, false)) {
+                "EoW core ($BINARY_NAME) is not executable"
+            }
+            stopProcessLocked()
+            reapLeftovers(exceptPid = null)
+            val protocol = protocolFor(validated)
+            val attempts = carrierAttempts(validated)
+            var lastFailure: Failure? = null
+            for ((index, carrier) in attempts.withIndex()) {
+                // A stop signal during the H3 attempt must not let the Auto
+                // fallback launch a fresh H2 process behind the teardown.
+                if (index > 0 && stopping.get()) throw CancellationException("Session stopped")
+                val attemptLabel = labelFor(protocol, carrier)
+                try {
+                    val child = launchProcess(validated, protocol, carrier)
+                    awaitReady(child, attemptTimeoutMs, attemptLabel)
+                    ready.set(true)
+                    onStep("$attemptLabel ready", false)
+                    AppLogRepository.success(
+                        LogSource.POW,
+                        "Official Aether core ready: $attemptLabel" +
+                            (selectedGateway?.let { " gateway=$it" } ?: "") +
+                            (exitLocation?.let { " exit=$it" } ?: "") +
+                            " socks=127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}",
+                    )
+                    return@withContext Ready(
+                        label = PowCoreConfig.outerLabel(protocol.coreName),
+                        carrier = carrier?.flagValue.orEmpty(),
+                        gateway = selectedGateway,
+                        exitLocation = exitLocation,
+                        elapsedMs = SystemClock.elapsedRealtime() - startedAtMs,
+                    )
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) { stopProcessLocked() }
+                    throw cancelled
+                } catch (failure: Failure) {
+                    lastFailure = failure
+                    stopProcessLocked()
+                    val hasFallback = index < attempts.lastIndex
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "Official Aether core $attemptLabel failed: ${failure.message}" +
+                            if (hasFallback) "; trying HTTP/2" else "",
+                    )
+                    if (hasFallback) {
+                        // Auto only: attempts has a second entry solely for
+                        // the Auto carrier choice, never for a manual pin.
+                        onStep("MASQUE HTTP/3 did not carry data, trying HTTP/2", false)
+                    }
+                }
+            }
+            throw lastFailure ?: Failure(FailureKind.TIMEOUT, "WARP did not come up")
+        }
+    }
+
+    /**
+     * Non-blocking stop signal for `signalStop()` paths: asks the child to
+     * end now so polling loops unwind; [stop] does the clean wait.
+     */
+    fun signalStop() {
+        stopping.set(true)
+        ready.set(false)
+        generation.incrementAndGet()
+        runCatching { process?.destroy() }
+    }
+
+    /** Clean stop: destroy, wait 2s, destroyForcibly, wait 2s, reap leftovers. */
+    suspend fun stop(): Boolean = lifecycle.withLock {
+        withContext(Dispatchers.IO + NonCancellable) { stopProcessLocked() }
+    }
+
+    /** Same as [stop] for callers already on a background thread. */
+    fun stopBlocking(): Boolean {
+        // lifecycle is only contended by start/stop; a blocking caller here
+        // is the coordinator's IO teardown, which must not deadlock behind a
+        // start that signalStop() has already asked to unwind.
+        return stopProcessLocked()
+    }
+
+    // ------------------------------------------------------------------ run
+
+    private fun launchProcess(
+        settings: PowEngineSettings,
+        protocol: Protocol,
+        carrier: Carrier?,
+    ): Process {
+        val workDir = workDir().apply { mkdirs() }
+        val tmpDir = File(workDir, "tmp").apply { mkdirs() }
+        val configFile = File(workDir, CONFIG_FILE)
+        val arguments = buildArguments(
+            binaryPath = binaryFile.absolutePath,
+            configPath = configFile.absolutePath,
+            settings = settings,
+            protocol = protocol,
+            carrier = carrier,
+        )
+        AppLogRepository.info(
+            LogSource.POW,
+            "Starting official Aether core: ${arguments.drop(1).joinToString(" ")}",
+        )
+        stopping.set(false)
+        ready.set(false)
+        activeCarrier = carrier?.flagValue.orEmpty()
+        selectedGateway = null
+        exitLocation = null
+        lastErrorLine = ""
+        val builder = ProcessBuilder(arguments)
+            .directory(workDir)
+            .redirectErrorStream(true)
+        builder.environment().apply {
+            put("HOME", workDir.absolutePath)
+            put("TMPDIR", tmpDir.absolutePath)
+            put("LD_LIBRARY_PATH", appContext.applicationInfo.nativeLibraryDir)
+            // Lets a later app process recognise (and reap) a core whose
+            // owner died; the core itself ignores unknown variables.
+            put(OWNER_ENV, AndroidProcess.myPid().toString())
+            // Identity/config locations for the core to manage itself; no
+            // key material is created or read by this layer.
+            put("AETHER_CONFIG", configFile.absolutePath)
+            put("AETHER_MASQUE_CONFIG", File(workDir, MASQUE_CONFIG_FILE).absolutePath)
+            certificateDirectories()?.let { put("SSL_CERT_DIR", it) }
+        }
+        val child = builder.start()
+        process = child
+        // The core never reads stdin; closing it keeps a stray prompt from
+        // holding the session and gives it EOF if it ever asks.
+        runCatching { child.outputStream.close() }
+        val gen = generation.incrementAndGet()
+        val label = PowCoreConfig.outerLabel(protocol.coreName)
+        logThread = Thread({ pumpLog(child, gen, label) }, "yosra-aether-log").apply {
+            isDaemon = true
+            start()
+        }
+        return child
+    }
+
+    private fun pumpLog(child: Process, gen: Int, label: String) {
+        runCatching {
+            child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { raw -> handleLogLine(raw, gen) }
+            }
+        }
+        val exitCode = runCatching { child.waitFor() }.getOrNull()
+        if (gen != generation.get()) return
+        ready.set(false)
+        if (process === child) process = null
+        activeCarrier = ""
+        if (!stopping.get()) {
+            val reason = lastErrorLine.ifBlank { "exit ${exitCode ?: "?"}" }
+            AppLogRepository.warning(LogSource.POW, "Official Aether core $label ended: $reason")
+            onProcessDied?.invoke(label)
+        }
+    }
+
+    private fun handleLogLine(raw: String, gen: Int) {
+        val line = raw.trim()
+        if (line.isEmpty() || gen != generation.get()) return
+        lastLogLine = line
+        onRawLog(line)
+        val message = logMessage(line)
+        gatewayOf(message)?.let { selectedGateway = it }
+        exitLocationOf(message)?.let { exitLocation = it }
+        if (isErrorLine(message)) lastErrorLine = message.take(300)
+        stepForLogLine(message)?.let { step ->
+            if (step.text != lastStep) {
+                lastStep = step.text
+                onStep(step.text, step.failed)
+            }
+        }
+    }
+
+    private suspend fun awaitReady(
+        child: Process,
+        timeoutMs: Long,
+        attemptLabel: String,
+    ) {
+        val deadlineMs = SystemClock.elapsedRealtime() + timeoutMs.coerceAtLeast(1_000L)
+        var greetingAnswered = false
+        while (true) {
+            val remainingMs = deadlineMs - SystemClock.elapsedRealtime()
+            if (remainingMs <= 0L) {
+                throw Failure(
+                    if (greetingAnswered) FailureKind.NO_DATA else FailureKind.TIMEOUT,
+                    if (greetingAnswered) {
+                        "$attemptLabel answered SOCKS but carried no data in ${timeoutMs / 1000}s"
+                    } else {
+                        "$attemptLabel did not come up in ${timeoutMs / 1000}s"
+                    },
+                )
+            }
+            if (!isAlive(child)) {
+                throw Failure(
+                    FailureKind.EXITED,
+                    "$attemptLabel ended: ${lastErrorLine.ifBlank { "exit ${exitCodeOf(child)}" }}",
+                )
+            }
+            if (socksGreetingAnswers(minOf(PROBE_TIMEOUT_MS, remainingMs).toInt())) {
+                greetingAnswered = true
+                // Same data-plane proof the coordinator already trusts for
+                // the outer leg: a real HTTP round trip through the SOCKS.
+                val probeTimeoutMs = minOf(DATA_PROBE_TIMEOUT_MS, remainingMs).toInt()
+                if (probeTimeoutMs > 0 &&
+                    PowPathProbe.measureMsLite(PowCoreConfig.CHAIN_SOCKS_PORT, probeTimeoutMs) > 0L
+                ) {
+                    return
+                }
+            }
+            delay(minOf(READY_POLL_MS, remainingMs.coerceAtLeast(1L)))
+        }
+    }
+
+    /** SOCKS5 greeting (no-auth) against the core listener; never queued. */
+    private fun socksGreetingAnswers(timeoutMs: Int): Boolean = runCatching {
+        Socket().use { socket ->
+            socket.tcpNoDelay = true
+            socket.soTimeout = timeoutMs.coerceAtLeast(1)
+            socket.connect(
+                InetSocketAddress("127.0.0.1", PowCoreConfig.CHAIN_SOCKS_PORT),
+                timeoutMs.coerceAtLeast(1),
+            )
+            val output = socket.getOutputStream()
+            output.write(byteArrayOf(0x05, 0x01, 0x00))
+            output.flush()
+            val input = socket.getInputStream()
+            val first = input.read()
+            val second = input.read()
+            first == 0x05 && second == 0x00
+        }
+    }.getOrDefault(false)
+
+    // ----------------------------------------------------------------- stop
+
+    private fun stopProcessLocked(): Boolean {
+        stopping.set(true)
+        ready.set(false)
+        generation.incrementAndGet()
+        val child = process
+        process = null
+        activeCarrier = ""
+        var exited = child == null
+        if (child != null) {
+            runCatching { child.destroy() }
+            exited = awaitExit(child, STOP_GRACE_MS)
+            if (!exited) {
+                runCatching { child.destroyForcibly() }
+                exited = awaitExit(child, STOP_GRACE_MS)
+            }
+            if (!exited) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Official Aether core did not end after destroyForcibly; reaping by pid",
+                )
+            }
+        }
+        reapLeftovers(exceptPid = null)
+        return exited
+    }
+
+    private fun awaitExit(child: Process, waitMs: Long): Boolean {
+        val deadlineMs = SystemClock.elapsedRealtime() + waitMs
+        while (isAlive(child) && SystemClock.elapsedRealtime() < deadlineMs) {
+            runCatching { Thread.sleep(EXIT_POLL_MS) }
+        }
+        return !isAlive(child)
+    }
+
+    private fun isAlive(child: Process): Boolean = try {
+        child.exitValue()
+        false
+    } catch (_: IllegalThreadStateException) {
+        true
+    }
+
+    private fun exitCodeOf(child: Process): String =
+        runCatching { child.exitValue().toString() }.getOrDefault("?")
+
+    /**
+     * Kills leftover cores of this app found in /proc: same binary path, and
+     * either holding our SOCKS bind or owned by a dead/other app process.
+     * Android may kill the app without its child following; a survivor on
+     * 127.0.0.1:1820 would make every later start fail. Same-uid processes
+     * are readable; anything unreadable is left alone.
+     */
+    private fun reapLeftovers(exceptPid: Long?) {
+        val binaryPath = binaryFile.absolutePath
+        val bind = "127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}"
+        val entries = runCatching { File("/proc").listFiles() }.getOrNull() ?: return
+        val stale = mutableListOf<Int>()
+        for (entry in entries) {
+            val pid = entry.name.toIntOrNull() ?: continue
+            if (pid == AndroidProcess.myPid() || pid.toLong() == exceptPid) continue
+            val argv = readNulSeparated(File(entry, "cmdline")) ?: continue
+            if (argv.firstOrNull() != binaryPath) continue
+            val owner = readNulSeparated(File(entry, "environ"))
+                ?.firstOrNull { it.startsWith("$OWNER_ENV=") }
+                ?.substringAfter('=')
+                ?.toIntOrNull()
+            val holdsBind = argv.contains(bind)
+            val ownerGone = owner == null || !File("/proc", owner.toString()).isDirectory
+            val oursButUntracked = owner == AndroidProcess.myPid() && process == null
+            if (holdsBind && (ownerGone || oursButUntracked || owner != AndroidProcess.myPid())) {
+                stale += pid
+            } else if (ownerGone) {
+                stale += pid
+            }
+        }
+        if (stale.isEmpty()) return
+        AppLogRepository.warning(
+            LogSource.POW,
+            "Reaping ${stale.size} leftover Aether core process(es): $stale",
+        )
+        stale.forEach { AndroidProcess.sendSignal(it, SIGTERM) }
+        val deadlineMs = SystemClock.elapsedRealtime() + STOP_GRACE_MS
+        while (SystemClock.elapsedRealtime() < deadlineMs &&
+            stale.any { File("/proc", it.toString()).isDirectory }
+        ) {
+            runCatching { Thread.sleep(EXIT_POLL_MS) }
+        }
+        stale.filter { File("/proc", it.toString()).isDirectory }
+            .forEach { AndroidProcess.killProcess(it) }
+    }
+
+    private fun readNulSeparated(file: File): List<String>? = runCatching {
+        file.readBytes()
+            .toString(Charsets.UTF_8)
+            .split('\u0000')
+            .filter { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun workDir(): File = File(appContext.filesDir, WORK_DIR_NAME)
+
+    private fun certificateDirectories(): String? =
+        ANDROID_CERT_DIRS.filter { File(it).isDirectory }
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(":")
+
+    // ------------------------------------------------------------- settings
+
+    enum class Protocol(val coreName: String, val flagValue: String) {
+        MASQUE("masque", "masque"),
+    }
+
+    enum class Carrier(val flagValue: String, val label: String) {
+        HTTP3("h3", "MASQUE HTTP/3"),
+        HTTP2("h2", "MASQUE HTTP/2"),
+    }
+
+    data class Step(val text: String, val failed: Boolean = false)
+
+    companion object {
+        const val BINARY_NAME = "libaether.so"
+        const val MIN_SDK = 29
+        const val WORK_DIR_NAME = "aether-official"
+        const val CONFIG_FILE = "aether.toml"
+        const val MASQUE_CONFIG_FILE = "aether-masque.toml"
+        const val OWNER_ENV = "YOSRA_AETHER_OWNER"
+        const val READY_POLL_MS = 500L
+        const val PROBE_TIMEOUT_MS = 1_000L
+        const val DATA_PROBE_TIMEOUT_MS = 5_000L
+        const val STOP_GRACE_MS = 2_000L
+        private const val EXIT_POLL_MS = 50L
+        private const val SIGTERM = 15
+
+        /** Automatic MASQUE SNI list; www.chess.com first, as before. */
+        val AUTO_SNI_LIST = listOf("www.chess.com", "chatgpt.com")
+
+        private val ANDROID_CERT_DIRS = listOf(
+            "/apex/com.android.conscrypt/cacerts",
+            "/system/etc/security/cacerts",
+        )
+
+        /** Clear gate for Android < 10: EoW is unavailable, Xray/Tor remain. */
+        fun sdkAvailabilityError(sdkInt: Int): String? =
+            if (sdkInt >= MIN_SDK) {
+                null
+            } else {
+                "EoW needs Android 10 or newer (this device is Android API $sdkInt); " +
+                    "use Xray or Tor on this device"
+            }
+
+        // Official-core migration: MASQUE is the only carrier. Legacy
+        // WireGuard/WoW/H3-over-H2 choices are migrated to Auto/H3 in
+        // PowEngineSettings.validated(), never silently dialled here.
+        fun protocolFor(settings: PowEngineSettings): Protocol = Protocol.MASQUE
+
+        /**
+         * Carrier attempts in order. Auto is the only choice with a second
+         * attempt (H3, then H2); every manual pin — including the removed
+         * experimental / H3-over-H2 choices, which now mean plain H3 — is a
+         * single attempt that is never flipped.
+         */
+        fun carrierAttempts(settings: PowEngineSettings): List<Carrier?> {
+            val validated = settings.validated()
+            return when (validated.carrierChoice) {
+                PowCoreConfig.CHOICE_AUTO -> listOf(Carrier.HTTP3, Carrier.HTTP2)
+                PowCoreConfig.CHOICE_MASQUE_H2 -> listOf(Carrier.HTTP2)
+                else -> listOf(Carrier.HTTP3)
+            }
+        }
+
+        fun labelFor(protocol: Protocol, carrier: Carrier?): String =
+            carrier?.label ?: PowCoreConfig.outerLabel(protocol.coreName)
+
+        /** Existing scan budgets, per carrier attempt. */
+        fun defaultAttemptTimeoutMs(settings: PowEngineSettings): Long {
+            val validated = settings.validated()
+            return PowCoreConfig.outerBudgetMs(
+                protocol = protocolFor(validated).coreName,
+                scanMode = validated.scanMode,
+            )
+        }
+
+        /**
+         * IP family for `--ip`: an explicit user choice always wins;
+         * "auto" keeps the old plan's family (Auto/H2 both, manual H3 v4).
+         */
+        fun ipFlag(settings: PowEngineSettings, protocol: Protocol): String {
+            val validated = settings.validated()
+            val explicit = validated.masqueIpVersion
+                .takeIf { it != PowEngineSettings.MASQUE_IP_AUTO }
+            if (explicit != null) return explicit
+            return PowCoreConfig.outerPlan(validated).ipFor(protocol.coreName)
+        }
+
+        /**
+         * `--masque-sni` value: the user's own list exactly as chosen, or
+         * the automatic list with www.chess.com first.
+         */
+        fun sniFlag(settings: PowEngineSettings): String {
+            val chosen = settings.validated().masqueH2Sni
+            return if (chosen == PowEngineSettings.MASQUE_SNI_AUTO) {
+                AUTO_SNI_LIST.joinToString(",")
+            } else {
+                chosen
+            }
+        }
+
+        /**
+         * Full argv for one attempt. Flag names follow the official core
+         * CLI as observed in the PattNG research report; see the migration
+         * report for which still need confirmation against the v2.5.0
+         * source. No key, token or server config is ever passed here.
+         */
+        fun buildArguments(
+            binaryPath: String,
+            configPath: String,
+            settings: PowEngineSettings,
+            protocol: Protocol,
+            carrier: Carrier?,
+        ): List<String> {
+            val validated = settings.validated()
+            return buildList {
+                add(binaryPath)
+                add("--config")
+                add(configPath)
+                add("--bind")
+                add("127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}")
+                add("--protocol")
+                add(protocol.flagValue)
+                add("--scan")
+                add(PowCoreConfig.normalizeScanMode(validated.scanMode))
+                add("--ip")
+                add(ipFlag(validated, protocol))
+                if (protocol == Protocol.MASQUE) {
+                    add("--masque-sni")
+                    add(sniFlag(validated))
+                    // Explicit carrier: without it the official core may
+                    // prompt on a terminal stdin (cli.rs --h2/--h3).
+                    add(if (carrier == Carrier.HTTP2) "--h2" else "--h3")
+                    if (carrier == Carrier.HTTP2 &&
+                        validated.h2FragmentMode == PowEngineSettings.H2_FRAG_ON
+                    ) {
+                        add("--fragment")
+                    }
+                    // Official opener default is auto (STUN + QUIC-v2,
+                    // opener.rs); our old STUN toggle is removed, so say
+                    // auto explicitly instead of pretending it is off.
+                    if (carrier == Carrier.HTTP3) {
+                        add("--opener")
+                        add("auto")
+                    }
+                }
+                // Saved/last healthy gateway first, then the scan continues.
+                add("--quick-reconnect")
+                add("--log-level")
+                add("info")
+            }
+        }
+
+        // ------------------------------------------------------ log mapping
+
+        /** Strips a leading "[time LEVEL ...]" header when present. */
+        fun logMessage(line: String): String {
+            val text = line.trim().removePrefix("[+]").removePrefix("[-]").trim()
+            if (!text.startsWith("[")) return text
+            val headerEnd = text.indexOf(']')
+            return if (headerEnd > 0) text.substring(headerEnd + 1).trim() else text
+        }
+
+        private val GATEWAY_REGEX =
+            Regex("""selected MASQUE gateway (\S+)""", RegexOption.IGNORE_CASE)
+        private val EXIT_LOCATION_REGEX =
+            Regex("""exit location ([A-Za-z]{2})\b""", RegexOption.IGNORE_CASE)
+        private val SCAN_MODE_REGEX =
+            Regex("""scan(?: mode)?[=:\s]+(turbo|balanced|thorough|verified|ironclad)""", RegexOption.IGNORE_CASE)
+        private val CANDIDATES_REGEX =
+            Regex("""candidates[=:\s]+(\d+)""", RegexOption.IGNORE_CASE)
+
+        fun gatewayOf(message: String): String? =
+            GATEWAY_REGEX.find(message)?.groupValues?.get(1)?.trimEnd(',', ';')
+
+        fun exitLocationOf(message: String): String? =
+            EXIT_LOCATION_REGEX.find(message)?.groupValues?.get(1)?.uppercase()
+
+        fun isErrorLine(message: String): Boolean {
+            val lower = message.lowercase()
+            return lower.startsWith("error") ||
+                "identity refused" in lower ||
+                "no usable" in lower ||
+                "scan failed" in lower ||
+                "failed to" in lower
+        }
+
+        /**
+         * Maps one machine log line to a concise canonical-English step
+         * (the UI renders it in the chosen language, as with the existing
+         * coordinator steps), or null when the line is raw-log detail only.
+         */
+        fun stepForLogLine(message: String): Step? {
+            val lower = message.lowercase()
+            gatewayOf(message)?.let { gateway ->
+                return Step("MASQUE gateway selected $gateway")
+            }
+            exitLocationOf(message)?.let { location ->
+                return if ("rejected" in lower) {
+                    Step("WARP exit location $location rejected", failed = true)
+                } else {
+                    Step("WARP exit location $location")
+                }
+            }
+            return when {
+                "identity refused" in lower ->
+                    Step("WARP identity refused. Requesting a new one.", failed = true)
+                "register" in lower && ("identity" in lower || "key" in lower || "warp" in lower) ->
+                    Step("Registering WARP identity")
+                ("identity" in lower || "certificate" in lower) &&
+                    ("ready" in lower || "saved" in lower || "issued" in lower) ->
+                    Step("WARP identity ready")
+                "quick-reconnect" in lower || "last gateway" in lower ||
+                    ("saved" in lower && "gateway" in lower) ->
+                    Step("Trying saved gateway")
+                "scan" in lower && ("candidates" in lower || "mode" in lower || "starting" in lower) -> {
+                    val mode = SCAN_MODE_REGEX.find(message)?.groupValues?.get(1)?.lowercase()
+                    val candidates = CANDIDATES_REGEX.find(message)?.groupValues?.get(1)
+                    Step(
+                        buildString {
+                            append("Gateway scan started")
+                            if (mode != null) append(" · $mode")
+                            if (candidates != null) append(" · $candidates candidates")
+                        },
+                    )
+                }
+                "no usable" in lower || "scan failed" in lower || "no gateway" in lower ->
+                    Step("No usable gateway found", failed = true)
+                ("tunnel" in lower && ("established" in lower || "connected" in lower || "is up" in lower)) ||
+                    "masque accepted" in lower ->
+                    Step("WARP tunnel established")
+                "listening" in lower && "socks" in lower ->
+                    Step("WARP SOCKS listening")
+                else -> null
+            }
+        }
+    }
+}

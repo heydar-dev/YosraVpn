@@ -33,15 +33,12 @@ class PowSocksConnectOnlyTest {
                 peer.getOutputStream().write(byteArrayOf(reply.last()) + payload)
             }) { client ->
                 assertBytes(client, reply.copyOf(4))
-                assertTrue(PowSocksConnectOnly.takeRecentLatencies().isEmpty())
-                assertEquals(Long.MAX_VALUE, PowSocksConnectOnly.msSinceLastActivity())
+                    assertEquals(Long.MAX_VALUE, PowSocksConnectOnly.msSinceLastActivity())
                 client.getOutputStream().write(upload)
                 client.shutdownOutput()
                 assertBytes(client, reply.copyOfRange(4, reply.size) + payload)
                 assertEquals(-1, client.getInputStream().read())
-                assertEquals(1, PowSocksConnectOnly.takeRecentLatencies().size)
-                assertTrue(PowSocksConnectOnly.takeRecentLatencies().isEmpty())
-                assertEquals((upload.size + payload.size).toLong(), PowSocksConnectOnly.relayedPayloadBytes())
+                    assertEquals((upload.size + payload.size).toLong(), PowSocksConnectOnly.relayedPayloadBytes())
             }
         }
     }
@@ -51,18 +48,16 @@ class PowSocksConnectOnlyTest {
         relay(upstream = { it.getOutputStream().write(domainReply) }) { client ->
             assertBytes(client, domainReply)
             assertEquals(-1, client.getInputStream().read())
-            assertTrue(PowSocksConnectOnly.takeRecentLatencies().isEmpty())
             assertEquals(Long.MAX_VALUE, PowSocksConnectOnly.msSinceLastActivity())
         }
     }
 
     @Test
-    fun negativeReplyAndTrailingBytesPassThroughWithoutAQualitySample() {
+    fun negativeReplyAndTrailingBytesPassThroughUnchanged() {
         val rejected = ipv4Reply.copyOf().apply { this[1] = 5 } + byteArrayOf(6, 7)
         relay(upstream = { it.getOutputStream().write(rejected) }) { client ->
             assertBytes(client, rejected)
             assertEquals(-1, client.getInputStream().read())
-            assertTrue(PowSocksConnectOnly.takeRecentLatencies().isEmpty())
             assertEquals(Long.MAX_VALUE, PowSocksConnectOnly.msSinceLastActivity())
         }
     }
@@ -79,33 +74,30 @@ class PowSocksConnectOnlyTest {
             client.shutdownOutput()
             assertEquals(-1, client.getInputStream().read())
             assertTrue(PowSocksConnectOnly.msSinceLastActivity() < 5_000L)
-            assertTrue(PowSocksConnectOnly.takeRecentLatencies().isEmpty())
             assertEquals(1L, PowSocksConnectOnly.relayedPayloadBytes())
         }
     }
 
     @Test
-    fun secondaryPayloadCountsAsTrafficWithoutDrivingPrimaryQuality() {
+    fun secondaryPayloadCountsAsTraffic() {
         val payload = byteArrayOf(21, 22)
         relay(upstream = { it.getOutputStream().write(ipv4Reply + payload) }, useSecondary = true) { client ->
             assertBytes(client, ipv4Reply + payload)
             assertEquals(-1, client.getInputStream().read())
-            assertTrue(PowSocksConnectOnly.takeRecentLatencies().isEmpty())
             assertEquals(payload.size.toLong(), PowSocksConnectOnly.relayedPayloadBytes())
         }
     }
 
     @Test
-    fun elapsedTimeExpiresUnreadLatencyAndAgesActivity() {
+    fun elapsedTimeAgesActivity() {
         val now = AtomicLong(1_000L)
         val payload = byteArrayOf(21, 22)
         relay(upstream = { it.getOutputStream().write(ipv4Reply + payload) }, clock = now::get) { client ->
             assertBytes(client, ipv4Reply + payload)
             assertEquals(-1, client.getInputStream().read())
             assertEquals(0L, PowSocksConnectOnly.msSinceLastActivity())
-            val missedTime = PowQualityPolicy.RECENT_ACTIVITY_MS + 1
+            val missedTime = 45_001L
             now.addAndGet(missedTime)
-            assertTrue(PowSocksConnectOnly.takeRecentLatencies().isEmpty())
             assertEquals(missedTime, PowSocksConnectOnly.msSinceLastActivity())
         }
     }

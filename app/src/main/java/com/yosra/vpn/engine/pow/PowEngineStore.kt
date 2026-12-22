@@ -12,23 +12,17 @@ internal data class PowLastConnect(
     val transport: String = "",
     val ip: String = "",
     val peer: String = "",
-    /** chain / riseup / vpngate / warp / psiphon; blank on records from before EoW exits. */
+    /** chain / warp / psiphon; blank on records from before EoW exits. */
     val exitMode: String = "",
     val throughPsiphon: Boolean = true,
 ) {
     fun describe(): String {
         if (protocol.isBlank()) return ""
         if (protocol == "psiphon") return "Psiphon"
-        val name = when (protocol) {
-            "wireguard" -> "WireGuard"
-            "gool" -> "WARP-in-WARP"
-            "masque" -> "MASQUE"
-            else -> protocol
-        }
+        val name = if (protocol == "masque") "MASQUE" else protocol
         val transportLabel = when (transport) {
             "h2" -> "HTTP/2"
             "h3" -> "HTTP/3"
-            PowCoreConfig.NATIVE_H3_OVER_H2 -> PowCoreConfig.H3_NEW_METHOD_LABEL
             else -> ""
         }
         val host = peer.substringBefore('%').substringBefore(']')
@@ -39,8 +33,6 @@ internal data class PowLastConnect(
         }
         val head = listOf(name, transportLabel, ipLabel, peer).filter { it.isNotBlank() }.joinToString(" · ")
         val exit = when (exitMode) {
-            PowEngineSettings.EXIT_RISEUP -> "RiseupVPN"
-            PowEngineSettings.EXIT_VPNGATE -> "VPN Gate"
             PowEngineSettings.EXIT_WARP -> "WARP"
             PowEngineSettings.EXIT_CHAIN, PowEngineSettings.EXIT_PSIPHON -> "Psiphon"
             else -> if (throughPsiphon) "Psiphon" else "WARP"
@@ -69,15 +61,16 @@ class PowEngineStore private constructor(context: Context) {
             }
             edit.apply()
         }
-        // Toggles removed: force seamless/H2 speed features on for everyone.
-        if (!prefs.getBoolean(KEY_ADV_ALWAYS_ON_MIGRATION, false)) {
-            prefs.edit()
-                .putBoolean(KEY_GHOST_HANDOVER, true)
-                .putBoolean(KEY_H2_LARGE_WINDOWS, true)
-                .putBoolean(KEY_H2_SOCKET_TUNING, true)
-                .putBoolean(KEY_H2_SPEED_PICK, true)
-                .putBoolean(KEY_ADV_ALWAYS_ON_MIGRATION, true)
-                .apply()
+        // Official Aether core: physically drop the stored keys of every
+        // removed feature (Riseup/VPN Gate exits, our STUN opener,
+        // gateway ranking, parallel carriers, data-check/keepalive,
+        // OOB/ECH key fetch, ghost/quality/flip/idle, startup speed
+        // test). Values that need a replacement (exit mode, carrier
+        // choice) are migrated in PowEngineSettings.validated().
+        if (!prefs.getBoolean(KEY_REMOVED_FEATURES_CLEANUP, false)) {
+            val edit = prefs.edit().putBoolean(KEY_REMOVED_FEATURES_CLEANUP, true)
+            REMOVED_KEYS.forEach { edit.remove(it) }
+            edit.apply()
         }
         if (!prefs.getBoolean(KEY_H2_QUALITY_MIGRATION, false)) {
             prefs.edit()
@@ -87,9 +80,9 @@ class PowEngineStore private constructor(context: Context) {
         }
         if (!prefs.contains(KEY_LINK_RECIPE)) {
             val recipe = when (prefs.getString(KEY_OUTER, PowCoreConfig.OUTER_AUTO)) {
-                "wireguard" -> PowCoreConfig.RECIPE_WARP_ANY
-                "gool" -> PowCoreConfig.RECIPE_WOW_ANY
                 "masque" -> PowCoreConfig.RECIPE_MASQUE_H3
+                // Removed WireGuard/WoW outer transports land on Auto.
+                "wireguard", "gool" -> PowCoreConfig.RECIPE_AUTO
                 else -> PowCoreConfig.RECIPE_MASQUE_H2
             }
             prefs.edit().putString(KEY_LINK_RECIPE, recipe).apply()
@@ -117,33 +110,6 @@ class PowEngineStore private constructor(context: Context) {
         }
     }
 
-    init {
-        if (!prefs.getBoolean(KEY_DIRECT_EXIT_MIGRATION, false)) {
-            // EoW takes over the Riseup / VPN Gate exits: carry the choice
-            // and countries the user already made in Direct across, once.
-            // Direct's own prefs are left untouched, so downgrading or
-            // switching back to Direct keeps its exit exactly as it was.
-            val direct = appContext.getSharedPreferences(DIRECT_PREFS, Context.MODE_PRIVATE)
-            val migrated = read().withLegacyGateExit(
-                providerId = direct.getString("exitProvider", null),
-                legacyRiseupCountry = direct.getString("riseupCountry", "").orEmpty(),
-                legacyGateCountry = direct.getString("gateCountry", "").orEmpty(),
-                legacyGateCacheHours = direct.getInt(
-                    "gateCacheHours",
-                    PowEngineSettings.GATE_CACHE_DEFAULT_HOURS,
-                ),
-            )
-            prefs.edit()
-                .putString(KEY_EXIT_MODE, migrated.exitMode)
-                .putBoolean(KEY_CHAIN_PSIPHON, migrated.chainPsiphon)
-                .putString(KEY_RISEUP_COUNTRY, migrated.riseupCountry)
-                .putString(KEY_GATE_COUNTRY, migrated.gateCountry)
-                .putInt(KEY_GATE_CACHE_HOURS, migrated.gateCacheHours)
-                .putBoolean(KEY_DIRECT_EXIT_MIGRATION, true)
-                .apply()
-        }
-    }
-
     private val mutableSettings = MutableStateFlow(read())
     val settings: StateFlow<PowEngineSettings> = mutableSettings.asStateFlow()
 
@@ -164,45 +130,24 @@ class PowEngineStore private constructor(context: Context) {
             .putBoolean(KEY_H2_FRAGMENT, validated.h2Fragmentation)
             .putString(KEY_SCAN_MODE, validated.scanMode)
             .putBoolean(KEY_OPTIMIZED_MODE, validated.optimizedMode)
-            .remove(KEY_FIREWALL) // legacy operator profile, removed
             .putString(KEY_LINK_RECIPE, validated.linkRecipe)
             .putString(KEY_CARRIER_CHOICE, validated.carrierChoice)
-            .remove(KEY_SAVED_IPS_ONLY) // saved-IPs-only option removed; saved IPs are tried first, then scan continues
             .putBoolean(KEY_CHAIN_PSIPHON, validated.chainPsiphon)
             .putString(KEY_EXIT_MODE, validated.exitMode)
-            .putString(KEY_RISEUP_COUNTRY, validated.riseupCountry)
-            .putString(KEY_GATE_COUNTRY, validated.gateCountry)
-            .putInt(KEY_GATE_CACHE_HOURS, validated.gateCacheHours)
-            .putString(KEY_FETCH, validated.keyFetch)
             .putBoolean(KEY_PSIPHON_POOL, validated.psiphonTunnelPool)
             .putBoolean(KEY_QUIC_TUNED, validated.quicTuned)
-            .putBoolean(KEY_GHOST_HANDOVER, true)
             .putString(KEY_H2_FRAGMENT_MODE, validated.h2FragmentMode)
             .putBoolean(KEY_LOGCAT_MIRROR, validated.logcatMirror)
-            .putBoolean(KEY_H2_LARGE_WINDOWS, true)
-            .putBoolean(KEY_H2_SOCKET_TUNING, true)
-            .putBoolean(KEY_H2_SPEED_PICK, true)
             .putString(KEY_PSIPHON_STRATEGY, validated.psiphonStrategy)
             .putBoolean(KEY_PSIPHON_FALLBACK, validated.psiphonFallback)
-            .putBoolean(KEY_STARTUP_SPEED_TEST, validated.startupSpeedTest)
             .putString(KEY_H2_OBFUSCATION, validated.h2Obfuscation)
             .putInt(KEY_TUN_MTU, validated.tunMtu)
             .putBoolean(KEY_SOCKET_PROTECT, validated.socketProtectEnabled)
-            .remove(KEY_H2_OOB_FALLBACK)
             .putString(KEY_H2_FINGERPRINT, validated.h2Fingerprint)
             .putString(KEY_MASQUE_IP_VERSION, validated.masqueIpVersion)
             .putString(KEY_MASQUE_H2_SNI, validated.masqueH2Sni)
-            .putBoolean(KEY_MASQUE_DATA_CHECK, validated.masqueDataCheck)
-            .putInt(KEY_MASQUE_VALIDATE_SECS, validated.masqueValidateSecs)
-            .putInt(KEY_H2_KEEPALIVE_SECS, validated.h2KeepaliveSecs)
-            .putInt(KEY_H2_KEEPALIVE_TIMEOUT_SECS, validated.h2KeepaliveTimeoutSecs)
             .putString(KEY_MASQUE_CARRIER_MODE, validated.masqueCarrierMode)
-            .putBoolean(KEY_CARRIER_FLIP, validated.carrierFlipEnabled)
-            .putBoolean(KEY_IDLE_BRIDGE_CHECK, validated.idleBridgeCheck)
             .putBoolean(KEY_CHAIN_EXIT_BEHIND_WARP, validated.chainExitBehindWarp)
-            .putBoolean(KEY_MASQUE_STUN_OPENER, validated.masqueStunOpener)
-            .putBoolean(KEY_GATEWAY_RANKING, validated.gatewayThroughputRanking)
-            .putBoolean(KEY_PARALLEL_CARRIERS, validated.parallelMasqueCarriers)
             .putInt(KEY_TUN_TCP_BUFFER_KB, validated.tunTcpBufferKb)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
@@ -211,15 +156,20 @@ class PowEngineStore private constructor(context: Context) {
     }
 
     // Level B: per-network scoreboard — try netKey first, fallback to global.
+    // MASQUE is the only outer protocol of the official core; a remembered
+    // WireGuard/WoW value from an old build is ignored, never dialled.
     fun rememberedOuterProtocol(): String? {
         val netKey = PowNetworkScoreboard.networkKey(appContext)
-        PowNetworkScoreboard.loadOuter(prefs, netKey)?.let { return it }
-        return prefs.getString(KEY_OUTER_PROTOCOL, null)?.trim()?.lowercase()?.takeIf { it in PowCoreConfig.OUTER_LADDER }
+        PowNetworkScoreboard.loadOuter(prefs, netKey)
+            ?.takeIf { it == "masque" }
+            ?.let { return it }
+        return prefs.getString(KEY_OUTER_PROTOCOL, null)?.trim()?.lowercase()
+            ?.takeIf { it == "masque" }
     }
 
     fun saveOuterProtocol(protocol: String) {
         val clean = protocol.trim().lowercase()
-        if (clean !in PowCoreConfig.OUTER_LADDER) return
+        if (clean != "masque") return
         prefs.edit().putString(KEY_OUTER_PROTOCOL, clean).apply()
         PowNetworkScoreboard.saveOuter(prefs, PowNetworkScoreboard.networkKey(appContext), clean)
     }
@@ -279,20 +229,25 @@ class PowEngineStore private constructor(context: Context) {
         throughPsiphon: Boolean,
         exitMode: String = "",
     ) {
-        val clean = protocol.trim().lowercase()
-        if (clean.isEmpty()) return
-        val paths = learnedPaths()
-        val peer = when (clean) {
-            "gool" -> paths.wowLastPeer.orEmpty()
-            "psiphon" -> ""
-            else -> paths.masqueLastPeer.orEmpty().ifBlank { paths.wowLastPeer.orEmpty() }
+        // Removed carriers/exits never record again: WireGuard/WoW land
+        // on MASQUE, Riseup/VPN Gate on the Psiphon chain.
+        val clean = when (protocol.trim().lowercase()) {
+            "wireguard", "gool" -> "masque"
+            else -> protocol.trim().lowercase()
         }
+        if (clean.isEmpty()) return
+        val cleanExitMode = when (exitMode.trim().lowercase()) {
+            "riseup", "vpngate" -> PowEngineSettings.EXIT_CHAIN
+            else -> exitMode.trim().lowercase()
+        }
+        val paths = learnedPaths()
+        val peer = if (clean == "psiphon") "" else paths.masqueLastPeer.orEmpty()
         prefs.edit()
             .putString(KEY_LAST_PROTOCOL, clean)
             .putString(KEY_LAST_TRANSPORT, transport.trim().lowercase())
             .putString(KEY_LAST_IP, ip.trim().lowercase())
             .putBoolean(KEY_LAST_PSIPHON, throughPsiphon)
-            .putString(KEY_LAST_EXIT_MODE, exitMode.trim().lowercase())
+            .putString(KEY_LAST_EXIT_MODE, cleanExitMode)
             .putString(KEY_LAST_PEER, peer)
             .apply()
         mutableLastConnect.value = PowLastConnect(
@@ -300,7 +255,7 @@ class PowEngineStore private constructor(context: Context) {
             transport.trim().lowercase(),
             ip.trim().lowercase(),
             peer,
-            exitMode.trim().lowercase(),
+            cleanExitMode,
             throughPsiphon,
         )
     }
@@ -322,20 +277,11 @@ class PowEngineStore private constructor(context: Context) {
         // Migration: no exit_mode yet -> derive from the old chain/WARP boolean.
         exitMode = prefs.getString(KEY_EXIT_MODE, null)
             ?: if (prefs.getBoolean(KEY_CHAIN_PSIPHON, true)) PowEngineSettings.EXIT_CHAIN else PowEngineSettings.EXIT_WARP,
-        riseupCountry = prefs.getString(KEY_RISEUP_COUNTRY, "").orEmpty(),
-        gateCountry = prefs.getString(KEY_GATE_COUNTRY, "").orEmpty(),
-        gateCacheHours = prefs.getInt(KEY_GATE_CACHE_HOURS, PowEngineSettings.GATE_CACHE_DEFAULT_HOURS),
-        keyFetch = prefs.getString(KEY_FETCH, PowCoreConfig.KEY_AUTO).orEmpty(),
         psiphonTunnelPool = prefs.getBoolean(KEY_PSIPHON_POOL, false),
         quicTuned = prefs.getBoolean(KEY_QUIC_TUNED, false),
-        ghostHandover = true, // always on (UI toggle removed)
         logcatMirror = prefs.getBoolean(KEY_LOGCAT_MIRROR, true),
-        h2LargeWindows = true, // always on (UI toggle removed)
-        h2SocketTuning = true, // always on (UI toggle removed)
-        h2SpeedPick = true, // always on (UI toggle removed)
         psiphonStrategy = prefs.getString(KEY_PSIPHON_STRATEGY, "auto").orEmpty(),
         psiphonFallback = prefs.getBoolean(KEY_PSIPHON_FALLBACK, true),
-        startupSpeedTest = prefs.getBoolean(KEY_STARTUP_SPEED_TEST, false),
         h2Obfuscation = prefs.getString(KEY_H2_OBFUSCATION, PowEngineSettings.H2_OBFS_UNCHANGED).orEmpty(),
         tunMtu = prefs.getInt(KEY_TUN_MTU, PowEngineSettings.TUN_MTU_DEFAULT),
         h2FragmentMode = prefs.getString(KEY_H2_FRAGMENT_MODE, PowEngineSettings.H2_FRAG_AUTO).orEmpty(),
@@ -343,45 +289,47 @@ class PowEngineStore private constructor(context: Context) {
         h2Fingerprint = prefs.getString(KEY_H2_FINGERPRINT, PowEngineSettings.H2_FP_DEFAULT).orEmpty(),
         masqueIpVersion = prefs.getString(KEY_MASQUE_IP_VERSION, PowEngineSettings.MASQUE_IP_AUTO).orEmpty(),
         masqueH2Sni = prefs.getString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO).orEmpty(),
-        masqueDataCheck = prefs.getBoolean(KEY_MASQUE_DATA_CHECK, true),
-        masqueValidateSecs = prefs.getInt(
-            KEY_MASQUE_VALIDATE_SECS,
-            PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS,
-        ),
-        h2KeepaliveSecs = prefs.getInt(KEY_H2_KEEPALIVE_SECS, PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS),
-        h2KeepaliveTimeoutSecs = prefs.getInt(
-            KEY_H2_KEEPALIVE_TIMEOUT_SECS,
-            PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
-        ),
         masqueCarrierMode = prefs.getString(KEY_MASQUE_CARRIER_MODE, PowEngineSettings.CARRIER_AUTO).orEmpty(),
-        carrierFlipEnabled = prefs.getBoolean(KEY_CARRIER_FLIP, true),
-        idleBridgeCheck = prefs.getBoolean(KEY_IDLE_BRIDGE_CHECK, true),
         chainExitBehindWarp = prefs.getBoolean(KEY_CHAIN_EXIT_BEHIND_WARP, false),
-        // Missing key (fresh install or older prefs) stays off.
-        masqueStunOpener = prefs.getBoolean(KEY_MASQUE_STUN_OPENER, false),
-        gatewayThroughputRanking = prefs.getBoolean(KEY_GATEWAY_RANKING, true),
-        parallelMasqueCarriers = prefs.getBoolean(KEY_PARALLEL_CARRIERS, false),
         // Missing key stays on the low default buffer.
         tunTcpBufferKb = prefs.getInt(KEY_TUN_TCP_BUFFER_KB, PowEngineSettings.TUN_TCP_BUFFER_DEFAULT_KB),
     ).validated()
 
     private fun readLastConnect(): PowLastConnect {
-        val protocol = prefs.getString(KEY_LAST_PROTOCOL, null)?.trim()?.lowercase().orEmpty()
+        // Records from before the official core may name a removed
+        // carrier/exit; show their migrated replacement, never the dead
+        // feature (WireGuard/WoW -> MASQUE, H3-over-H2 -> H3,
+        // Riseup/VPN Gate -> Psiphon chain).
+        val stored = prefs.getString(KEY_LAST_PROTOCOL, null)?.trim()?.lowercase().orEmpty()
+        val protocol = when (stored) {
+            "wireguard", "gool" -> "masque"
+            else -> stored
+        }
         if (protocol.isNotEmpty()) {
+            val transport = prefs.getString(KEY_LAST_TRANSPORT, "").orEmpty()
+                .trim().lowercase()
+            val exitMode = prefs.getString(KEY_LAST_EXIT_MODE, "").orEmpty()
+                .trim().lowercase()
             return PowLastConnect(
                 protocol = protocol,
-                transport = prefs.getString(KEY_LAST_TRANSPORT, "").orEmpty(),
+                transport = if (transport == PowCoreConfig.NATIVE_H3_OVER_H2) "h3" else transport,
                 ip = prefs.getString(KEY_LAST_IP, "").orEmpty(),
                 peer = prefs.getString(KEY_LAST_PEER, "").orEmpty(),
-                exitMode = prefs.getString(KEY_LAST_EXIT_MODE, "").orEmpty(),
+                exitMode = when (exitMode) {
+                    "riseup", "vpngate" -> PowEngineSettings.EXIT_CHAIN
+                    else -> exitMode
+                },
                 throughPsiphon = prefs.getBoolean(KEY_LAST_PSIPHON, true),
             )
         }
         val outer = prefs.getString(KEY_OUTER_PROTOCOL, null)?.trim()?.lowercase().orEmpty()
-        if (outer !in PowCoreConfig.OUTER_LADDER) return PowLastConnect()
+        if (outer != "masque") return PowLastConnect()
         val paths = learnedPaths()
-        val peer = if (outer == "gool") paths.wowLastPeer.orEmpty() else paths.masqueLastPeer.orEmpty()
-        return PowLastConnect(protocol = outer, peer = peer, throughPsiphon = true)
+        return PowLastConnect(
+            protocol = outer,
+            peer = paths.masqueLastPeer.orEmpty(),
+            throughPsiphon = true,
+        )
     }
 
     companion object {
@@ -392,51 +340,25 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_H2_FRAGMENT = "h2_fragmentation"
         private const val KEY_SCAN_MODE = "scan_mode"
         private const val KEY_OPTIMIZED_MODE = "optimized_mode"
-        private const val KEY_FIREWALL = "firewall_profile"
         private const val KEY_LINK_RECIPE = "link_recipe"
         private const val KEY_CARRIER_CHOICE = "carrier_choice"
-        private const val KEY_SAVED_IPS_ONLY = "saved_ips_only"
         private const val KEY_CHAIN_PSIPHON = "chain_psiphon"
         private const val KEY_EXIT_MODE = "exit_mode"
-        private const val KEY_RISEUP_COUNTRY = "riseup_country"
-        private const val KEY_GATE_COUNTRY = "gate_country"
-        private const val KEY_GATE_CACHE_HOURS = "gate_cache_hours"
-        private const val KEY_DIRECT_EXIT_MIGRATION = "direct_exit_to_eow_v1"
-        /** Direct's prefs file, read once for the exit migration above. */
-        private const val DIRECT_PREFS = "engine_direct_v2"
-        private const val KEY_FETCH = "key_fetch"
         private const val KEY_PSIPHON_POOL = "psiphon_tunnel_pool"
         private const val KEY_QUIC_TUNED = "quic_tuned"
-        private const val KEY_ADV_ALWAYS_ON_MIGRATION = "adv_always_on_v1"
-        private const val KEY_GHOST_HANDOVER = "adv_ghost_handover"
         private const val KEY_LOGCAT_MIRROR = "adv_logcat_mirror"
-        private const val KEY_H2_LARGE_WINDOWS = "adv_h2_large_windows"
-        private const val KEY_H2_SOCKET_TUNING = "adv_h2_socket_tuning"
-        private const val KEY_H2_SPEED_PICK = "adv_h2_speed_pick"
         private const val KEY_PSIPHON_STRATEGY = "psiphon_connection_strategy"
         private const val KEY_PSIPHON_FALLBACK = "psiphon_fallback"
-        private const val KEY_STARTUP_SPEED_TEST = "adv_startup_speed_test"
         private const val KEY_H2_OBFUSCATION = "adv_h2_obfuscation"
         private const val KEY_TUN_MTU = "adv_tun_mtu"
         private const val KEY_H2_FRAGMENT_MODE = "adv_h2_fragment_mode"
         private const val KEY_SOCKET_PROTECT = "socket_protect_enabled"
-        /** Old MASQUE H2 OOB switch (builds 514-517); only removed from prefs now. */
-        private const val KEY_H2_OOB_FALLBACK = "adv_h2_oob_fallback"
         private const val KEY_H2_FINGERPRINT = "adv_h2_fingerprint"
         private const val KEY_MASQUE_IP_VERSION = "adv_masque_ip_version"
         private const val KEY_MASQUE_H2_SNI = "adv_masque_h2_sni"
         private const val KEY_MASQUE_SNI_AUTO_MIGRATION = "masque_sni_auto_v1"
-        private const val KEY_MASQUE_DATA_CHECK = "adv_masque_data_check"
-        private const val KEY_MASQUE_VALIDATE_SECS = "adv_masque_validate_secs"
-        private const val KEY_H2_KEEPALIVE_SECS = "adv_h2_keepalive_secs"
-        private const val KEY_H2_KEEPALIVE_TIMEOUT_SECS = "adv_h2_keepalive_timeout_secs"
         private const val KEY_MASQUE_CARRIER_MODE = "adv_masque_carrier_mode"
-        private const val KEY_CARRIER_FLIP = "adv_carrier_flip"
-        private const val KEY_IDLE_BRIDGE_CHECK = "adv_idle_bridge_check"
         private const val KEY_CHAIN_EXIT_BEHIND_WARP = "adv_chain_exit_behind_warp"
-        private const val KEY_MASQUE_STUN_OPENER = "adv_masque_stun_opener"
-        private const val KEY_GATEWAY_RANKING = "adv_gateway_throughput_ranking"
-        private const val KEY_PARALLEL_CARRIERS = "adv_parallel_masque_carriers"
         private const val KEY_TUN_TCP_BUFFER_KB = "adv_tun_tcp_buffer_kb"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
@@ -445,6 +367,21 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_LAST_EXIT_MODE = "last_connect_exit_mode"
         private const val KEY_LAST_PEER = "last_connect_peer"
         private const val KEY_H2_QUALITY_MIGRATION = "h2_fragment_off_for_quality"
+        private const val KEY_REMOVED_FEATURES_CLEANUP = "removed_features_cleanup_v1"
+
+        /** Stored keys of removed features, deleted once by the init cleanup. */
+        private val REMOVED_KEYS = listOf(
+            "riseup_country", "gate_country", "gate_cache_hours",
+            "direct_exit_to_eow_v1", "key_fetch",
+            "adv_always_on_v1", "adv_ghost_handover",
+            "adv_h2_large_windows", "adv_h2_socket_tuning", "adv_h2_speed_pick",
+            "adv_startup_speed_test", "adv_masque_data_check",
+            "adv_masque_validate_secs", "adv_h2_keepalive_secs",
+            "adv_h2_keepalive_timeout_secs", "adv_carrier_flip",
+            "adv_idle_bridge_check", "adv_masque_stun_opener",
+            "adv_gateway_throughput_ranking", "adv_parallel_masque_carriers",
+            "adv_h2_oob_fallback", "saved_ips_only", "firewall_profile",
+        )
         private const val KEY_CONNECT_FIRST_MIGRATION = "connect_first_outer_v1"
         private const val KEY_MASQUE_H2_DEFAULT_MIGRATION = "masque_h2_default_v1"
         private const val KEY_OUTER_PROTOCOL = "outer_protocol"

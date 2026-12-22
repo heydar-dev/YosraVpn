@@ -1,5 +1,0 @@
-# EoW exit countries bundled in the APK (VPN Gate refreshed 2026-12-21). Live directories replace these on refresh.
-# Format: provider<TAB>comma-separated lowercase country codes
-psiphon	at,au,be,bg,ca,ch,cz,de,dk,ee,es,fi,fr,gb,hu,id,ie,in,it,jp,lv,nl,no,pl,ro,rs,se,sg,sk,us
-riseup	ca,fr,nl,us
-vpngate	hk,hr,jp,kr,ru,th,us,vn

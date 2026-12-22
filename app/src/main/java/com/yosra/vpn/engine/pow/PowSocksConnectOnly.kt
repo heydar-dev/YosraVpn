@@ -65,7 +65,7 @@ internal object PowSocksConnectOnly {
         }
 
         fun takeLatencies(): List<Long> = synchronized(samples) {
-            val cutoff = elapsedRealtimeMs() - PowQualityPolicy.PASSIVE_SAMPLE_MAX_AGE_MS
+            val cutoff = elapsedRealtimeMs() - 30_000L
             samples.mapNotNull { if (it.measuredAtMs >= cutoff) it.latencyMs else null }
                 .also { samples.clear() }
         }
@@ -415,7 +415,7 @@ internal object PowSocksConnectOnly {
 
     fun setFailFast(enabled: Boolean) {
         connectTimeoutMs.set(
-            if (enabled) PowQualityPolicy.FAIL_FAST_MS else UPSTREAM_TIMEOUT_MS,
+            if (enabled) 1_200 else UPSTREAM_TIMEOUT_MS,
         )
     }
 

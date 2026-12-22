@@ -34,21 +34,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.PhoneIphone
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Shield
@@ -60,7 +54,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Radar
@@ -114,16 +107,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.yosra.vpn.engine.pow.PowNative
+import com.yosra.vpn.engine.pow.OfficialAetherCore
 import com.yosra.vpn.engine.pow.PowCoreConfig
 import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.engine.pow.PowEngineStore
-import com.yosra.vpn.engine.pow.PowIdentityStatus
 import com.yosra.vpn.engine.pow.PowLearnedPathSnapshot
 import com.yosra.vpn.engine.pow.PowPathMemory
-import com.yosra.vpn.engine.exit.ExitProvider
-import com.yosra.vpn.engine.exit.GateDirectory
-import com.yosra.vpn.engine.exit.RiseupDirectory
 import com.yosra.vpn.engine.pow.PowPhase
 import com.yosra.vpn.engine.pow.PowRegions
 import java.util.Locale
@@ -276,30 +265,6 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             homeLtr("MASQUE · HTTP/3"),
             homeText("MASQUE over QUIC/UDP only.", "فقط MASQUE روی QUIC/UDP."), icon = Icons.Outlined.Bolt,
         ),
-        PowMenuChoice(
-            PowCoreConfig.CHOICE_MASQUE_H3_OVER_H2,
-            homeLtr(PowCoreConfig.H3_NEW_METHOD_LABEL),
-            homeText(
-                "A new MASQUE connection method for HTTP/3.",
-                "روش جدید MASQUE برای اتصال HTTP/3.",
-            ), icon = Icons.AutoMirrored.Outlined.AltRoute,
-        ),
-        PowMenuChoice(
-            PowCoreConfig.CHOICE_WIREGUARD,
-            homeLtr("WireGuard"),
-            homeText(
-                "Plain WireGuard WARP. IP type comes from the IP setting below.",
-                "WARP با WireGuard ساده؛ نوع IP از تنظیم IP پایین می‌آید.",
-            ), icon = Icons.Outlined.Shield,
-        ),
-        PowMenuChoice(
-            PowCoreConfig.CHOICE_WOW,
-            homeText("WARP-in-WARP", "WARP داخل WARP"),
-            homeText(
-                "WARP inside WARP. IP type comes from the IP setting below.",
-                "WARP داخل WARP؛ نوع IP از تنظیم IP پایین می‌آید.",
-            ), icon = Icons.Outlined.Layers,
-        ),
     )
     val scans = listOf(
         PowMenuChoice(
@@ -323,25 +288,9 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             PowEngineSettings.EXIT_CHAIN,
             homeLtr("WARP → Psiphon"),
             homeText(
-                "Default. Traffic goes through WARP, then exits via Psiphon. Works best with WireGuard or MASQUE HTTP/2.",
-                "پیش‌فرض. ترافیک از WARP وارد Psiphon می‌شود. با WireGuard یا MASQUE HTTP/2 بهتر کار می‌کند.",
+                "Default. Traffic goes through WARP (MASQUE), then exits via Psiphon.",
+                "پیش‌فرض. ترافیک از WARP (MASQUE) وارد Psiphon می‌شود.",
             ), icon = Icons.AutoMirrored.Outlined.AltRoute,
-        ),
-        PowMenuChoice(
-            PowEngineSettings.EXIT_RISEUP,
-            homeLtr("WARP → RiseupVPN"),
-            homeText(
-                "Traffic goes through WARP, then exits via a RiseupVPN gateway in the country below.",
-                "ترافیک از WARP وارد درگاه RiseupVPN در کشور پایین می‌شود و از آنجا خارج می‌شود.",
-            ), icon = Icons.Outlined.Hub,
-        ),
-        PowMenuChoice(
-            PowEngineSettings.EXIT_VPNGATE,
-            homeLtr("WARP → VPN Gate"),
-            homeText(
-                "Traffic goes through WARP, then exits via a volunteer VPN Gate relay. Volunteer relays log connections.",
-                "ترافیک از WARP وارد سرور داوطلب VPN Gate می‌شود. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
-            ), icon = Icons.Outlined.Public,
         ),
         PowMenuChoice(
             PowEngineSettings.EXIT_WARP,
@@ -360,48 +309,6 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             ), icon = Icons.Outlined.Route,
         ),
     )
-    val fetches = listOf(
-        PowMenuChoice(
-            PowCoreConfig.KEY_AUTO,
-            homeText("Automatic", "خودکار"),
-            homeText(
-                "First the three OOB methods, one at a time (disoob-byte0-ttl1, then oob-insni+5-ttl1, then oob-byte0-nottl). Only if all three fail: relay, ECH, split ClientHello and the current network together; the first ready route sends the request.",
-                "اول سه روش OOB یکی‌یکی امتحان می‌شود (disoob-byte0-ttl1، بعد oob-insni+5-ttl1، بعد oob-byte0-nottl). فقط اگر هر سه ناموفق باشند، رله، ECH، تکه‌کردن ClientHello و شبکه فعلی با هم امتحان می‌شوند و اولین مسیر آماده درخواست را می‌فرستد.",
-            ), icon = Icons.Outlined.Radar,
-        ),
-        PowMenuChoice(
-            PowCoreConfig.KEY_OOB,
-            homeText("OOB only", "فقط OOB"),
-            homeText(
-                "Only the OOB desync (Android: oob-byte0-nottl first, then ttl1 variants; TLS 1.2 then 1.3). Winning method tried first next time. No relay, ECH or split hello.",
-                "فقط روش OOB، یکی‌یکی: disoob-byte0-ttl1، بعد oob-insni+5-ttl1، بعد oob-byte0-nottl (اول TLS 1.3، بعد TLS 1.2). روش برنده برای درخواست بعدی اول امتحان می‌شود. بدون رله، ECH یا تکه‌کردن ClientHello.",
-            ), icon = Icons.Outlined.VisibilityOff,
-        ),
-        PowMenuChoice(
-            PowCoreConfig.KEY_ECH,
-            homeLtr("ECH"),
-            homeText(
-                "Only ECH on a clean Cloudflare edge. No split hello and no direct route.",
-                "فقط ECH روی آی‌پی تمیز Cloudflare؛ بدون تکه‌کردن ClientHello و بدون مسیر مستقیم.",
-            ), icon = Icons.Outlined.Lock,
-        ),
-        PowMenuChoice(
-            PowCoreConfig.KEY_FRAGMENT,
-            homeText("Split ClientHello", "تکه‌کردن ClientHello"),
-            homeText(
-                "Only split ClientHello on a clean Cloudflare edge. No ECH and no direct route.",
-                "فقط ClientHello تکه‌تکه روی آی‌پی تمیز Cloudflare؛ بدون ECH و بدون مسیر مستقیم.",
-            ), icon = Icons.Outlined.ContentCut,
-        ),
-        PowMenuChoice(
-            PowCoreConfig.KEY_EXTERNAL,
-            homeText("Current network", "از شبکه فعلی"),
-            homeText(
-                "Uses this network as-is (or another VPN you already turned on). No edge probe.",
-                "از همین شبکه (یا VPN دیگری که روشن کرده‌ای) مستقیم می‌رود؛ آی‌پی تمیز اسکن نمی‌شود.",
-            ), icon = Icons.Outlined.Wifi,
-        ),
-    )
     val usesCleanH2 = settings.carrierChoice in setOf(
         PowCoreConfig.CHOICE_AUTO,
         PowCoreConfig.CHOICE_MASQUE_H2,
@@ -409,9 +316,12 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
 
     PowDirectional {
         Column(verticalArrangement = Arrangement.spacedBy(PowGap)) {
-            if (!PowNative.available) {
+            if (OfficialAetherCore.sdkAvailabilityError(android.os.Build.VERSION.SDK_INT) != null) {
                 Text(
-                    homeText(PowNative.unavailableReason, "این گوشی از خروجی روی وارپ (EoW) پشتیبانی نمی‌کند."),
+                    homeText(
+                        "EoW needs Android 10 or newer; Xray and Tor remain available on this device.",
+                        "خروجی روی وارپ (EoW) به اندروید ۱۰ یا بالاتر نیاز دارد؛ روی این گوشی Xray و Tor در دسترس‌اند.",
+                    ),
                     color = YosraColors.ErrorRed,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -451,13 +361,9 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                 )
                 if (settings.exitMode != PowEngineSettings.EXIT_WARP) {
                     PowRowDivider()
-                    PowCatalogRow(accent, settings.exitMode)
+                    PowCatalogRow(accent)
                     val nameLocale = if (persian) Locale("fa") else Locale.ENGLISH
-                    val providerName = when (settings.exitMode) {
-                        PowEngineSettings.EXIT_RISEUP -> homeLtr("RiseupVPN")
-                        PowEngineSettings.EXIT_VPNGATE -> homeLtr("VPN Gate")
-                        else -> homeText("Psiphon", "سایفون")
-                    }
+                    val providerName = homeText("Psiphon", "سایفون")
                     PowRowDivider()
                     PowCountryNavRow(
                         label = homeText("Exit country", "کشور خروجی"),
@@ -470,7 +376,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                     )
                 }
             }
-            PowAdvancedCard(store = store, settings = settings, exits = exits, scans = scans, fetches = fetches, accent = accent)
+            PowAdvancedCard(store = store, settings = settings, scans = scans, accent = accent)
         }
     }
 }
@@ -480,9 +386,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
 private fun PowAdvancedCard(
     store: PowEngineStore,
     settings: PowEngineSettings,
-    exits: List<PowMenuChoice>,
     scans: List<PowMenuChoice>,
-    fetches: List<PowMenuChoice>,
     accent: Color,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -563,9 +467,6 @@ private fun PowAdvancedCard(
             list
         }
     }
-    val validateSecs = PowEngineSettings.MASQUE_VALIDATE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "", icon = Icons.Outlined.CheckCircle) }
-    val keepaliveSecs = PowEngineSettings.H2_KEEPALIVE_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "", icon = Icons.Outlined.Sync) }
-    val keepaliveTimeoutSecs = PowEngineSettings.H2_KEEPALIVE_TIMEOUT_CHOICES.map { secs -> PowMenuChoice(secs.toString(), homeLtr("$secs s"), if (secs == PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS) homeText("Default", "پیش‌فرض") else "", icon = Icons.Outlined.Timer) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -612,20 +513,6 @@ private fun PowAdvancedCard(
             )
         }
         PowExpandBody(visible = expanded) {
-                PowCarrierSettingsPanel()
-                PowRowDivider()
-                PowSwitchRow(
-                    icon = Icons.Outlined.Call,
-                    title = homeText("STUN opener", "بازکننده STUN"),
-                    subtitle = homeText(
-                        "Before MASQUE HTTP/3, send a short call-like UDP (STUN) opener so the path looks like a voice call. Off by default; applies next connection.",
-                        "قبل از MASQUE HTTP/3 یک بازکنندهٔ کوتاه UDP شبیه تماس (STUN) می‌فرستد تا مسیر شبیه تماس صوتی دیده شود. پیش‌فرض خاموش است؛ از اتصال بعدی اعمال می‌شود.",
-                    ),
-                    checked = settings.masqueStunOpener,
-                    accent = accent,
-                    onCheckedChange = { store.save(settings.copy(masqueStunOpener = it)) },
-                )
-                PowRowDivider()
                 PowBufferPickerRow(
                     icon = Icons.Outlined.Speed,
                     label = homeText("Transfer buffer", "بافر انتقال"),
@@ -633,30 +520,6 @@ private fun PowAdvancedCard(
                     selectedKb = settings.tunTcpBufferKb,
                     accent = accent,
                     onSelectKb = { store.save(settings.copy(tunTcpBufferKb = it)) },
-                )
-                PowRowDivider()
-                PowSwitchRow(
-                    icon = Icons.Outlined.Speed,
-                    title = homeText("Rank gateways by speed", "رتبه‌بندی گیت‌وی بر اساس سرعت"),
-                    subtitle = homeText(
-                        "Short download sample on 2-3 healthy gateways, fastest wins. Cached per network. On by default; applies next connection.",
-                        "نمونهٔ دانلود کوتاه روی ۲ تا ۳ گیت‌وی سالم؛ سریع‌ترین انتخاب می‌شود و برای هر شبکه ذخیره می‌شود. پیش‌فرض روشن است؛ از اتصال بعدی اعمال می‌شود.",
-                    ),
-                    checked = settings.gatewayThroughputRanking,
-                    accent = accent,
-                    onCheckedChange = { store.save(settings.copy(gatewayThroughputRanking = it)) },
-                )
-                PowRowDivider()
-                PowSwitchRow(
-                    icon = Icons.Outlined.Hub,
-                    title = homeText("Parallel carriers", "حامل‌های موازی"),
-                    subtitle = homeText(
-                        "3 independent MASQUE carriers; each service stays on one carrier, services spread across them. Off by default; applies next connection.",
-                        "۳ حامل مستقل MASQUE؛ هر سرویس روی یک حامل می‌ماند و سرویس‌ها بینشان پخش می‌شوند. پیش‌فرض خاموش است؛ از اتصال بعدی اعمال می‌شود.",
-                    ),
-                    checked = settings.parallelMasqueCarriers,
-                    accent = accent,
-                    onCheckedChange = { store.save(settings.copy(parallelMasqueCarriers = it)) },
                 )
                 PowRowDivider()
                 PowPickerRow(
@@ -668,31 +531,6 @@ private fun PowAdvancedCard(
                     accent = accent,
                     onSelect = { store.save(settings.copy(scanMode = it)) },
                 )
-                if (settings.usesGateExit) {
-                    val provider = if (settings.exitMode == PowEngineSettings.EXIT_RISEUP) {
-                        ExitProvider.RISEUP
-                    } else {
-                        ExitProvider.VPN_GATE
-                    }
-                    if (provider == ExitProvider.VPN_GATE) {
-                        PowRowDivider()
-                        PowPickerRow(
-                            icon = Icons.Outlined.Refresh,
-                            label = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
-                            sheetTitle = homeText("Refresh server list", "تازه‌سازی فهرست سرورها"),
-                            subtitle = homeText(
-                                "On connection. Volunteer relays log connections.",
-                                "هنگام اتصال. سرورهای داوطلب اطلاعات اتصال را ثبت می‌کنند.",
-                            ),
-                            choices = PowEngineSettings.GATE_CACHE_CHOICES.map {
-                                PowMenuChoice(it.toString(), homeText("$it h", "$it ساعت"), icon = Icons.Outlined.Refresh)
-                            },
-                            selectedId = settings.gateCacheHours.toString(),
-                            accent = accent,
-                            onSelect = { store.save(settings.copy(gateCacheHours = it.toInt())) },
-                        )
-                    }
-                }
                 PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,
@@ -749,18 +587,6 @@ private fun PowAdvancedCard(
                 )
             }
             PowRowDivider()
-            PowSwitchRow(
-                icon = Icons.Outlined.Bolt,
-                title = homeText("Speed test when connecting", "تست سرعت هنگام اتصال"),
-                subtitle = homeText(
-                    "MASQUE H2 + Psiphon only. Uses data and adds connection time. Applies next connection.",
-                    "فقط MASQUE H2 + Psiphon؛ مصرف اینترنت و زمان اتصال بیشتر. از اتصال بعدی.",
-                ),
-                checked = settings.startupSpeedTest,
-                accent = accent,
-                onCheckedChange = { store.save(settings.copy(startupSpeedTest = it)) },
-            )
-            PowRowDivider()
             PowPickerRow(
                 icon = Icons.Outlined.Shield,
                 label = homeText("HTTP/2 obfuscation", "مبهم‌سازی HTTP/2"),
@@ -814,81 +640,6 @@ private fun PowAdvancedCard(
             )
             PowRowDivider()
             PowSwitchRow(
-                icon = Icons.Outlined.CheckCircle,
-                title = homeText("Check data really passes", "بررسی عبور واقعی داده"),
-                subtitle = homeText(
-                    "Before accepting a MASQUE H2 server, prove traffic flows through it. Off connects faster but may pick a dead path. Applies next connection.",
-                    "قبل از قبول سرور MASQUE H2 ثابت می‌کند داده از آن رد می‌شود. خاموش سریع‌تر وصل می‌شود ولی ممکن است مسیر مرده انتخاب شود. از اتصال بعدی.",
-                ),
-                checked = settings.masqueDataCheck,
-                accent = accent,
-                onCheckedChange = { store.save(settings.copy(masqueDataCheck = it)) },
-            )
-            PowRowDivider()
-            PowPickerRow(
-                icon = Icons.Outlined.Speed,
-                label = homeText("Data check time limit", "مهلت بررسی داده"),
-                subtitle = homeText(
-                    "How long the data check may take before trying another server",
-                    "بررسی داده چقدر طول بکشد تا سرور دیگری امتحان شود",
-                ),
-                sheetTitle = homeText("Data check time limit", "مهلت بررسی داده"),
-                choices = validateSecs,
-                selectedId = settings.masqueValidateSecs.toString(),
-                accent = accent,
-                onSelect = { id ->
-                    store.save(
-                        settings.copy(
-                            masqueValidateSecs = id.toIntOrNull()
-                                ?: PowEngineSettings.MASQUE_VALIDATE_DEFAULT_SECS,
-                        ),
-                    )
-                },
-            )
-            PowRowDivider()
-            PowPickerRow(
-                icon = Icons.Outlined.Refresh,
-                label = homeText("Keepalive interval", "فاصلهٔ نگه‌داری اتصال"),
-                subtitle = homeText(
-                    "How often MASQUE H2 pings the server to keep the link alive",
-                    "MASQUE H2 هر چند وقت یک بار به سرور پینگ بزند تا اتصال زنده بماند",
-                ),
-                sheetTitle = homeText("Keepalive interval", "فاصلهٔ نگه‌داری اتصال"),
-                choices = keepaliveSecs,
-                selectedId = settings.h2KeepaliveSecs.toString(),
-                accent = accent,
-                onSelect = { id ->
-                    store.save(
-                        settings.copy(
-                            h2KeepaliveSecs = id.toIntOrNull()
-                                ?: PowEngineSettings.H2_KEEPALIVE_DEFAULT_SECS,
-                        ),
-                    )
-                },
-            )
-            PowRowDivider()
-            PowPickerRow(
-                icon = Icons.Outlined.Radar,
-                label = homeText("Keepalive reply wait", "مهلت پاسخ نگه‌داری اتصال"),
-                subtitle = homeText(
-                    "No reply within this time drops the link and rescans",
-                    "اگر در این مدت پاسخی نیاید، اتصال قطع و دوباره اسکن می‌شود",
-                ),
-                sheetTitle = homeText("Keepalive reply wait", "مهلت پاسخ نگه‌داری اتصال"),
-                choices = keepaliveTimeoutSecs,
-                selectedId = settings.h2KeepaliveTimeoutSecs.toString(),
-                accent = accent,
-                onSelect = { id ->
-                    store.save(
-                        settings.copy(
-                            h2KeepaliveTimeoutSecs = id.toIntOrNull()
-                                ?: PowEngineSettings.H2_KEEPALIVE_TIMEOUT_DEFAULT_SECS,
-                        ),
-                    )
-                },
-            )
-            PowRowDivider()
-            PowSwitchRow(
                 icon = Icons.AutoMirrored.Outlined.AltRoute,
                 title = homeText("Two tunnels at once", "دو تونل همزمان"),
                 subtitle = homeText(
@@ -909,7 +660,6 @@ private fun PowAdvancedCard(
                 onCheckedChange = { store.save(settings.copy(logcatMirror = it)) },
             )
             PowRowDivider()
-            PowKeyCard(store = store, settings = settings, fetches = fetches, accent = accent)
             PowLearnedPathsCard(store = store, accent = accent)
         }
     }
@@ -1142,7 +892,7 @@ internal fun PowSwitchRow(
     }
 }
 
-/** Country row that opens the default full-screen country UI, shared by Psiphon, Riseup and VPN Gate. */
+/** Country row that opens the default full-screen Psiphon country UI. */
 @Composable
 internal fun PowCountryNavRow(
     label: String,
@@ -1954,259 +1704,6 @@ internal fun PowExpandBody(visible: Boolean, content: @Composable () -> Unit) {
     }
 }
 
-@Composable
-private fun PowKeyCard(
-    store: PowEngineStore,
-    settings: PowEngineSettings,
-    fetches: List<PowMenuChoice>,
-    accent: Color,
-) {
-    val context = LocalContext.current
-    var revision by remember { mutableIntStateOf(0) }
-    val identity = remember(revision) {
-        runCatching { PowIdentityStatus.read(context) }.getOrDefault(PowIdentityStatus.EMPTY)
-    }
-    var expanded by remember { mutableStateOf(false) }
-    var note by remember { mutableStateOf("") }
-    var fetching by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val fetchingLabel = homeText("Getting the key…", "در حال گرفتن کلید…")
-    val busyLabel = homeText("Disconnect EoW first.", "اول اتصال خروجی روی وارپ را قطع کن.")
-    val fetchedLabel = homeText("Key saved.", "کلید ذخیره شد.")
-    val failedLabel = homeText("Key request failed.", "گرفتن کلید ناموفق بود.")
-    val certAskingLabel = homeText("Getting a certificate…", "در حال گرفتن گواهی…")
-    val certButtonLabel = homeText("New certificate", "گواهی جدید")
-    val certSavedLabel = homeText("New certificate saved.", "گواهی جدید ذخیره شد.")
-    val certFailedLabel = homeText("Certificate request failed.", "گرفتن گواهی ناموفق بود.")
-    val successNotes = setOf(fetchingLabel, fetchedLabel, certAskingLabel, certSavedLabel)
-    val status = when {
-        identity.enrolled && identity.masqueCertificate -> homeText("Saved", "ذخیره شده")
-        identity.enrolled -> homeText("WARP key only", "فقط کلید WARP")
-        identity.present -> homeText("Incomplete", "ناقص")
-        else -> homeText("Not saved yet", "هنوز گرفته نشده")
-    }
-    val statusColor = when {
-        identity.enrolled && identity.masqueCertificate -> YosraColors.ConnectedGreen
-        identity.enrolled || identity.present -> YosraColors.DisconnectingAmber
-        else -> YosraColors.TextSecondary
-    }
-    val fetchTitle = (fetches.firstOrNull { it.id == settings.keyFetch } ?: fetches.first()).title
-    PowCard {
-        PowExpandRow(
-            icon = Icons.Outlined.Key,
-            tint = accent,
-            title = homeText("Account key", "کلید حساب"),
-            subtitle = latinDigits(homeText("Route: ", "روش گرفتن: ") + fetchTitle),
-            badge = status,
-            badgeColor = statusColor,
-            expanded = expanded,
-            onToggle = { expanded = !expanded },
-        )
-        PowExpandBody(expanded) {
-            Column(
-                modifier = Modifier.padding(PowPad),
-                verticalArrangement = Arrangement.spacedBy(PowGap),
-            ) {
-                if (!identity.present) {
-                    PowHint(
-                        homeText(
-                            "The first connect gets a key automatically. It lasts about a year.",
-                            "در اولین اتصال، کلید خودکار گرفته می‌شود و حدود یک سال اعتبار دارد.",
-                        ),
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color.White.copy(alpha = 0.03f), PowShape)
-                            .border(1.dp, PowBorder, PowShape)
-                            .padding(horizontal = PowPad, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (identity.deviceId.isNotBlank()) {
-                            PowMemoryLine(homeText("Device", "دستگاه"), shortId(identity.deviceId))
-                        }
-                        if (identity.ipv4.isNotBlank()) PowMemoryLine(homeLtr("IPv4"), identity.ipv4)
-                        if (identity.ipv6.isNotBlank()) PowMemoryLine(homeLtr("IPv6"), identity.ipv6)
-                        if (identity.endpoint.isNotBlank()) {
-                            PowMemoryLine(homeText("Endpoint", "آدرس سرور"), identity.endpoint)
-                        }
-                        if (identity.organization.isNotBlank()) {
-                            PowMemoryLine(homeText("Organization", "سازمان"), identity.organization)
-                        }
-                        PowMemoryLine(
-                            homeText("MASQUE certificate", "گواهی MASQUE"),
-                            if (identity.masqueCertificate) {
-                                identity.issuedLabel().ifBlank { homeText("Yes", "دارد") }
-                            } else {
-                                homeText("Missing", "ندارد")
-                            },
-                        )
-                        if (identity.peerPublicPrefix.isNotBlank()) {
-                            PowMemoryLine(homeText("Peer", "کلید همتا"), identity.peerPublicPrefix)
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PowButton(
-                        text = if (fetching) fetchingLabel else homeText("Get key now", "گرفتن کلید"),
-                        enabled = !fetching,
-                        accent = accent,
-                        filled = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = fetchKey@{
-                            if (PowNative.isRunning()) {
-                                note = busyLabel
-                                return@fetchKey
-                            }
-                            fetching = true
-                            note = fetchingLabel
-                            scope.launch {
-                                val seen = mutableSetOf<String>()
-                                fun flushKeyLog() {
-                                    PowNative.lastLog().lineSequence().forEach { line ->
-                                        if (line.startsWith("Key:") && seen.add(line)) {
-                                            AppLogRepository.info(LogSource.POW, line.take(500))
-                                        }
-                                    }
-                                }
-                                val failure = withContext(Dispatchers.IO) {
-                                    coroutineScope {
-                                        val work = async {
-                                            runCatching {
-                                            PowNative.prepare(
-                                                PowCoreConfig.keyRequestJson(context, settings, "masque"),
-                                            )
-                                            }.exceptionOrNull()
-                                        }
-                                        while (work.isActive) {
-                                            flushKeyLog()
-                                            delay(400)
-                                        }
-                                        flushKeyLog()
-                                        work.await()
-                                    }
-                                }
-                                flushKeyLog()
-                                fetching = false
-                                revision += 1
-                                note = if (failure == null) {
-                                    fetchedLabel
-                                } else {
-                                    PowNative.lastError().ifBlank { failure.message ?: failedLabel }
-                                }
-                            }
-                        },
-                    )
-                    PowButton(
-                        text = if (fetching) certAskingLabel else certButtonLabel,
-                        enabled = !fetching,
-                        accent = accent,
-                        filled = false,
-                        modifier = Modifier.weight(1f),
-                        onClick = renewCert@{
-                            if (PowNative.isRunning()) {
-                                note = busyLabel
-                                return@renewCert
-                            }
-                            fetching = true
-                            note = certAskingLabel
-                            scope.launch {
-                                val seen = mutableSetOf<String>()
-                                fun flushCertLog() {
-                                    PowNative.lastLog().lineSequence().forEach { line ->
-                                        if ((line.startsWith("Cert:") || line.startsWith("Key:")) && seen.add(line)) {
-                                            AppLogRepository.info(LogSource.POW, line.take(500))
-                                        }
-                                    }
-                                }
-                                val failure = withContext(Dispatchers.IO) {
-                                    coroutineScope {
-                                        val work = async {
-                                            runCatching {
-                                                PowNative.prepare(PowCoreConfig.certRenewJson(context, settings))
-                                            }.exceptionOrNull()
-                                        }
-                                        while (work.isActive) {
-                                            flushCertLog()
-                                            delay(400)
-                                        }
-                                        flushCertLog()
-                                        work.await()
-                                    }
-                                }
-                                flushCertLog()
-                                fetching = false
-                                revision += 1
-                                note = if (failure == null) {
-                                    certSavedLabel
-                                } else {
-                                    PowNative.lastError().ifBlank { failure.message ?: certFailedLabel }
-                                }
-                            }
-                        },
-                    )
-                }
-                PowHint(
-                    homeText(
-                        "Get key: fetches a key and builds its MASQUE certificate. New certificate: refreshes the certificate on the current key; reconnect once it says saved.",
-                        "«گرفتن کلید» کلید و گواهی MASQUE را می‌سازد. «گواهی جدید» روی همین کلید گواهی تازه می‌گیرد؛ بعد از «ذخیره شد» دوباره وصل شو.",
-                    ),
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(PowShape)
-                        .background(Color.White.copy(alpha = 0.03f))
-                        .border(1.dp, PowBorder, PowShape),
-                ) {
-                    PowPickerRow(
-                        icon = Icons.Outlined.Route,
-                        label = homeText("Key request route", "روش گرفتن کلید"),
-                        sheetTitle = homeText("Key request route", "روش گرفتن کلید"),
-                        choices = fetches,
-                        selectedId = settings.keyFetch,
-                        accent = accent,
-                        onSelect = { store.save(settings.copy(keyFetch = it)) },
-                    )
-                }
-                val deletedNote = homeText("Deleted. The next connect gets a new key.", "حذف شد. اتصال بعدی کلید جدید می‌گیرد.")
-                val missingNote = homeText("No key was saved.", "کلیدی ذخیره نشده بود.")
-                if (note.isNotBlank()) {
-                    val good = note in successNotes || note == deletedNote
-                    Text(
-                        latinDigits(note),
-                        color = if (good) YosraColors.ConnectedGreen else YosraColors.DisconnectingAmber,
-                        fontSize = 12.5.sp,
-                        lineHeight = PowHintLine,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                (if (good) YosraColors.ConnectedGreen else YosraColors.DisconnectingAmber).copy(alpha = 0.08f),
-                                PowShape,
-                            )
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-                Text(
-                    homeText("Delete saved key", "حذف کلید ذخیره‌شده"),
-                    color = YosraColors.ErrorRed.copy(alpha = 0.9f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(PowShape)
-                        .clickable {
-                            val removed = PowIdentityStatus.forget(context)
-                            revision += 1
-                            note = if (removed) deletedNote else missingNote
-                        }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                )
-            }
-        }
-    }
-}
-
 private fun shortId(value: String): String =
     if (value.length <= 18) value else value.take(8) + "…" + value.takeLast(4)
 
@@ -2273,14 +1770,8 @@ private fun PowLearnedPathsCard(
                         PowMemoryLine(ltrValue(PowPathMemory.networkLabel(row.networkKey)), "$outer$rtt")
                     }
                     snapshot.masqueLastPeer?.let { peer ->
-                        val hop = when (snapshot.globalOuter) {
-                            "wireguard" -> "WireGuard"
-                            "gool" -> "WoW"
-                            else -> "MASQUE"
-                        }
-                        PowMemoryLine(homeLtr(hop), peer)
+                        PowMemoryLine(homeLtr("MASQUE"), peer)
                     }
-                    snapshot.wowLastPeer?.let { PowMemoryLine(homeLtr("WoW"), it) }
                     if (snapshot.masqueCachedGateways.isNotEmpty()) {
                         val extra = snapshot.masqueCachedGateways.size - 2
                         val value = buildString {
@@ -2344,24 +1835,13 @@ internal fun PowMemoryLine(title: String, value: String) {
     }
 }
 
+/** Psiphon server-list row: bundled list, refresh with progress. */
 @Composable
-private fun PowCatalogRow(accent: Color, exitMode: String) {
+private fun PowCatalogRow(accent: Color) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val psiphonState by PowServerCatalog.state.collectAsStateWithLifecycle()
-    val riseupState by RiseupDirectory.updateState.collectAsStateWithLifecycle()
-    val gateState by GateDirectory.updateState.collectAsStateWithLifecycle()
-    val state = when (exitMode) {
-        PowEngineSettings.EXIT_RISEUP -> riseupState
-        PowEngineSettings.EXIT_VPNGATE -> gateState
-        else -> psiphonState
-    }
-    LaunchedEffect(context, exitMode) {
-        when (exitMode) {
-            PowEngineSettings.EXIT_RISEUP -> RiseupDirectory.loadReceipt(context)
-            PowEngineSettings.EXIT_VPNGATE -> GateDirectory.loadReceipt(context)
-            else -> PowServerCatalog.loadReceipt(context)
-        }
+    val state by PowServerCatalog.state.collectAsStateWithLifecycle()
+    LaunchedEffect(context) {
+        PowServerCatalog.loadReceipt(context)
     }
     var details by remember { mutableStateOf(false) }
     val locale = if (LocalHomePersian.current) java.util.Locale("fa", "IR") else java.util.Locale.ENGLISH
@@ -2394,11 +1874,7 @@ private fun PowCatalogRow(accent: Color, exitMode: String) {
                 PowIconTile(Icons.Outlined.Hub, accent)
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(
-                        when (exitMode) {
-                            PowEngineSettings.EXIT_RISEUP -> homeText("Riseup servers", "سرورهای Riseup")
-                            PowEngineSettings.EXIT_VPNGATE -> homeText("VPN Gate servers", "سرورهای VPN Gate")
-                            else -> homeText("Psiphon servers", "سرورهای سایفون")
-                        },
+                        homeText("Psiphon servers", "سرورهای سایفون"),
                         color = YosraColors.TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -2414,11 +1890,7 @@ private fun PowCatalogRow(accent: Color, exitMode: String) {
                 Modifier.heightIn(min = 48.dp).clip(CircleShape)
                     .clickable(enabled = step == null, role = Role.Button,
                         onClickLabel = homeText("Update server list", "به‌روزرسانی فهرست سرورها")) {
-                        when (exitMode) {
-                            PowEngineSettings.EXIT_RISEUP -> scope.launch { RiseupDirectory.refreshCountries(context) }
-                            PowEngineSettings.EXIT_VPNGATE -> scope.launch { GateDirectory.refreshCountries(context) }
-                            else -> PowServerCatalog.refresh(context)
-                        }
+                        PowServerCatalog.refresh(context)
                     },
                 contentAlignment = Alignment.Center,
             ) {
