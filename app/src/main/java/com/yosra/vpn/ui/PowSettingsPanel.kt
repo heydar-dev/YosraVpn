@@ -309,7 +309,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
         PowMenuChoice(
             PowCoreConfig.SCAN_TURBO,
             homeText("Fast", "سریع"),
-            homeText("Default. Short scan, quickest connect.", "پیش‌فرض. اسکن کوتاه و اتصال سریع‌تر."), icon = Icons.Outlined.Bolt,
+            homeText("Default. First healthy gateway, quickest connect; TLS and speed are verified in the app.", "پیش‌فرض. اولین گیت‌وی سالم و سریع‌ترین اتصال؛ تأیید TLS و سنجش سرعت داخل خود برنامه انجام می‌شود."), icon = Icons.Outlined.Bolt,
         ),
         PowMenuChoice(
             PowCoreConfig.SCAN_BALANCED,
@@ -600,18 +600,6 @@ private fun PowAdvancedCard(
             )
         }
         PowExpandBody(visible = expanded) {
-                PowSwitchRow(
-                    icon = Icons.Outlined.NetworkCheck,
-                    title = homeText("Real carrier verification", "بررسی واقعی حامل"),
-                    subtitle = homeText(
-                        "A gateway is trusted only after a real tunnel carries a real HTTP request; connecting can take longer",
-                        "گیت‌وی فقط وقتی پذیرفته می‌شود که تونل واقعی یک درخواست HTTP واقعی را رد کند؛ اتصال ممکن است دیرتر آماده شود",
-                    ),
-                    checked = settings.carrierRealVerify,
-                    accent = accent,
-                    onCheckedChange = { store.save(settings.copy(carrierRealVerify = it)) },
-                )
-                PowRowDivider()
                 PowBufferPickerRow(
                     icon = Icons.Outlined.Speed,
                     label = homeText("Transfer buffer", "بافر انتقال"),
@@ -643,8 +631,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_BEST,
                             homeText("Best speed", "بهترین سرعت"),
                             homeText(
-                                "Default ranking. Scans once in your chosen search mode (turbo by default; balanced builds a bigger pool, stopping after 6 accepted or 30s; thorough checks all), then TLS handshake verified and speed checked before connecting, only on that scan's accepted gateways (at most 3, best first; turbo scans again if none passes, rejected gateways are never re-measured). Test download up to 8 MB per check.",
-                                "رتبه‌بندی پیش‌فرض. یک بار با حالت جستجوی انتخابی خودت اسکن می‌کند (پیش‌فرض سریع؛ متعادل مخزن بزرگ‌تر می‌سازد و بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود؛ دقیق همه را می‌گردد)، بعد تأیید هندشیک TLS و سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ سرعت فقط روی قبول‌شده‌های همان اسکن سنجیده می‌شود (حداکثر ۳ تا، بهترین اول؛ در اسکن سریع اگر هیچ‌کدام رد نشد دوباره اسکن می‌شود و گیت‌وی ردشده دوباره سنجیده نمی‌شود). هر سنجش تا 8 MB دانلود آزمایشی.",
+                                "Default ranking. Scans once in your chosen search mode (turbo by default; balanced builds a bigger pool, stopping after 6 accepted or 30s; thorough checks all), then TLS handshake verified and speed checked before connecting, only on that scan's accepted gateways (at most 3, best first; if the fast scan returns only rejected gateways, one bigger-pool scan follows instead of repeating it, and rejected gateways are never re-measured). Test download up to 8 MB per check.",
+                                "رتبه‌بندی پیش‌فرض. یک بار با حالت جستجوی انتخابی خودت اسکن می‌کند (پیش‌فرض سریع؛ متعادل مخزن بزرگ‌تر می‌سازد و بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود؛ دقیق همه را می‌گردد)، بعد تأیید هندشیک TLS و سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ سرعت فقط روی قبول‌شده‌های همان اسکن سنجیده می‌شود (حداکثر ۳ تا، بهترین اول؛ اگر اسکن سریع فقط گیت‌وی‌های ردشده را برگرداند، به‌جای تکرارش یک اسکن با مخزن بزرگ‌تر انجام می‌شود و گیت‌وی ردشده دوباره سنجیده نمی‌شود). هر سنجش تا 8 MB دانلود آزمایشی.",
                             ),
                             icon = Icons.Outlined.NetworkCheck,
                         ),

@@ -104,7 +104,6 @@ class PowEngineStore private constructor(context: Context) {
                 .putString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF)
                 .putInt(KEY_TUN_MTU, 1280)
                 .putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO)
-                .putBoolean(KEY_CARRIER_REAL_VERIFY, true)
                 .apply()
         }
         if (!prefs.getBoolean(KEY_TURBO_SCAN_DEFAULT_MIGRATION, false)) {
@@ -118,6 +117,12 @@ class PowEngineStore private constructor(context: Context) {
                 .putBoolean(KEY_TURBO_SCAN_DEFAULT_MIGRATION, true)
                 .putString(KEY_SCAN_MODE, PowCoreConfig.SCAN_TURBO)
                 .apply()
+        }
+        // The real-verification toggle is gone: TLS + real-data
+        // verification always runs at the app layer and the chosen
+        // scan mode is never overridden, so the stored key is dead.
+        if (prefs.contains(KEY_CARRIER_REAL_VERIFY)) {
+            prefs.edit().remove(KEY_CARRIER_REAL_VERIFY).apply()
         }
         if (!prefs.contains(KEY_MASQUE_H2_SNI)) {
             prefs.edit().putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO).apply()
@@ -227,7 +232,6 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_MASQUE_OPENER, validated.masqueOpenerMode)
             .putString(KEY_GOOL_EXIT, validated.goolExitMode)
             .putString(KEY_HANDSHAKE_EXIT, validated.handshakeExitMode)
-            .putBoolean(KEY_CARRIER_REAL_VERIFY, validated.carrierRealVerify)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -381,7 +385,6 @@ class PowEngineStore private constructor(context: Context) {
         masqueOpenerMode = readOpenerMode(),
         goolExitMode = prefs.getString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_AUTO).orEmpty(),
         handshakeExitMode = prefs.getString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF).orEmpty(),
-        carrierRealVerify = prefs.getBoolean(KEY_CARRIER_REAL_VERIFY, true),
     ).validated()
 
     /**

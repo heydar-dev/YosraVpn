@@ -1694,6 +1694,12 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("Registering WARP identity") -> PowStepCopy("Registering WARP identity")
             text.startsWith("WARP identity ready") -> PowStepCopy("WARP identity ready")
             text.startsWith("Trying saved gateway") -> PowStepCopy("Trying saved gateway")
+            text.startsWith("Saved gateways did not answer") -> PowStepCopy(
+                "Saved gateways did not answer; scanning fresh",
+            )
+            text.startsWith("Bigger-pool scan") -> PowStepCopy(
+                "Bigger-pool scan: fast scan returned only rejected gateways",
+            )
             text.startsWith("No usable gateway found") -> PowStepCopy("No usable gateway found")
             text.startsWith("WARP tunnel established") -> PowStepCopy("WARP tunnel established")
             text.startsWith("WARP SOCKS listening") -> PowStepCopy("WARP tunnel ready")
@@ -2078,6 +2084,12 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Registering WARP identity") -> PowStepCopy("ثبت هویت WARP")
         text.startsWith("WARP identity ready") -> PowStepCopy("هویت WARP آماده شد")
         text.startsWith("Trying saved gateway") -> PowStepCopy("امتحان گیت‌وی ذخیره‌شده")
+        text.startsWith("Saved gateways did not answer") -> PowStepCopy(
+            "گیت‌وی‌های ذخیره‌شده جواب ندادند؛ اسکن تازه شروع شد",
+        )
+        text.startsWith("Bigger-pool scan") -> PowStepCopy(
+            "اسکن با مخزن بزرگ‌تر: اسکن سریع فقط گیت‌وی‌های ردشده را برگرداند",
+        )
         text.startsWith("No usable gateway found") -> PowStepCopy("هیچ گیت‌وی سالمی پیدا نشد")
         text.startsWith("WARP tunnel established") -> PowStepCopy("تونل WARP برقرار شد")
         text.startsWith("WARP SOCKS listening") -> PowStepCopy("تونل WARP آماده شد")

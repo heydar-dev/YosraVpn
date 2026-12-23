@@ -639,7 +639,7 @@ class PowConnectionCoordinator(
                 retuneInnerOnly(reason)
             } else {
                 AppLogRepository.info(LogSource.POW, "Outer down or SOCKS dead — full outer then Psiphon rebuild")
-                retuneLocked(reason)
+                retuneLocked(reason, freshScan = escalateCleanRestart)
             }
             if (recovered) resetWatchdogBaseline()
             recovered
@@ -962,8 +962,9 @@ class PowConnectionCoordinator(
      *   through the tunnel ([PowGatewaySpeedProbe.verifyTls]). A TLS
      *   failure rejects the gateway in every mode.
      * - Best speed: the first scan follows the user's chosen
-     *   search mode — thorough walks all candidates, turbo keeps
-     *   the core scan (ironclad with real verification), and
+     *   search mode — thorough walks all candidates, turbo runs
+     *   the core's real turbo scan (first healthy gateway; the
+     *   TLS + speed gate below is the real verification), and
      *   balanced always runs the app-layer pool scan (every
      *   ranking mode, Heydar): a thorough core scan stopped at
      *   6 accepted gateways or ~30s, because the core's own
@@ -1044,6 +1045,13 @@ class PowConnectionCoordinator(
         var poolBuilt = false
         var scanAfterCacheUsed = false
         var turboRescanCycles = 0
+        // A turbo rescan that returns only already-rejected
+        // gateways must not repeat (run-109 log: 5 cycles of the
+        // same two gateways, ~20s each). It escalates once to a
+        // bigger-pool (balanced) scan for a fresh candidate, and
+        // after that the gate fails clearly instead of looping.
+        var turboRescanNoFresh = false
+        var balancedEscalationUsed = false
         val triedGateways = mutableSetOf<String>()
         // Rejected in THIS connection try only (TLS / speed / dead
         // cached / pin that never came up), exact ip:port. Never
@@ -1062,7 +1070,9 @@ class PowConnectionCoordinator(
                 it.gateway !in triedGateways && it.gateway !in rejectedGateways
             } ||
                 ((bestMode || balancedPool) && !poolBuilt && !scanAfterCacheUsed) ||
-                (turboScan && turboRescanCycles < MAX_TURBO_RESCAN_CYCLES)
+                (turboScan && !balancedEscalationUsed &&
+                    (turboRescanCycles < MAX_TURBO_RESCAN_CYCLES ||
+                        turboRescanNoFresh))
 
         /**
          * Next Best attempt without a replacement rescan: the next
@@ -1146,10 +1156,46 @@ class PowConnectionCoordinator(
                     )
                 }
             }
-            if (turboScan && turboRescanCycles < MAX_TURBO_RESCAN_CYCLES) {
+            if (turboScan && !balancedEscalationUsed &&
+                (turboRescanNoFresh ||
+                    turboRescanCycles >= MAX_TURBO_RESCAN_CYCLES)
+            ) {
+                // The turbo rescan returned only gateways already
+                // rejected in this try (or its cycles are spent):
+                // repeating it would rediscover the same addresses
+                // every ~20s. One bigger-pool scan instead, then
+                // only that pool; rejected gateways in it are
+                // skipped unmeasured like everywhere else.
+                balancedEscalationUsed = true
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Gateway speed gate: turbo scan returned only " +
+                        "rejected gateways; one bigger-pool scan " +
+                        "(balanced pool, attempt ${attemptsUsed + 1}/$maxAttempts, " +
+                        "rejected=${rejectedGateways.joinToString(",")})",
+                )
+                if (!silent) {
+                    PowStatusStore.note(
+                        "Bigger-pool scan: fast scan returned only rejected gateways",
+                    )
+                }
+                return gatewayRescanPlan(
+                    ready,
+                    budgetMs = 0L,
+                    scanMode = PowCoreConfig.SCAN_BALANCED,
+                ).copy(
+                    balancedPoolScan = true,
+                    budgetMs = BALANCED_POOL_SCAN_BUDGET_MS,
+                )
+            }
+            if (turboScan && !balancedEscalationUsed &&
+                turboRescanCycles < MAX_TURBO_RESCAN_CYCLES
+            ) {
                 // Turbo exception: small pool, so scan again for a
                 // fresh candidate. Bounded cycles; rejected
-                // gateways returned again are skipped unmeasured.
+                // gateways returned again are skipped unmeasured,
+                // and a rescan with no fresh candidate escalates
+                // to the bigger pool above instead of repeating.
                 turboRescanCycles++
                 AppLogRepository.info(
                     LogSource.POW,
@@ -1379,10 +1425,47 @@ class PowConnectionCoordinator(
                         true,
                     )
                 }
+                // No fresh candidate anywhere in this scan: the
+                // next step is the one bigger-pool scan, never
+                // another identical turbo rescan.
+                val freshLeft = pool.any {
+                    it.gateway !in triedGateways &&
+                        it.gateway !in rejectedGateways
+                } || ready.scanCandidates.any {
+                    it.gateway != ready.gateway &&
+                        it.gateway !in triedGateways &&
+                        it.gateway !in rejectedGateways
+                }
+                if (!freshLeft) turboRescanNoFresh = true
                 if (!stopOuterLeg() || stopRequested.get()) return null
                 attemptPlan = (if (bestMode || balancedPool) {
                     nextBestPlan(ready)
-                } else if (turboRescanCycles < MAX_TURBO_RESCAN_CYCLES) {
+                } else if (turboRescanNoFresh && !balancedEscalationUsed &&
+                    attemptsUsed < maxAttempts
+                ) {
+                    balancedEscalationUsed = true
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Gateway gate: scan returned only rejected " +
+                            "gateways; one bigger-pool scan " +
+                            "(rejected=${rejectedGateways.joinToString(",")})",
+                    )
+                    if (!silent) {
+                        PowStatusStore.note(
+                            "Bigger-pool scan: fast scan returned only rejected gateways",
+                        )
+                    }
+                    gatewayRescanPlan(
+                        ready,
+                        budgetMs = 0L,
+                        scanMode = PowCoreConfig.SCAN_BALANCED,
+                    ).copy(
+                        balancedPoolScan = true,
+                        budgetMs = BALANCED_POOL_SCAN_BUDGET_MS,
+                    )
+                } else if (!turboRescanNoFresh &&
+                    turboRescanCycles < MAX_TURBO_RESCAN_CYCLES
+                ) {
                     turboRescanCycles++
                     gatewayRescanPlan(ready, FAST_RANK_SCAN_BUDGET_MS)
                 } else {
@@ -1467,7 +1550,7 @@ class PowConnectionCoordinator(
             AppLogRepository.success(
                 LogSource.POW,
                 "Carrier TLS handshake verified gateway=${ready.gateway} " +
-                    "carrier=${ready.carrier} realVerify=${currentSettings.carrierRealVerify}",
+                    "carrier=${ready.carrier}",
             )
             if (!silent) {
                 PowStatusStore.note("Carrier TLS handshake verified ${ready.gateway.orEmpty()}")
@@ -1620,7 +1703,6 @@ class PowConnectionCoordinator(
                     "scan=${OfficialAetherCore.effectiveScanMode(plan.settings, plan.balancedPoolScan)}" +
                     (if (plan.balancedPoolScan) " balancedPoolScan=true" else "") +
                     " selected=${plan.settings.scanMode}" +
-                    " realVerify=${plan.settings.carrierRealVerify}" +
                     " ip=${OfficialAetherCore.ipFlag(plan.settings, OfficialAetherCore.Protocol.MASQUE)}" +
                     (plan.peerGateway?.let { ", peer=$it" } ?: "") +
                     (if (!plan.quickReconnect && plan.peerGateway == null) {
@@ -1800,7 +1882,7 @@ class PowConnectionCoordinator(
     /**
      * TLS verification with ONE bounded retry: a gateway the core
      * already validated with real HTTP must not be discarded for a
-     * single transient timeout (run-102 log: ironclad-verified
+     * single transient timeout (run-102 log: core-verified
      * gateway, exit IR, then one 6s SocketTimeout rejected it
      * unmeasured). Two attempts total, each reason logged; the
      * TLS -> speed -> Psiphon order is unchanged.
@@ -1995,6 +2077,13 @@ class PowConnectionCoordinator(
                 FAST_RANK_SCAN_BUDGET_MS,
             )
             val ready = try {
+                // No fresh provisioning stall before the scan: seed
+                // the candidate identity from the main leg when the
+                // candidate directory has none yet (cache state
+                // stays separate; live leg untouched).
+                candidateCore().seedIdentityFrom(
+                    OfficialAetherCore.WORK_DIR_NAME,
+                )
                 candidateCore().start(
                     plan.settings,
                     plan.budgetMs,
@@ -3168,6 +3257,7 @@ class PowConnectionCoordinator(
     private suspend fun retuneLocked(
         reason: String,
         outerPlan: OuterAttemptPlan? = null,
+        freshScan: Boolean = false,
     ): Boolean {
         if (stopRequested.get()) return false
         if (!proxyMode && !PowTun2Socks.isRunning) return false
@@ -3192,12 +3282,17 @@ class PowConnectionCoordinator(
             // Recovery = reconnect: same scan mode and budget as a
             // manual connect, manual carrier pin kept. After a
             // network change the cached gateways belong to the old
-            // network and the core verifies them serially (5s each
-            // in the run-102 log, 10s wasted): scan fresh instead.
-            val effectivePlan = outerPlan ?: if (reason.startsWith("sim-switch")) {
+            // network, and on a clean restart they are exactly what
+            // just failed: scan fresh, cached gateways not checked
+            // at all. (Everywhere else the cached phase is capped
+            // in the core wrapper, so dead cache cannot eat ~20s.)
+            val effectivePlan = outerPlan ?: if (
+                freshScan || reason.startsWith("sim-switch") ||
+                reason.startsWith("network")
+            ) {
                 AppLogRepository.info(
                     LogSource.POW,
-                    "Network changed ($reason): fresh scan, cached gateways skipped",
+                    "Fresh scan ($reason): cached gateways skipped",
                 )
                 OuterAttemptPlan(
                     settings = currentSettings,

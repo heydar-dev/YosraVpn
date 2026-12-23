@@ -90,7 +90,7 @@ class OfficialAetherCoreTest {
         assertEquals("/data/app/lib/libaether.so", h3.first())
         assertEquals("127.0.0.1:1820", valueAfter(h3, "--bind"))
         assertEquals("masque", valueAfter(h3, "--protocol"))
-        assertEquals("ironclad", valueAfter(h3, "--scan"))
+        assertEquals("turbo", valueAfter(h3, "--scan"))
         assertEquals("both", valueAfter(h3, "--ip"))
         assertEquals("chess.com,chatgpt.com,www.chatgpt.com,chat.openai.com,ws.chatgpt.com,android.chat.openai.com,tcr9i.chat.openai.com,cloudflareinsights.com,grok.com,elsevier.com,qaraati.ir,iranva.ir,app.hubspot.com,masterwow.ir,ilovepdf.com,tgju.org,hcaptcha.com,github.com,sciencedirect.com,researchgate.net,hyundai.com,verizon.com,scopus.com,sourceforge.net,speedtest.net,npmjs.com,tandfonline.com,speedtest.org,yahoo.com", valueAfter(h3, "--masque-sni"))
         assertTrue("--h3" in h3)
@@ -116,7 +116,6 @@ class OfficialAetherCoreTest {
         val settings = PowEngineSettings(
             carrierChoice = "masque-h3",
             scanMode = "turbo",
-            carrierRealVerify = false,
             masqueIpVersion = "v6",
             masqueH2Sni = "example.com,www.chess.com",
         )
@@ -130,57 +129,47 @@ class OfficialAetherCoreTest {
         // Scan modes pass through; an unknown stored value lands on turbo (the default).
         for (mode in listOf("turbo", "balanced", "thorough")) {
             val scanned = arguments(
-                PowEngineSettings(carrierChoice = "auto", scanMode = mode, carrierRealVerify = false),
+                PowEngineSettings(carrierChoice = "auto", scanMode = mode),
                 OfficialAetherCore.Carrier.HTTP3,
             )
             assertEquals(mode, mode, valueAfter(scanned, "--scan"))
         }
         val unknown = arguments(
-            PowEngineSettings(carrierChoice = "auto", scanMode = "nope", carrierRealVerify = false),
+            PowEngineSettings(carrierChoice = "auto", scanMode = "nope"),
             OfficialAetherCore.Carrier.HTTP3,
         )
         assertEquals("turbo", valueAfter(unknown, "--scan"))
 
-        // An explicit thorough choice runs thorough even with real
-        // carrier verification on (ironclad would stop after 2
-        // healthy H3 gateways); turbo/balanced keep ironclad there.
-        for (mode in listOf("turbo", "balanced")) {
+        // The chosen scan mode runs exactly as chosen: turbo is
+        // the core's real turbo scan (first healthy gateway), not
+        // ironclad (concurrency 4, 15s per probe — "fast" took
+        // 15-20s in the run-109 log). Real verification is the
+        // app layer's TLS + speed gate in every mode.
+        for (mode in listOf("turbo", "balanced", "thorough")) {
             val scanned = arguments(
-                PowEngineSettings(carrierChoice = "auto", scanMode = mode, carrierRealVerify = true),
+                PowEngineSettings(carrierChoice = "auto", scanMode = mode),
                 OfficialAetherCore.Carrier.HTTP3,
             )
-            assertEquals(mode, "ironclad", valueAfter(scanned, "--scan"))
+            assertEquals(mode, mode, valueAfter(scanned, "--scan"))
+            assertEquals(
+                mode, mode,
+                OfficialAetherCore.effectiveScanMode(
+                    PowEngineSettings(scanMode = mode),
+                ),
+            )
         }
-        val thorough = arguments(
-            PowEngineSettings(carrierChoice = "auto", scanMode = "thorough", carrierRealVerify = true),
-            OfficialAetherCore.Carrier.HTTP3,
-        )
-        assertEquals("thorough", valueAfter(thorough, "--scan"))
         assertEquals(
             "thorough",
             OfficialAetherCore.effectiveScanMode(
-                PowEngineSettings(scanMode = "deep", carrierRealVerify = true),
+                PowEngineSettings(scanMode = "deep"),
             ),
         )
-        assertEquals(
-            "ironclad",
-            OfficialAetherCore.effectiveScanMode(
-                PowEngineSettings(scanMode = "balanced", carrierRealVerify = true),
-            ),
-        )
-        assertEquals(
-            "balanced",
-            OfficialAetherCore.effectiveScanMode(
-                PowEngineSettings(scanMode = "balanced", carrierRealVerify = false),
-            ),
-        )
-        // Balanced pool scan (Best-speed): thorough core scan
-        // stopped early by the app, never ironclad's 2-cap, even
-        // with real carrier verification on.
+        // Balanced pool scan (every ranking mode): thorough core
+        // scan stopped early by the app, never a 2-gateway cap.
         assertEquals(
             "thorough",
             OfficialAetherCore.effectiveScanMode(
-                PowEngineSettings(scanMode = "balanced", carrierRealVerify = true),
+                PowEngineSettings(scanMode = "balanced"),
                 balancedPoolScan = true,
             ),
         )
@@ -189,7 +178,6 @@ class OfficialAetherCoreTest {
             configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
             settings = PowEngineSettings(
                 carrierChoice = "auto", scanMode = "balanced",
-                carrierRealVerify = true,
             ),
             protocol = OfficialAetherCore.Protocol.MASQUE,
             carrier = OfficialAetherCore.Carrier.HTTP3,
@@ -199,6 +187,11 @@ class OfficialAetherCoreTest {
         assertEquals("thorough", valueAfter(poolArgv, "--scan"))
         assertEquals(6, OfficialAetherCore.BALANCED_POOL_TARGET)
         assertEquals(30_000L, OfficialAetherCore.BALANCED_POOL_SCAN_MS)
+        // Dead cached gateways get one short overall budget, then
+        // a fresh scan; data proof is capped at 8s on the main leg
+        // and the Fast background candidate alike.
+        assertEquals(6_000L, OfficialAetherCore.CACHED_GATEWAY_BUDGET_MS)
+        assertEquals(8_000L, OfficialAetherCore.DATA_PROOF_TIMEOUT_MS)
 
         // An invalid manual SNI falls back to the automatic chess-first list.
         val badSni = arguments(

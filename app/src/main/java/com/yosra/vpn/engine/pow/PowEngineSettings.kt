@@ -73,8 +73,10 @@ data class PowEngineSettings(
      * must pass the minimum, measured only on that scan's accepted
      * pool (at most 3 gateways, no replacement rescan), before
      * Psiphon/the exit starts.
-     * [GATEWAY_SPEED_OFF] never measures speed. TLS verification
-     * itself applies in every mode.
+     * [GATEWAY_SPEED_OFF] never measures speed. Real carrier
+     * verification (TLS handshake + real data) always applies at
+     * the app layer in every mode, and the chosen scan mode runs
+     * exactly as chosen — fast stays fast.
      */
     val gatewaySpeedRankingMode: String = GATEWAY_SPEED_BEST,
     /** Minimum acceptable gateway speed in KB/s (600 = 0.6 MB/s, the default); field name kept short. */
@@ -111,19 +113,6 @@ data class PowEngineSettings(
      * HTTP/3 only; inactive with a Psiphon exit or the gool carrier.
      */
     val handshakeExitMode: String = HANDSHAKE_OFF,
-    /**
-     * Real carrier verification, default on. With a turbo/balanced
-     * search choice it runs the core's ironclad scan (real HTTP
-     * proof per candidate, capped at 2 healthy H3 gateways). An
-     * explicit thorough choice still runs a real thorough scan of
-     * all candidates instead — ironclad must not silently override
-     * it — and is verified for real at the app layer: TLS
-     * handshake with real data, plus the measured download speed
-     * where ranking applies. Best-speed ranking keeps the chosen
-     * mode exactly and measures only that scan's accepted pool.
-     * See OfficialAetherCore.effectiveScanMode.
-     */
-    val carrierRealVerify: Boolean = true,
 ) {
     /** True only when gool will actually run: the gool carrier is chosen. */
     val goolActive: Boolean

@@ -115,6 +115,7 @@ class OfficialAetherCore(
     private val deadCachedGateways = mutableSetOf<String>()
     @Volatile private var scanStartedAttempt: Boolean = false
     @Volatile private var cachedTryingAttempt: Boolean = false
+    @Volatile private var cachedTryingStartedAtMs: Long = 0L
     @Volatile private var scanStartedAtMs: Long = 0L
 
     /** "h3" / "h2" while a MASQUE attempt is live, "" otherwise. */
@@ -161,6 +162,53 @@ class OfficialAetherCore(
 
     fun lastLog(): String = lastLogLine
 
+    /**
+     * Seed this instance's identity files from another instance's
+     * work directory when they are missing (Fast-ranking candidate
+     * core): provisioning a brand-new identity can stall on DNS for
+     * tens of seconds before the background scan even starts. Only
+     * the identity files are copied, once, when absent — the
+     * last-connection/cache state stays separate, so the candidate
+     * search never rewrites the live leg's saved gateway. An
+     * existing candidate identity is kept as its own.
+     */
+    fun seedIdentityFrom(sourceWorkDirName: String): Boolean {
+        if (sourceWorkDirName == workDirName) return false
+        val sourceDir = File(appContext.filesDir, sourceWorkDirName)
+        val targetDir = workDir().apply { mkdirs() }
+        var seeded = false
+        for (name in listOf(MASQUE_CONFIG_FILE, GOOL_CONFIG_FILE)) {
+            val source = File(sourceDir, name)
+            val target = File(targetDir, name)
+            if (!source.isFile || source.length() == 0L || target.exists()) {
+                continue
+            }
+            val copied = runCatching {
+                val temp = File(targetDir, "$name.seed-tmp")
+                source.inputStream().use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (temp.length() == source.length() &&
+                    temp.renameTo(target)
+                ) {
+                    true
+                } else {
+                    temp.delete()
+                    false
+                }
+            }.getOrDefault(false)
+            if (copied) seeded = true
+        }
+        if (seeded) {
+            AppLogRepository.info(
+                LogSource.POW,
+                "Seeded candidate WARP identity from the main leg " +
+                    "(no new provisioning; cache state stays separate)",
+            )
+        }
+        return seeded
+    }
+
     /** One gateway the scan accepted, with its probe RTT if logged. */
     data class ScanCandidate(
         val gateway: String,
@@ -198,7 +246,11 @@ class OfficialAetherCore(
         val rejectedGateways: List<String> = emptyList(),
     )
 
-    enum class FailureKind { UNSUPPORTED_ANDROID, MISSING_BINARY, EXITED, TIMEOUT, NO_DATA }
+    enum class FailureKind {
+        UNSUPPORTED_ANDROID, MISSING_BINARY, EXITED, TIMEOUT, NO_DATA,
+        /** Cached gateways ate their whole budget; restart with a fresh scan. */
+        CACHED_TIMEOUT,
+    }
 
     class Failure(
         val kind: FailureKind,
@@ -221,7 +273,7 @@ class OfficialAetherCore(
      * [BALANCED_POOL_SCAN_MS] of scanning passed (pool non-empty),
      * returning a pool-only [Ready] for the coordinator to pin.
      * Real verification is the app layer's TLS check (plus the
-     * speed gate in Best speed), so ironclad never overrides it.
+     * speed gate in Best speed), so no scan mode is overridden.
      */
     suspend fun start(
         settings: PowEngineSettings,
@@ -258,18 +310,25 @@ class OfficialAetherCore(
             val protocol = protocolFor(validated)
             val attempts = carrierAttempts(validated)
             var lastFailure: Failure? = null
+            var quickReconnectForAttempt = quickReconnect
+            var cachedRestartUsed = false
+            var cachedWasTried = false
+            var preservedDeadCachedGateways: List<String> = emptyList()
             for ((index, carrier) in attempts.withIndex()) {
                 // A stop signal during the H3 attempt must not let the Auto
                 // fallback launch a fresh H2 process behind the teardown.
                 if (index > 0 && stopping.get()) throw CancellationException("Session stopped")
                 val attemptLabel = labelFor(protocol, carrier)
+                while (true) {
                 try {
                     val child = launchProcess(
-                        validated, protocol, carrier, quickReconnect, peerGateway,
-                        handshakeViaUrl, balancedPoolScan,
+                        validated, protocol, carrier, quickReconnectForAttempt,
+                        peerGateway, handshakeViaUrl, balancedPoolScan,
                     )
                     val poolStopReason = awaitReady(
                         child, attemptTimeoutMs, attemptLabel, balancedPoolScan,
+                        cachedBudgetApplies =
+                            quickReconnectForAttempt && peerGateway == null,
                     )
                     if (poolStopReason != null) {
                         // Balanced pool scan stopped early by design:
@@ -277,7 +336,7 @@ class OfficialAetherCore(
                         // members from here. Stop the core cleanly
                         // before returning the pool.
                         val pool = scanPoolSnapshot()
-                        val wasCached = cachedTryingAttempt
+                        val wasCached = cachedWasTried || cachedTryingAttempt
                         stopProcessLocked()
                         AppLogRepository.info(
                             LogSource.POW,
@@ -295,9 +354,12 @@ class OfficialAetherCore(
                             cachedGateway = wasCached,
                             poolOnly = true,
                             poolStopReason = poolStopReason,
-                            rejectedGateways = synchronized(deadCachedGateways) {
-                                deadCachedGateways.toList()
-                            },
+                            rejectedGateways = (
+                                preservedDeadCachedGateways +
+                                    synchronized(deadCachedGateways) {
+                                        deadCachedGateways.toList()
+                                    }
+                                ).distinct(),
                         )
                     }
                     ready.set(true)
@@ -317,15 +379,48 @@ class OfficialAetherCore(
                         elapsedMs = SystemClock.elapsedRealtime() - startedAtMs,
                         scanCandidates = scanPoolSnapshot(),
                         scanned = scanStartedAttempt,
-                        cachedGateway = cachedTryingAttempt,
-                        rejectedGateways = synchronized(deadCachedGateways) {
-                            deadCachedGateways.toList()
-                        },
+                        cachedGateway = cachedWasTried || cachedTryingAttempt,
+                        rejectedGateways = (
+                            preservedDeadCachedGateways +
+                                synchronized(deadCachedGateways) {
+                                    deadCachedGateways.toList()
+                                }
+                            ).distinct(),
                     )
                 } catch (cancelled: CancellationException) {
                     withContext(NonCancellable) { stopProcessLocked() }
                     throw cancelled
                 } catch (failure: Failure) {
+                    if (failure.kind == FailureKind.CACHED_TIMEOUT &&
+                        quickReconnectForAttempt && peerGateway == null &&
+                        !cachedRestartUsed && !stopping.get()
+                    ) {
+                        // The core verifies its cached ring serially
+                        // (5s each, up to 8). Do not let dead cache
+                        // eat the start: restart this same carrier
+                        // once with a fresh scan instead. Dead cached
+                        // gateways stay rejected for this try.
+                        cachedRestartUsed = true
+                        cachedWasTried = true
+                        preservedDeadCachedGateways =
+                            synchronized(deadCachedGateways) {
+                                deadCachedGateways.toList()
+                            }
+                        stopProcessLocked()
+                        quickReconnectForAttempt = false
+                        AppLogRepository.warning(
+                            LogSource.POW,
+                            "Cached gateways did not answer within " +
+                                "${CACHED_GATEWAY_BUDGET_MS / 1000}s; " +
+                                "restarting $attemptLabel with a fresh scan " +
+                                "(no cached gateways)",
+                        )
+                        onStep(
+                            "Saved gateways did not answer; scanning fresh",
+                            false,
+                        )
+                        continue
+                    }
                     lastFailure = failure
                     stopProcessLocked()
                     val hasFallback = index < attempts.lastIndex
@@ -339,6 +434,8 @@ class OfficialAetherCore(
                         // the Auto carrier choice, never for a manual pin.
                         onStep("MASQUE HTTP/3 did not carry data, trying HTTP/2", false)
                     }
+                    break
+                }
                 }
             }
             throw lastFailure ?: Failure(FailureKind.TIMEOUT, "WARP did not come up")
@@ -409,6 +506,7 @@ class OfficialAetherCore(
         synchronized(deadCachedGateways) { deadCachedGateways.clear() }
         scanStartedAttempt = false
         cachedTryingAttempt = false
+        cachedTryingStartedAtMs = 0L
         scanStartedAtMs = 0L
         val builder = ProcessBuilder(arguments)
             .directory(workDir)
@@ -498,6 +596,9 @@ class OfficialAetherCore(
             scanStartedAttempt = true
         }
         if (CACHED_GATEWAY_REGEX.containsMatchIn(message)) {
+            if (!cachedTryingAttempt) {
+                cachedTryingStartedAtMs = SystemClock.elapsedRealtime()
+            }
             cachedTryingAttempt = true
         }
         CACHED_DEAD_REGEX.find(message)?.let { match ->
@@ -572,10 +673,12 @@ class OfficialAetherCore(
         timeoutMs: Long,
         attemptLabel: String,
         balancedPoolScan: Boolean = false,
+        cachedBudgetApplies: Boolean = false,
     ): String? {
         val deadlineMs = SystemClock.elapsedRealtime() + timeoutMs.coerceAtLeast(1_000L)
         var greetingAnswered = false
         var greetingSinceMs = 0L
+        var exitSeenSinceMs = 0L
         while (true) {
             val remainingMs = deadlineMs - SystemClock.elapsedRealtime()
             if (remainingMs <= 0L) {
@@ -592,6 +695,53 @@ class OfficialAetherCore(
                 throw Failure(
                     FailureKind.EXITED,
                     "$attemptLabel ended: ${lastErrorLine.ifBlank { "exit ${exitCodeOf(child)}" }}",
+                )
+            }
+            val nowMs = SystemClock.elapsedRealtime()
+            if (exitLocation != null && exitSeenSinceMs == 0L) {
+                exitSeenSinceMs = nowMs
+            }
+            if (cachedBudgetApplies && cachedTryingAttempt &&
+                !scanStartedAttempt && selectedGateway == null &&
+                !greetingAnswered && cachedTryingStartedAtMs > 0L &&
+                nowMs - cachedTryingStartedAtMs > CACHED_GATEWAY_BUDGET_MS
+            ) {
+                // The core checks its cached ring one by one (5s
+                // each, up to 8 = ~40s of dead cache in the worst
+                // case; ~20s in the run-109 log). One overall cap:
+                // past it, start() restarts this carrier with a
+                // fresh scan instead of verifying more cache.
+                throw Failure(
+                    FailureKind.CACHED_TIMEOUT,
+                    "$attemptLabel cached gateways did not answer in " +
+                        "${CACHED_GATEWAY_BUDGET_MS / 1000}s",
+                )
+            }
+            if (greetingAnswered && exitLocation == null &&
+                nowMs - greetingSinceMs > DATA_PROOF_TIMEOUT_MS
+            ) {
+                // Checked outside the greeting probe too: SOCKS may
+                // answer once and then go silent, and the 8s cap
+                // must still fire instead of the whole attempt
+                // budget (the Fast candidate core burned 180s this
+                // way in the run-109 log). Same cap, main leg and
+                // background candidate alike.
+                throw Failure(
+                    FailureKind.NO_DATA,
+                    "$attemptLabel answered SOCKS but carried no data " +
+                        "in ${DATA_PROOF_TIMEOUT_MS / 1000}s",
+                )
+            }
+            if (!greetingAnswered && exitSeenSinceMs > 0L &&
+                nowMs - exitSeenSinceMs > DATA_PROOF_TIMEOUT_MS
+            ) {
+                // Exit report arrived (data proof) but the SOCKS
+                // listener never answered its greeting: fail this
+                // gateway in 8s, not after the full scan budget.
+                throw Failure(
+                    FailureKind.NO_DATA,
+                    "$attemptLabel reported its WARP exit but SOCKS " +
+                        "did not answer in ${DATA_PROOF_TIMEOUT_MS / 1000}s",
                 )
             }
             if (balancedPoolScan && scanStartedAttempt) {
@@ -802,6 +952,7 @@ class OfficialAetherCore(
         const val WORK_DIR_NAME = "aether-official"
         const val CONFIG_FILE = "aether.toml"
         const val MASQUE_CONFIG_FILE = "aether-masque.toml"
+        const val GOOL_CONFIG_FILE = "aether-masque-gool.toml"
         const val OWNER_ENV = "YOSRA_AETHER_OWNER"
         /** Balanced pool scan: stop at this many accepted. */
         const val BALANCED_POOL_TARGET = 6
@@ -822,6 +973,15 @@ class OfficialAetherCore(
          * stalls on a gateway that is not carrying data.
          */
         const val DATA_PROOF_TIMEOUT_MS = 8_000L
+
+        /**
+         * Overall budget for the core's serial cached-gateway
+         * verification before a fresh scan replaces it. One cached
+         * check can take 5s in the core, so this lets the newest
+         * saved gateway prove itself and no more; dead cache cost
+         * ~20s before scanning in the run-109 log.
+         */
+        const val CACHED_GATEWAY_BUDGET_MS = 6_000L
         const val STOP_GRACE_MS = 2_000L
         private const val EXIT_POLL_MS = 50L
         private const val SIGTERM = 15
@@ -909,37 +1069,26 @@ class OfficialAetherCore(
             carrier?.label ?: PowCoreConfig.outerLabel(protocol.coreName)
 
         /**
-         * The scan mode the core actually runs for these settings.
-         * An explicit thorough choice always runs thorough, even with
-         * real carrier verification on: the official core caps every
-         * other H3 scan at 2 healthy gateways (MASQUE_H3_ENOUGH) and
-         * stops ~1s later, so ironclad silently replacing thorough
-         * made the user's thorough choice stop after a few carriers.
-         * Best-speed ranking runs the user's chosen scan and
-         * measures only that scan's accepted pool: thorough stays
-         * thorough, turbo keeps ironclad below, and balanced runs
-         * the app-layer pool scan (thorough stopped at 6 accepted
-         * or ~30s, never ironclad's 2-gateway cap);
-         * the Fast background search sets thorough itself and
-         * verifies at the app layer (TLS + measured speed).
-         * Turbo/balanced with real verification on keep
-         * the core's ironclad scan (real HTTP proof per candidate);
-         * with it off, the chosen mode runs as chosen.
+         * The scan mode the core actually runs for these settings:
+         * the user's chosen mode, exactly. Turbo runs the core's
+         * turbo scan (high concurrency, first healthy gateway) —
+         * it used to be silently replaced by ironclad (concurrency
+         * 4, 15s per probe, 2-gateway target), so "fast" took
+         * 15-20s on mobile in the run-109 log. Real verification
+         * is the app layer's job in every mode: TLS handshake with
+         * real data before connecting, plus the measured speed
+         * gate in Best speed. Balanced runs the app-layer pool
+         * scan (a thorough core scan stopped at 6 accepted or
+         * ~30s, because the core's own balanced caps H3 at 2
+         * healthy gateways); thorough walks all candidates. The
+         * Fast background search sets thorough itself.
          */
         fun effectiveScanMode(
             settings: PowEngineSettings,
             balancedPoolScan: Boolean = false,
         ): String {
-            // Balanced pool scan runs a thorough core scan stopped
-            // early by the app; ironclad never overrides it.
             if (balancedPoolScan) return PowCoreConfig.SCAN_THOROUGH
-            val validated = settings.validated()
-            val chosen = PowCoreConfig.normalizeScanMode(validated.scanMode)
-            return when {
-                chosen == PowCoreConfig.SCAN_THOROUGH -> PowCoreConfig.SCAN_THOROUGH
-                validated.carrierRealVerify -> "ironclad"
-                else -> chosen
-            }
+            return PowCoreConfig.normalizeScanMode(settings.validated().scanMode)
         }
 
         /** Existing scan budgets, per carrier attempt. */
@@ -947,10 +1096,9 @@ class OfficialAetherCore(
             val validated = settings.validated()
             // Budget follows the scan that actually runs, so the app
             // never cuts a scan before the core's own deadline
-            // (thorough 300s, ironclad 180s in the official core).
+            // (thorough 300s in the official core).
             return when (effectiveScanMode(validated)) {
                 PowCoreConfig.SCAN_THOROUGH -> 300_000L
-                "ironclad" -> 210_000L
                 else -> PowCoreConfig.outerBudgetMs(
                     protocol = protocolFor(validated).coreName,
                     scanMode = validated.scanMode,

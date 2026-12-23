@@ -118,7 +118,6 @@ class PowGatewaySpeedProbeTest {
         assertEquals(600, validated.gatewaySpeedMinKbps)
         assertEquals(1280, validated.tunMtu)
         assertEquals(256, validated.tunTcpBufferKb)
-        assertEquals(true, validated.carrierRealVerify)
         assertEquals(
             PowEngineSettings.GATEWAY_SPEED_BEST,
             PowEngineSettings(gatewaySpeedRankingMode = "nope").validated().gatewaySpeedRankingMode,
