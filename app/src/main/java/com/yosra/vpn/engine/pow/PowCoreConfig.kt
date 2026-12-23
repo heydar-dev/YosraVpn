@@ -38,7 +38,7 @@ object PowCoreConfig {
             "fast", SCAN_TURBO -> SCAN_TURBO
             "deep", SCAN_THOROUGH -> SCAN_THOROUGH
             SCAN_BALANCED -> SCAN_BALANCED
-            else -> SCAN_BALANCED
+            else -> SCAN_TURBO
         }
     }
 
@@ -85,7 +85,7 @@ object PowCoreConfig {
     fun outerBudgetMs(
         protocol: String,
         retune: Boolean = false,
-        scanMode: String = SCAN_BALANCED,
+        scanMode: String = SCAN_TURBO,
         recovery: Boolean = false,
     ): Long {
         if (retune && !recovery) return 14_000L

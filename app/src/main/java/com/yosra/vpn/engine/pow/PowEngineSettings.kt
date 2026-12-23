@@ -8,7 +8,7 @@ data class PowEngineSettings(
     val outerTransport: String = PowCoreConfig.OUTER_AUTO,
     val obfuscationProfile: String = "balanced",
     val h2Fragmentation: Boolean = true,
-    val scanMode: String = PowCoreConfig.SCAN_BALANCED,
+    val scanMode: String = PowCoreConfig.SCAN_TURBO,
     val optimizedMode: Boolean = true,
     /** Legacy bundled profile; kept in sync from [carrierChoice] for old code paths. */
     val linkRecipe: String = PowCoreConfig.RECIPE_MASQUE_H2,
@@ -62,14 +62,17 @@ data class PowEngineSettings(
     /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
     val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
     /**
-     * Gateway speed ranking mode (Heydar): [GATEWAY_SPEED_FAST]
+     * Gateway speed ranking mode (Heydar), Best speed by default;
+     * the scan mode default is turbo/fast. [GATEWAY_SPEED_FAST]
      * connects right away after TLS verification, with NO speed
      * check before connecting, then measures the current gateway
      * and searches in the background (second core, thorough scan)
      * for a clearly faster carrier, switching at most once per
-     * session. [GATEWAY_SPEED_BEST] scans first: TLS verification,
-     * then the single-endpoint speed check must pass the minimum
-     * (at most 3 gateway attempts) before Psiphon/the exit starts.
+     * session. [GATEWAY_SPEED_BEST] scans once in the chosen search
+     * mode: TLS verification, then the single-endpoint speed check
+     * must pass the minimum, measured only on that scan's accepted
+     * pool (at most 3 gateways, no replacement rescan), before
+     * Psiphon/the exit starts.
      * [GATEWAY_SPEED_OFF] never measures speed. TLS verification
      * itself applies in every mode.
      */
@@ -112,12 +115,13 @@ data class PowEngineSettings(
      * Real carrier verification, default on. With a turbo/balanced
      * search choice it runs the core's ironclad scan (real HTTP
      * proof per candidate, capped at 2 healthy H3 gateways). An
-     * explicit thorough choice and every ranking search still run
-     * a real thorough scan of all candidates instead — ironclad
-     * must not silently override them — and are verified for real
-     * at the app layer: TLS handshake with real data, plus the
-     * measured download speed where ranking applies. See
-     * OfficialAetherCore.effectiveScanMode.
+     * explicit thorough choice still runs a real thorough scan of
+     * all candidates instead — ironclad must not silently override
+     * it — and is verified for real at the app layer: TLS
+     * handshake with real data, plus the measured download speed
+     * where ranking applies. Best-speed ranking keeps the chosen
+     * mode exactly and measures only that scan's accepted pool.
+     * See OfficialAetherCore.effectiveScanMode.
      */
     val carrierRealVerify: Boolean = true,
 ) {

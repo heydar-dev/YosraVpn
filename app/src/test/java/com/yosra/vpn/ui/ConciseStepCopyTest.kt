@@ -52,6 +52,59 @@ class ConciseStepCopyTest {
         assertTrue(result[0].detail.contains("162.159.198.1:1701"))
     }
 
+    @Test fun poolSpeedResultsKeepAddressSpeedAndColourOutcome() {
+        // Best-speed pool results: same scan row shape with the
+        // measured speed, green accepted / red rejected, one
+        // language in each mode.
+        val english = rows(
+            listOf(
+                PowStep("Scan 162.159.198.1:500 rejected 0.4 MB/s", PowStepState.FAILED),
+                PowStep("Scan 162.159.198.2:443 accepted 1.2 MB/s", PowStepState.DONE),
+            ),
+        )
+        assertEquals(listOf("Speed rejected", "Speed accepted"), english.map { it.title })
+        assertEquals(listOf(false, true), english.map { it.scanAccepted })
+        assertTrue(english[0].detail.contains("162.159.198.1:500"))
+        assertTrue(english[0].detail.contains("0.4 MB/s"))
+        assertTrue(english[1].detail.contains("1.2 MB/s"))
+        val persian = rows(
+            listOf(
+                PowStep("Scan 162.159.198.1:500 rejected 0.4 MB/s", PowStepState.FAILED),
+                PowStep("Scan 162.159.198.2:443 accepted 1.2 MB/s", PowStepState.DONE),
+            ),
+            persian = true,
+        )
+        assertEquals(listOf("سرعت رد شد", "سرعت قبول شد"), persian.map { it.title })
+    }
+
+    @Test fun gatewayVerdictRowsCarryGreenRedOutcome() {
+        // Selected/TLS-verified/speed-accepted rows are green
+        // (scanAccepted=true, DONE); TLS/speed rejects and the
+        // previously-rejected skip are red (false, FAILED) — the
+        // run-105 bug was accepted rows rendering light red.
+        val result = rows(
+            listOf(
+                PowStep("MASQUE gateway selected 162.159.198.2:443", PowStepState.RUNNING),
+                PowStep("Carrier TLS handshake verified 162.159.198.2:443", PowStepState.RUNNING),
+                PowStep("Gateway speed accepted (1.2 MB/s) 162.159.198.2:443", PowStepState.RUNNING),
+                PowStep("Gateway slow (0.4 MB/s) 162.159.198.1:500; scanning again (turbo)", PowStepState.RUNNING),
+                PowStep("Carrier TLS handshake failed 162.159.198.9:443; scanning again (turbo)", PowStepState.FAILED),
+                PowStep("Previously rejected gateway skipped 162.159.198.1:500", PowStepState.FAILED),
+            ),
+        )
+        assertEquals(
+            listOf(true, true, true, false, false, false),
+            result.map { it.scanAccepted },
+        )
+        assertEquals(
+            listOf(
+                PowStepState.DONE, PowStepState.DONE, PowStepState.DONE,
+                PowStepState.FAILED, PowStepState.FAILED, PowStepState.FAILED,
+            ),
+            result.map { it.state },
+        )
+    }
+
     @Test fun diagnosticAndRemovedFeatureStepsAreDemotedCarrierKept() {
         // Dependency: carrier flip, data-check/keepalive and OOB key
         // racing are removed with the in-house core, so their old step

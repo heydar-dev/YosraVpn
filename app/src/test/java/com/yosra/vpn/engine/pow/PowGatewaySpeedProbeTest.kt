@@ -24,58 +24,47 @@ class PowGatewaySpeedProbeTest {
     fun fastGatewayAcceptedAndInvalidNeverAccepted() {
         assertEquals(
             PowGatewaySpeedProbe.Decision.ACCEPT,
-            PowGatewaySpeedProbe.decide(result(1_200), 1_200, 1, 3, null, false),
+            PowGatewaySpeedProbe.decide(result(1_200), 1_200, 1, 3, poolHasNext = true),
         )
-        // Invalid measurement: gateway is rejected/rescanned, never
-        // accepted unmeasured (Psiphon must not start on it).
+        // Invalid measurement: never accepted unmeasured (Psiphon
+        // must not start on it); next pool candidate while attempts
+        // remain, clear reject at the cap.
         assertEquals(
-            PowGatewaySpeedProbe.Decision.RESCAN,
-            PowGatewaySpeedProbe.decide(result(0, valid = false), 1_200, 1, 3, null, false),
+            PowGatewaySpeedProbe.Decision.NEXT_FROM_POOL,
+            PowGatewaySpeedProbe.decide(result(0, valid = false), 1_200, 1, 3, poolHasNext = true),
         )
         assertEquals(
             PowGatewaySpeedProbe.Decision.REJECT,
-            PowGatewaySpeedProbe.decide(result(0, valid = false), 1_200, 3, 3, null, false),
+            PowGatewaySpeedProbe.decide(result(0, valid = false), 1_200, 3, 3, poolHasNext = true),
         )
     }
 
     @Test
-    fun slowOrStalledRescansWhileAttemptsRemain() {
+    fun slowOrStalledTakesNextPoolCandidateNeverRescans() {
         assertEquals(
-            PowGatewaySpeedProbe.Decision.RESCAN,
-            PowGatewaySpeedProbe.decide(result(800), 1_200, 1, 3, null, false),
+            PowGatewaySpeedProbe.Decision.NEXT_FROM_POOL,
+            PowGatewaySpeedProbe.decide(result(800), 1_200, 1, 3, poolHasNext = true),
         )
         // Fast but stalled inside the window still counts as slow.
         assertEquals(
-            PowGatewaySpeedProbe.Decision.RESCAN,
-            PowGatewaySpeedProbe.decide(result(4_000, stalled = true), 1_200, 1, 2, null, false),
+            PowGatewaySpeedProbe.Decision.NEXT_FROM_POOL,
+            PowGatewaySpeedProbe.decide(result(4_000, stalled = true), 1_200, 1, 2, poolHasNext = true),
         )
-    }
-
-    @Test
-    fun lastSlowAttemptPinsEarlierFastGatewayOrRejects() {
-        // Earlier gateway measured at/above the minimum and its
-        // address is known: pin it (re-measured after the pin).
-        assertEquals(
-            PowGatewaySpeedProbe.Decision.PIN_BEST,
-            PowGatewaySpeedProbe.decide(result(700), 1_200, 3, 3, 3_500, true),
-        )
-        // No passing gateway: fail clearly, never accept slow.
+        // Pool exhausted: reject clearly instead of rescanning for
+        // a replacement, even with attempts left.
         assertEquals(
             PowGatewaySpeedProbe.Decision.REJECT,
-            PowGatewaySpeedProbe.decide(result(700), 1_200, 3, 3, 900, true),
+            PowGatewaySpeedProbe.decide(result(800), 1_200, 1, 3, poolHasNext = false),
+        )
+        // Attempt cap hit (3 measured, or 2 silent): reject even
+        // when the thorough pool still holds candidates.
+        assertEquals(
+            PowGatewaySpeedProbe.Decision.REJECT,
+            PowGatewaySpeedProbe.decide(result(700), 1_200, 3, 3, poolHasNext = true),
         )
         assertEquals(
             PowGatewaySpeedProbe.Decision.REJECT,
-            PowGatewaySpeedProbe.decide(result(700), 1_200, 3, 3, 3_500, false),
-        )
-        // Fast mode: at most 2 attempts, then reject.
-        assertEquals(
-            PowGatewaySpeedProbe.Decision.RESCAN,
-            PowGatewaySpeedProbe.decide(result(700), 1_200, 1, 2, null, false),
-        )
-        assertEquals(
-            PowGatewaySpeedProbe.Decision.REJECT,
-            PowGatewaySpeedProbe.decide(result(700), 1_200, 2, 2, 700, true),
+            PowGatewaySpeedProbe.decide(result(700), 1_200, 2, 2, poolHasNext = true),
         )
     }
 
@@ -122,9 +111,10 @@ class PowGatewaySpeedProbeTest {
     }
 
     @Test
-    fun settingsDefaultsAreBestModeWithThreshold() {
+    fun settingsDefaultsAreBestRankingTurboScanWithThreshold() {
         val validated = PowEngineSettings().validated()
         assertEquals(PowEngineSettings.GATEWAY_SPEED_BEST, validated.gatewaySpeedRankingMode)
+        assertEquals(PowCoreConfig.SCAN_TURBO, validated.scanMode)
         assertEquals(600, validated.gatewaySpeedMinKbps)
         assertEquals(1280, validated.tunMtu)
         assertEquals(256, validated.tunTcpBufferKb)
@@ -132,6 +122,18 @@ class PowGatewaySpeedProbeTest {
         assertEquals(
             PowEngineSettings.GATEWAY_SPEED_BEST,
             PowEngineSettings(gatewaySpeedRankingMode = "nope").validated().gatewaySpeedRankingMode,
+        )
+        // Fast ranking and Off stay selectable; balanced/thorough
+        // scan stay selectable.
+        assertEquals(
+            PowEngineSettings.GATEWAY_SPEED_FAST,
+            PowEngineSettings(
+                gatewaySpeedRankingMode = PowEngineSettings.GATEWAY_SPEED_FAST,
+            ).validated().gatewaySpeedRankingMode,
+        )
+        assertEquals(
+            PowCoreConfig.SCAN_BALANCED,
+            PowEngineSettings(scanMode = PowCoreConfig.SCAN_BALANCED).validated().scanMode,
         )
         assertEquals(
             300,

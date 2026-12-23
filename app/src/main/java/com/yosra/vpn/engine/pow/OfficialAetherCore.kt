@@ -105,6 +105,18 @@ class OfficialAetherCore(
     @Volatile private var scanAccepted: Int = 0
     private val scanSeen = mutableSetOf<String>()
 
+    // Accepted gateways of the current attempt's scan, with probe
+    // RTT when the core log carries it. Best-speed ranking consumes
+    // exactly this pool (selected first, then best RTT) instead of
+    // rescanning for a replacement.
+    private val scanPool = mutableMapOf<String, Long?>()
+    // Cached gateways the core reported dead this attempt; the
+    // coordinator excludes them for the rest of the connection try.
+    private val deadCachedGateways = mutableSetOf<String>()
+    @Volatile private var scanStartedAttempt: Boolean = false
+    @Volatile private var cachedTryingAttempt: Boolean = false
+    @Volatile private var scanStartedAtMs: Long = 0L
+
     /** "h3" / "h2" while a MASQUE attempt is live, "" otherwise. */
     @Volatile var activeCarrier: String = ""
         private set
@@ -149,6 +161,12 @@ class OfficialAetherCore(
 
     fun lastLog(): String = lastLogLine
 
+    /** One gateway the scan accepted, with its probe RTT if logged. */
+    data class ScanCandidate(
+        val gateway: String,
+        val rttMs: Long?,
+    )
+
     data class Ready(
         /** Coordinator outer label: always "MASQUE". */
         val label: String,
@@ -157,6 +175,27 @@ class OfficialAetherCore(
         val gateway: String?,
         val exitLocation: String?,
         val elapsedMs: Long,
+        /**
+         * Every gateway this attempt's scan accepted, best RTT
+         * first (unknown RTT last). Empty when no scan ran (cached
+         * gateway or peer pin): Best-speed then has no pool yet.
+         */
+        val scanCandidates: List<ScanCandidate> = emptyList(),
+        /** True when a scan actually ran in this attempt. */
+        val scanned: Boolean = false,
+        /** True when the core tried a cached/saved gateway first. */
+        val cachedGateway: Boolean = false,
+        /**
+         * Balanced pool scan only: the core was stopped early with
+         * a candidate pool and no tunnel is up yet; the coordinator
+         * pins pool members one by one. [gateway] is the best-RTT
+         * pool member, not a connected gateway.
+         */
+        val poolOnly: Boolean = false,
+        /** Why the balanced pool scan stopped, e.g. "6 accepted". */
+        val poolStopReason: String = "",
+        /** Cached gateways reported dead during this attempt. */
+        val rejectedGateways: List<String> = emptyList(),
     )
 
     enum class FailureKind { UNSUPPORTED_ANDROID, MISSING_BINARY, EXITED, TIMEOUT, NO_DATA }
@@ -173,6 +212,16 @@ class OfficialAetherCore(
      * spend it twice (H3, then H2). The default follows the existing scan
      * budgets ([PowCoreConfig.outerBudgetMs]). Throws [Failure] with a clear
      * reason, or [CancellationException] after killing the child.
+     *
+     * [balancedPoolScan] is Best-speed ranking with the balanced
+     * choice: the core's own balanced scan caps H3 at 2 accepted
+     * gateways, too small a pool to measure from, so a thorough
+     * core scan runs instead and the app stops it as soon as
+     * [BALANCED_POOL_TARGET] gateways are accepted or about
+     * [BALANCED_POOL_SCAN_MS] of scanning passed (pool non-empty),
+     * returning a pool-only [Ready] for the coordinator to pin.
+     * Real verification is the app layer's TLS + speed gate, so
+     * ironclad never overrides this path.
      */
     suspend fun start(
         settings: PowEngineSettings,
@@ -180,6 +229,7 @@ class OfficialAetherCore(
         quickReconnect: Boolean = true,
         peerGateway: String? = null,
         handshakeViaUrl: String? = null,
+        balancedPoolScan: Boolean = false,
     ): Ready = lifecycle.withLock {
         withContext(Dispatchers.IO) {
             val startedAtMs = SystemClock.elapsedRealtime()
@@ -215,9 +265,41 @@ class OfficialAetherCore(
                 val attemptLabel = labelFor(protocol, carrier)
                 try {
                     val child = launchProcess(
-                        validated, protocol, carrier, quickReconnect, peerGateway, handshakeViaUrl,
+                        validated, protocol, carrier, quickReconnect, peerGateway,
+                        handshakeViaUrl, balancedPoolScan,
                     )
-                    awaitReady(child, attemptTimeoutMs, attemptLabel)
+                    val poolStopReason = awaitReady(
+                        child, attemptTimeoutMs, attemptLabel, balancedPoolScan,
+                    )
+                    if (poolStopReason != null) {
+                        // Balanced pool scan stopped early by design:
+                        // no tunnel yet, the coordinator pins pool
+                        // members from here. Stop the core cleanly
+                        // before returning the pool.
+                        val pool = scanPoolSnapshot()
+                        val wasCached = cachedTryingAttempt
+                        stopProcessLocked()
+                        AppLogRepository.info(
+                            LogSource.POW,
+                            "Balanced pool scan stopped: $poolStopReason; " +
+                                "pool=${pool.joinToString(",") { it.gateway }}",
+                        )
+                        return@withContext Ready(
+                            label = PowCoreConfig.outerLabel(protocol.coreName),
+                            carrier = carrier?.flagValue.orEmpty(),
+                            gateway = pool.firstOrNull()?.gateway,
+                            exitLocation = null,
+                            elapsedMs = SystemClock.elapsedRealtime() - startedAtMs,
+                            scanCandidates = pool,
+                            scanned = true,
+                            cachedGateway = wasCached,
+                            poolOnly = true,
+                            poolStopReason = poolStopReason,
+                            rejectedGateways = synchronized(deadCachedGateways) {
+                                deadCachedGateways.toList()
+                            },
+                        )
+                    }
                     ready.set(true)
                     onStep("$attemptLabel ready", false)
                     AppLogRepository.success(
@@ -233,6 +315,12 @@ class OfficialAetherCore(
                         gateway = selectedGateway,
                         exitLocation = exitLocation,
                         elapsedMs = SystemClock.elapsedRealtime() - startedAtMs,
+                        scanCandidates = scanPoolSnapshot(),
+                        scanned = scanStartedAttempt,
+                        cachedGateway = cachedTryingAttempt,
+                        rejectedGateways = synchronized(deadCachedGateways) {
+                            deadCachedGateways.toList()
+                        },
                     )
                 } catch (cancelled: CancellationException) {
                     withContext(NonCancellable) { stopProcessLocked() }
@@ -290,6 +378,7 @@ class OfficialAetherCore(
         quickReconnect: Boolean = true,
         peerGateway: String? = null,
         handshakeViaUrl: String? = null,
+        balancedPoolScan: Boolean = false,
     ): Process {
         val workDir = workDir().apply { mkdirs() }
         val tmpDir = File(workDir, "tmp").apply { mkdirs() }
@@ -304,6 +393,7 @@ class OfficialAetherCore(
             peerGateway = peerGateway,
             handshakeViaUrl = handshakeViaUrl,
             socksPort = socksPort,
+            balancedPoolScan = balancedPoolScan,
         )
         AppLogRepository.info(
             LogSource.POW,
@@ -315,6 +405,11 @@ class OfficialAetherCore(
         selectedGateway = null
         exitLocation = null
         lastErrorLine = ""
+        synchronized(scanPool) { scanPool.clear() }
+        synchronized(deadCachedGateways) { deadCachedGateways.clear() }
+        scanStartedAttempt = false
+        cachedTryingAttempt = false
+        scanStartedAtMs = 0L
         val builder = ProcessBuilder(arguments)
             .directory(workDir)
             .redirectErrorStream(true)
@@ -377,6 +472,7 @@ class OfficialAetherCore(
         // of them to the raw log too would flood it on a thorough
         // scan, so the step list is their record.
         if (!isProbeTraceLine(message)) onRawLog(line)
+        trackScanPool(message)
         gatewayOf(message)?.let { selectedGateway = it }
         exitLocationOf(message)?.let { exitLocation = it }
         if (isErrorLine(message)) lastErrorLine = message.take(300)
@@ -387,6 +483,52 @@ class OfficialAetherCore(
         }
         trackScanProgress(message, step)
     }
+
+    /**
+     * Collects this attempt's accepted scan gateways (the pool
+     * Best-speed ranking measures from, no rescan) and whether a
+     * scan or only a cached gateway ran.
+     */
+    private fun trackScanPool(message: String) {
+        val lower = message.lowercase()
+        if ("scan" in lower && ("candidates" in lower || "mode" in lower)) {
+            if (!scanStartedAttempt) {
+                scanStartedAtMs = SystemClock.elapsedRealtime()
+            }
+            scanStartedAttempt = true
+        }
+        if (CACHED_GATEWAY_REGEX.containsMatchIn(message)) {
+            cachedTryingAttempt = true
+        }
+        CACHED_DEAD_REGEX.find(message)?.let { match ->
+            synchronized(deadCachedGateways) {
+                deadCachedGateways += match.groupValues[1].trimEnd(',', ';')
+            }
+        }
+        val candidate = scanCandidateOf(message)
+            // The selected gateway belongs to the pool when a scan
+            // ran, even if its candidate line shape ever changes.
+            ?: gatewayOf(message)
+                ?.takeIf { scanStartedAttempt }
+                ?.let { ScanCandidate(it, parseRttMs(message)) }
+            ?: return
+        synchronized(scanPool) {
+            val known = scanPool[candidate.gateway]
+            scanPool[candidate.gateway] = when {
+                known == null -> candidate.rttMs
+                candidate.rttMs == null -> known
+                else -> minOf(known, candidate.rttMs)
+            }
+        }
+    }
+
+    /** Pool snapshot, best RTT first; unknown RTT keeps log order last. */
+    private fun scanPoolSnapshot(): List<ScanCandidate> =
+        synchronized(scanPool) {
+            scanPool.entries
+                .map { (gateway, rttMs) -> ScanCandidate(gateway, rttMs) }
+                .sortedWith(compareBy(nullsLast()) { it.rttMs })
+        }
 
     /**
      * Counts candidate outcomes as the core reports them and emits
@@ -421,11 +563,16 @@ class OfficialAetherCore(
         }
     }
 
+    /**
+     * Waits for data proof; returns the balanced-pool stop reason
+     * when the pool scan is stopped early, null on a normal ready.
+     */
     private suspend fun awaitReady(
         child: Process,
         timeoutMs: Long,
         attemptLabel: String,
-    ) {
+        balancedPoolScan: Boolean = false,
+    ): String? {
         val deadlineMs = SystemClock.elapsedRealtime() + timeoutMs.coerceAtLeast(1_000L)
         var greetingAnswered = false
         while (true) {
@@ -446,20 +593,37 @@ class OfficialAetherCore(
                     "$attemptLabel ended: ${lastErrorLine.ifBlank { "exit ${exitCodeOf(child)}" }}",
                 )
             }
+            if (balancedPoolScan && scanStartedAttempt) {
+                // App-layer balanced: stop the thorough core scan
+                // once the pool is big enough or the scan window
+                // passed, whichever first. An empty pool keeps
+                // scanning until the attempt budget — there is
+                // nothing to pin yet.
+                val poolSize = synchronized(scanPool) { scanPool.size }
+                val scanElapsedMs =
+                    SystemClock.elapsedRealtime() - scanStartedAtMs
+                if (poolSize >= BALANCED_POOL_TARGET) {
+                    return "$poolSize accepted"
+                }
+                if (poolSize > 0 && scanElapsedMs >= BALANCED_POOL_SCAN_MS) {
+                    return "${BALANCED_POOL_SCAN_MS / 1000}s scan window, " +
+                        "$poolSize accepted"
+                }
+            }
             if (socksGreetingAnswers(minOf(PROBE_TIMEOUT_MS, remainingMs).toInt())) {
                 greetingAnswered = true
                 // The core reporting an exit location already proved
                 // real data through the tunnel (its own trace lookup);
                 // do not spend seconds re-proving it with an app probe
                 // before the coordinator's TLS verification.
-                if (exitLocation != null) return
+                if (exitLocation != null) return null
                 // Same data-plane proof the coordinator already trusts for
                 // the outer leg: a real HTTP round trip through the SOCKS.
                 val probeTimeoutMs = minOf(DATA_PROBE_TIMEOUT_MS, remainingMs).toInt()
                 if (probeTimeoutMs > 0 &&
                     PowPathProbe.measureMsLite(socksPort, probeTimeoutMs) > 0L
                 ) {
-                    return
+                    return null
                 }
             }
             delay(minOf(READY_POLL_MS, remainingMs.coerceAtLeast(1L)))
@@ -611,6 +775,10 @@ class OfficialAetherCore(
         const val CONFIG_FILE = "aether.toml"
         const val MASQUE_CONFIG_FILE = "aether-masque.toml"
         const val OWNER_ENV = "YOSRA_AETHER_OWNER"
+        /** Balanced pool scan (Best-speed): stop at this many accepted. */
+        const val BALANCED_POOL_TARGET = 6
+        /** Balanced pool scan window before stopping with the pool so far. */
+        const val BALANCED_POOL_SCAN_MS = 30_000L
         const val READY_POLL_MS = 500L
         const val PROBE_TIMEOUT_MS = 1_000L
         const val DATA_PROBE_TIMEOUT_MS = 2_500L
@@ -706,15 +874,25 @@ class OfficialAetherCore(
          * real carrier verification on: the official core caps every
          * other H3 scan at 2 healthy gateways (MASQUE_H3_ENOUGH) and
          * stops ~1s later, so ironclad silently replacing thorough
-         * made the user's thorough choice — and every ranking search,
-         * which sets thorough — stop after a few carriers. Ranking
-         * searches verify for real at the app layer instead (TLS
-         * handshake + measured download speed), so ironclad there is
-         * duplicate. Turbo/balanced with real verification on keep
+         * made the user's thorough choice stop after a few carriers.
+         * Best-speed ranking runs the user's chosen scan and
+         * measures only that scan's accepted pool: thorough stays
+         * thorough, turbo keeps ironclad below, and balanced runs
+         * the app-layer pool scan (thorough stopped at 6 accepted
+         * or ~30s, never ironclad's 2-gateway cap);
+         * the Fast background search sets thorough itself and
+         * verifies at the app layer (TLS + measured speed).
+         * Turbo/balanced with real verification on keep
          * the core's ironclad scan (real HTTP proof per candidate);
          * with it off, the chosen mode runs as chosen.
          */
-        fun effectiveScanMode(settings: PowEngineSettings): String {
+        fun effectiveScanMode(
+            settings: PowEngineSettings,
+            balancedPoolScan: Boolean = false,
+        ): String {
+            // Balanced pool scan runs a thorough core scan stopped
+            // early by the app; ironclad never overrides it.
+            if (balancedPoolScan) return PowCoreConfig.SCAN_THOROUGH
             val validated = settings.validated()
             val chosen = PowCoreConfig.normalizeScanMode(validated.scanMode)
             return when {
@@ -781,6 +959,7 @@ class OfficialAetherCore(
             peerGateway: String? = null,
             handshakeViaUrl: String? = null,
             socksPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT,
+            balancedPoolScan: Boolean = false,
         ): List<String> {
             val validated = settings.validated()
             return buildList {
@@ -792,7 +971,7 @@ class OfficialAetherCore(
                 add("--protocol")
                 add(protocol.flagValue)
                 add("--scan")
-                add(effectiveScanMode(validated))
+                add(effectiveScanMode(validated, balancedPoolScan))
                 add("--ip")
                 add(ipFlag(validated, protocol))
                 if (protocol == Protocol.MASQUE) {
@@ -895,7 +1074,13 @@ class OfficialAetherCore(
         // probes are trace-only and reach us because RUST_LOG raises
         // the prober modules (see launchProcess).
         private val CANDIDATE_OK_REGEX = Regex(
-            """(?:candidate ok|ironclad(?: wg)? verified)\s+(\S+?)(?:\s|$)""",
+            """(?:candidate ok|ironclad(?: wg)? verified|ironclad verified wg)\s+(\S+?)(?:\s|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+        // Core RTT is a Rust Duration debug value: rtt=465ms,
+        // rtt=2.013s, or "(rtt 84ms)" on the selected line.
+        private val RTT_REGEX = Regex(
+            """rtt[=\s(]+([0-9]+(?:\.[0-9]+)?)\s*(ns|µs|us|ms|s)\b""",
             RegexOption.IGNORE_CASE,
         )
         private val PROBE_REJECTED_REGEX = Regex(
@@ -917,6 +1102,28 @@ class OfficialAetherCore(
 
         fun gatewayOf(message: String): String? =
             GATEWAY_REGEX.find(message)?.groupValues?.get(1)?.trimEnd(',', ';')
+
+        /** Probe RTT from a core log line, in milliseconds. */
+        fun parseRttMs(message: String): Long? {
+            val match = RTT_REGEX.find(message) ?: return null
+            val value = match.groupValues[1].toDoubleOrNull() ?: return null
+            val factor = when (match.groupValues[2].lowercase()) {
+                "s" -> 1_000.0
+                "ms" -> 1.0
+                "µs", "us" -> 0.001
+                else -> 0.000_001
+            }
+            return (value * factor).toLong()
+        }
+
+        /** Accepted scan gateway from a core log line, if it is one. */
+        fun scanCandidateOf(message: String): ScanCandidate? {
+            val match = CANDIDATE_OK_REGEX.find(message) ?: return null
+            return ScanCandidate(
+                gateway = match.groupValues[1].trimEnd(',', ';'),
+                rttMs = parseRttMs(message),
+            )
+        }
 
         fun exitLocationOf(message: String): String? =
             EXIT_LOCATION_REGEX.find(message)?.groupValues?.get(1)?.uppercase()

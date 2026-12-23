@@ -117,25 +117,38 @@ internal object ConciseStepCopy {
         else -> null
     }
 
-    /** One scanned candidate: "Scan <ip:port> accepted|rejected|trying". */
+    /**
+     * One scanned candidate: "Scan <ip:port> accepted|rejected|trying",
+     * optionally with the measured speed after the outcome
+     * ("Scan <ip:port> accepted 0.6 MB/s") for Best-speed pool results.
+     */
     private fun scanRow(step: PowStep, persian: Boolean): ConciseStepRow {
         val body = step.text.removePrefix("Scan ").trim()
         val address = body.substringBefore(' ')
-        val outcome = body.substringAfterLast(' ')
+        val rest = body.substringAfter(' ', "").trim()
+        val outcome = rest.substringBefore(' ')
+        val speed = rest.substringAfter(' ', "").trim()
         val accepted = when (outcome) {
             "accepted" -> true
             "trying" -> null
             else -> false
         }
         val title = when {
+            accepted == true && speed.isNotEmpty() ->
+                if (persian) "سرعت قبول شد" else "Speed accepted"
+            accepted == false && speed.isNotEmpty() ->
+                if (persian) "سرعت رد شد" else "Speed rejected"
             accepted == true -> if (persian) "قبول شد" else "Accepted"
             accepted == false -> if (persian) "رد شد" else "Rejected"
             else -> if (persian) "در حال اسکن" else "Scanning"
         }
         return ConciseStepRow(
             title = title,
-            // Bidi-isolated so ip:port stays whole inside Persian text.
-            detail = homeLtr(address),
+            // Bidi-isolated so ip:port and the speed stay whole
+            // inside Persian text.
+            detail = homeLtr(
+                if (speed.isEmpty()) address else "$address · $speed",
+            ),
             state = when (accepted) {
                 true -> PowStepState.DONE
                 false -> PowStepState.FAILED
@@ -143,6 +156,24 @@ internal object ConciseStepCopy {
             },
             scanAccepted = accepted,
         )
+    }
+
+    /**
+     * Gateway outcome for non-scan rows that still name an accepted
+     * or rejected gateway (selected, TLS/speed verdict, previously
+     * rejected skip), so they colour green/red like scan rows.
+     */
+    private fun gatewayOutcome(text: String): Boolean? = when {
+        text.startsWith("MASQUE gateway selected") -> true
+        text.startsWith("Carrier TLS handshake verified") -> true
+        text.startsWith("Gateway speed accepted") -> true
+        text.startsWith("Carrier TLS handshake failed") -> false
+        text.startsWith("Carrier TLS handshake not verified") -> false
+        text.startsWith("Gateway slow") -> false
+        text.startsWith("Gateway speed check failed") -> false
+        text.startsWith("Previously rejected gateway skipped") -> false
+        text.startsWith("No gateway passed the speed check") -> false
+        else -> null
     }
 
     /**
@@ -186,6 +217,7 @@ internal object ConciseStepCopy {
             val (rawTitle, rawDetail) = label(latest.text, persian)
             val ipv6Hint = latest.text.startsWith("IPv6 hint")
             val detailTrimmed = rawDetail.trim()
+            val outcome = gatewayOutcome(latest.text)
             val row = ConciseStepRow(
                 title = shortenDetail(rawTitle, maxChars = 80),
                 detail = when {
@@ -197,19 +229,21 @@ internal object ConciseStepCopy {
                         homeLtr(detailTrimmed)
                     else -> shortenDetail(rawDetail)
                 },
-                state = if (
-                    latest.text.startsWith("Gateway scan progress") && end < source.size
-                ) {
-                    PowStepState.DONE
-                } else {
-                    latest.state
+                state = when {
+                    outcome == true -> PowStepState.DONE
+                    outcome == false -> PowStepState.FAILED
+                    latest.text.startsWith("Gateway scan progress") &&
+                        end < source.size -> PowStepState.DONE
+                    else -> latest.state
                 },
                 repeats = end - index,
                 ipv6Hint = ipv6Hint,
+                scanAccepted = outcome,
             )
             val previous = rows.lastOrNull()
             if (previous != null && previous.title == row.title && previous.detail == row.detail &&
-                !row.ipv6Hint && previous.scanAccepted == null
+                !row.ipv6Hint && previous.scanAccepted == null &&
+                row.scanAccepted == null
             ) {
                 rows[rows.lastIndex] = previous.copy(
                     state = row.state,

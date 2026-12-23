@@ -127,7 +127,7 @@ class OfficialAetherCoreTest {
         assertEquals("example.com,www.chess.com", valueAfter(argv, "--masque-sni"))
         assertEquals("auto", valueAfter(argv, "--opener"))
 
-        // Scan modes pass through; an unknown stored value lands on balanced.
+        // Scan modes pass through; an unknown stored value lands on turbo (the default).
         for (mode in listOf("turbo", "balanced", "thorough")) {
             val scanned = arguments(
                 PowEngineSettings(carrierChoice = "auto", scanMode = mode, carrierRealVerify = false),
@@ -139,7 +139,7 @@ class OfficialAetherCoreTest {
             PowEngineSettings(carrierChoice = "auto", scanMode = "nope", carrierRealVerify = false),
             OfficialAetherCore.Carrier.HTTP3,
         )
-        assertEquals("balanced", valueAfter(unknown, "--scan"))
+        assertEquals("turbo", valueAfter(unknown, "--scan"))
 
         // An explicit thorough choice runs thorough even with real
         // carrier verification on (ironclad would stop after 2
@@ -174,6 +174,31 @@ class OfficialAetherCoreTest {
                 PowEngineSettings(scanMode = "balanced", carrierRealVerify = false),
             ),
         )
+        // Balanced pool scan (Best-speed): thorough core scan
+        // stopped early by the app, never ironclad's 2-cap, even
+        // with real carrier verification on.
+        assertEquals(
+            "thorough",
+            OfficialAetherCore.effectiveScanMode(
+                PowEngineSettings(scanMode = "balanced", carrierRealVerify = true),
+                balancedPoolScan = true,
+            ),
+        )
+        val poolArgv = OfficialAetherCore.buildArguments(
+            binaryPath = "/data/app/lib/libaether.so",
+            configPath = "/data/data/com.yosra.vpn/files/aether-official/aether.toml",
+            settings = PowEngineSettings(
+                carrierChoice = "auto", scanMode = "balanced",
+                carrierRealVerify = true,
+            ),
+            protocol = OfficialAetherCore.Protocol.MASQUE,
+            carrier = OfficialAetherCore.Carrier.HTTP3,
+            quickReconnect = false,
+            balancedPoolScan = true,
+        )
+        assertEquals("thorough", valueAfter(poolArgv, "--scan"))
+        assertEquals(6, OfficialAetherCore.BALANCED_POOL_TARGET)
+        assertEquals(30_000L, OfficialAetherCore.BALANCED_POOL_SCAN_MS)
 
         // An invalid manual SNI falls back to the automatic chess-first list.
         val badSni = arguments(
@@ -586,6 +611,28 @@ class OfficialAetherCoreTest {
                 "cached gateway 162.159.198.2:1701 no longer answers; trying the next one",
             )?.text,
         )
+        // Accepted scan gateways form the Best-speed pool, with
+        // probe RTT parsed from the core log (best RTT first).
+        assertEquals(
+            OfficialAetherCore.ScanCandidate("162.159.198.1:500", 465L),
+            OfficialAetherCore.scanCandidateOf(
+                "candidate ok 162.159.198.1:500 rtt=465ms",
+            ),
+        )
+        assertEquals(
+            OfficialAetherCore.ScanCandidate("162.159.199.2:4443", 2_010L),
+            OfficialAetherCore.scanCandidateOf(
+                "ironclad verified 162.159.199.2:4443 real http round trip rtt=2.01s",
+            ),
+        )
+        assertEquals(
+            "162.159.198.2:443",
+            OfficialAetherCore.scanCandidateOf(
+                "ironclad verified wg 162.159.198.2:443 real http round trip rtt=84ms",
+            )?.gateway,
+        )
+        assertEquals(84L, OfficialAetherCore.parseRttMs("(rtt 84ms)"))
+        assertEquals(null, OfficialAetherCore.scanCandidateOf("probe 162.159.198.9:443 -> timeout"))
         // Header stripping keeps the machine message.
         assertEquals(
             "selected MASQUE gateway 162.159.198.2:443",

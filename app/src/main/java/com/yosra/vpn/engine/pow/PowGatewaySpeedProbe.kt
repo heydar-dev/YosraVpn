@@ -55,17 +55,18 @@ internal object PowGatewaySpeedProbe {
     )
 
     enum class Decision {
-        /** Fast enough (or last attempt): keep this gateway. */
+        /** Valid, not stalled, at/above the minimum: keep it. */
         ACCEPT,
 
-        /** Attempts exhausted without a passing gateway: fail clearly. */
+        /** No passing gateway and nothing left to try: fail clearly. */
         REJECT,
 
-        /** Slow/stalled and attempts remain: rescan for another gateway. */
-        RESCAN,
-
-        /** Last attempt slow, but an earlier gateway was fast: pin it. */
-        PIN_BEST,
+        /**
+         * Slow/stalled/invalid, attempts remain and the same scan's
+         * accepted pool (or the one scan after a cached gateway)
+         * still has a candidate: pin that candidate, never rescan.
+         */
+        NEXT_FROM_POOL,
     }
 
     /** Pure speed math: bytes per millisecond is KB/s (decimal). */
@@ -73,28 +74,26 @@ internal object PowGatewaySpeedProbe {
         if (bytes <= 0L || elapsedMs <= 0L) 0 else (bytes / elapsedMs).toInt()
 
     /**
-     * Pure ranking decision. [attemptsUsed] counts the attempt just
-     * measured (1-based); [bestKbps]/[bestGatewayKnown] describe the
-     * best earlier attempt of this ranking round, if any.
+     * Pure Best-speed decision. [attemptsUsed] counts the attempt
+     * just measured (1-based, cached gateway included);
+     * [poolHasNext] says the same scan's accepted pool still holds
+     * an untried candidate, or the one scan after a cached gateway
+     * has not run yet. There is no rescan for a replacement: when
+     * the pool is empty or the attempt cap is hit, reject clearly
+     * instead of starting Psiphon unmeasured or below the minimum.
      */
     fun decide(
         result: Result,
         minKbps: Int,
         attemptsUsed: Int,
         maxAttempts: Int,
-        bestKbps: Int?,
-        bestGatewayKnown: Boolean,
+        poolHasNext: Boolean,
     ): Decision {
         if (result.valid && !result.stalled && result.kbps >= minKbps) {
             return Decision.ACCEPT
         }
-        // Invalid, slow or stalled: never accepted. Rescan while
-        // attempts remain; on the last attempt go back to an earlier
-        // gateway that measured at/above the minimum (it is re-measured
-        // after the pin and must pass then), else reject outright.
-        if (attemptsUsed < maxAttempts) return Decision.RESCAN
-        return if (bestKbps != null && bestKbps >= minKbps && bestGatewayKnown) {
-            Decision.PIN_BEST
+        return if (attemptsUsed < maxAttempts && poolHasNext) {
+            Decision.NEXT_FROM_POOL
         } else {
             Decision.REJECT
         }

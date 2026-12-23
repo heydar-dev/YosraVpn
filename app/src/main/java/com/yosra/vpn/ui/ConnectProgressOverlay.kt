@@ -84,9 +84,9 @@ enum class ConnectOverlayEngine { TOR, POW, GENERIC }
 private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
 
 private fun MiniStepState.color(): Color = when (this) {
-    MiniStepState.DONE -> YosraColors.ConnectedGreen
+    MiniStepState.DONE -> YosraColors.ScanAcceptedGreen
     MiniStepState.RUNNING -> YosraColors.ConnectingCyan
-    MiniStepState.FAILED -> YosraColors.ErrorRed
+    MiniStepState.FAILED -> YosraColors.ScanRejectedRed
     MiniStepState.SKIPPED -> Color(0xFF3D4856)
     MiniStepState.PENDING -> Color(0xFF52606F)
 }
@@ -478,7 +478,7 @@ private fun MiniStepper(steps: List<MiniStep>, font: FontFamily?, runningColor: 
                 Row(Modifier.fillMaxWidth().height(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     val left = when {
                         i == 0 -> Color.Transparent
-                        steps[i - 1].state == MiniStepState.DONE -> YosraColors.ConnectedGreen.copy(alpha = 0.55f)
+                        steps[i - 1].state == MiniStepState.DONE -> YosraColors.ScanAcceptedGreen.copy(alpha = 0.55f)
                         else -> Color.White.copy(alpha = 0.1f)
                     }
                     Box(Modifier.weight(1f).height(1.5.dp).background(left))
@@ -490,7 +490,7 @@ private fun MiniStepper(steps: List<MiniStep>, font: FontFamily?, runningColor: 
                     )
                     val right = when {
                         i == steps.lastIndex -> Color.Transparent
-                        step.state == MiniStepState.DONE -> YosraColors.ConnectedGreen.copy(alpha = 0.55f)
+                        step.state == MiniStepState.DONE -> YosraColors.ScanAcceptedGreen.copy(alpha = 0.55f)
                         else -> Color.White.copy(alpha = 0.1f)
                     }
                     Box(Modifier.weight(1f).height(1.5.dp).background(right))
@@ -501,7 +501,7 @@ private fun MiniStepper(steps: List<MiniStep>, font: FontFamily?, runningColor: 
                     color = when {
                         step.state == MiniStepState.PENDING || step.state == MiniStepState.SKIPPED ->
                             YosraColors.TextSecondary.copy(alpha = 0.6f)
-                        step.state == MiniStepState.FAILED -> YosraColors.ErrorRed
+                        step.state == MiniStepState.FAILED -> YosraColors.ScanRejectedRed
                         i == focus -> YosraColors.TextPrimary
                         else -> YosraColors.TextSecondary
                     },

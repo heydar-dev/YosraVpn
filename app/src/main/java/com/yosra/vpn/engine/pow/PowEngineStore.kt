@@ -107,6 +107,18 @@ class PowEngineStore private constructor(context: Context) {
                 .putBoolean(KEY_CARRIER_REAL_VERIFY, true)
                 .apply()
         }
+        if (!prefs.getBoolean(KEY_TURBO_SCAN_DEFAULT_MIGRATION, false)) {
+            // One-time (23 Dec 2026, Heydar): the scan mode default
+            // is turbo/fast on existing installs too. Gateway speed
+            // ranking stays Best speed (0.6 MB/s minimum) — only the
+            // scan mode moves. The flag is set in the same edit, so
+            // a later manual scan-mode choice is kept and never
+            // overridden by an update again.
+            prefs.edit()
+                .putBoolean(KEY_TURBO_SCAN_DEFAULT_MIGRATION, true)
+                .putString(KEY_SCAN_MODE, PowCoreConfig.SCAN_TURBO)
+                .apply()
+        }
         if (!prefs.contains(KEY_MASQUE_H2_SNI)) {
             prefs.edit().putString(KEY_MASQUE_H2_SNI, PowEngineSettings.MASQUE_SNI_AUTO).apply()
         }
@@ -336,7 +348,7 @@ class PowEngineStore private constructor(context: Context) {
         outerTransport = prefs.getString(KEY_OUTER, PowCoreConfig.OUTER_AUTO).orEmpty(),
         obfuscationProfile = prefs.getString(KEY_OBFUSCATION, "balanced").orEmpty(),
         h2Fragmentation = prefs.getBoolean(KEY_H2_FRAGMENT, false),
-        scanMode = prefs.getString(KEY_SCAN_MODE, PowCoreConfig.SCAN_BALANCED).orEmpty(),
+        scanMode = prefs.getString(KEY_SCAN_MODE, PowCoreConfig.SCAN_TURBO).orEmpty(),
         optimizedMode = prefs.getBoolean(KEY_OPTIMIZED_MODE, true),
         linkRecipe = prefs.getString(KEY_LINK_RECIPE, PowCoreConfig.RECIPE_MASQUE_H2).orEmpty(),
         carrierChoice = prefs.getString(KEY_CARRIER_CHOICE, "").orEmpty(),
@@ -458,6 +470,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_HANDSHAKE_EXIT = "adv_handshake_via"
         private const val KEY_CARRIER_REAL_VERIFY = "adv_carrier_real_verify"
         private const val KEY_DEFAULTS_V2_MIGRATION = "defaults_v2_20261223"
+        private const val KEY_TURBO_SCAN_DEFAULT_MIGRATION = "turbo_scan_default_20261223"
         private const val KEY_GOOL_CARRIER_MIGRATION = "gool_carrier_v1"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"

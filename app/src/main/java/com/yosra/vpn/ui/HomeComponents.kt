@@ -1334,6 +1334,7 @@ internal fun PowConnectSheet(modifier: Modifier = Modifier) {
         if (!expanded) {
             CollapsedConnectSteps(
                 title = current?.title.orEmpty(),
+                scanAccepted = current?.scanAccepted,
                 state = when (current?.state) {
                     PowStepState.DONE -> MiniStepState.DONE
                     PowStepState.FAILED -> MiniStepState.FAILED
@@ -1411,6 +1412,7 @@ internal fun PowConnectSheet(modifier: Modifier = Modifier) {
 internal fun CollapsedConnectSteps(
     title: String,
     state: MiniStepState?,
+    scanAccepted: Boolean? = null,
     done: Int,
     total: Int,
     paint: ConnectPanelPaint,
@@ -1436,10 +1438,10 @@ internal fun CollapsedConnectSteps(
                 Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                     when (state) {
                         MiniStepState.DONE -> Icon(
-                            Icons.Rounded.Check, null, tint = YosraColors.ConnectedGreen, modifier = Modifier.size(14.dp),
+                            Icons.Rounded.Check, null, tint = YosraColors.ScanAcceptedGreen, modifier = Modifier.size(14.dp),
                         )
                         MiniStepState.FAILED -> Icon(
-                            Icons.Rounded.Close, null, tint = YosraColors.ErrorRed, modifier = Modifier.size(14.dp),
+                            Icons.Rounded.Close, null, tint = YosraColors.ScanRejectedRed, modifier = Modifier.size(14.dp),
                         )
                         MiniStepState.RUNNING -> CircularProgressIndicator(
                             color = paint.border,
@@ -1453,7 +1455,11 @@ internal fun CollapsedConnectSteps(
             }
             Text(
                 text = title,
-                color = YosraColors.TextPrimary,
+                color = when (scanAccepted) {
+                    true -> YosraColors.ScanAcceptedGreen
+                    false -> YosraColors.ScanRejectedRed
+                    null -> YosraColors.TextPrimary
+                },
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 fontFamily = homeLocalizedFont(),
@@ -1501,8 +1507,8 @@ private fun PowStepLine(row: ConciseStepRow, persian: Boolean, font: androidx.co
     // Scanned candidates carry their outcome in colour, as asked:
     // accepted green, rejected red, in both themes via theme tokens.
     val titleColor = when (row.scanAccepted) {
-        true -> YosraColors.ConnectedGreen
-        false -> YosraColors.ErrorRed
+        true -> YosraColors.ScanAcceptedGreen
+        false -> YosraColors.ScanRejectedRed
         null -> when (row.state) {
             PowStepState.DONE -> YosraColors.TextPrimary.copy(alpha = 0.88f)
             PowStepState.FAILED -> YosraColors.TextPrimary.copy(alpha = 0.88f)
@@ -1521,8 +1527,8 @@ private fun PowStepLine(row: ConciseStepRow, persian: Boolean, font: androidx.co
                 .size(18.dp)
                 .background(
                     when (row.state) {
-                        PowStepState.DONE -> YosraColors.ConnectedGreen.copy(alpha = 0.14f)
-                        PowStepState.FAILED -> YosraColors.ErrorRed.copy(alpha = 0.14f)
+                        PowStepState.DONE -> YosraColors.ScanAcceptedGreen.copy(alpha = 0.14f)
+                        PowStepState.FAILED -> YosraColors.ScanRejectedRed.copy(alpha = 0.14f)
                         PowStepState.RUNNING -> Color.Transparent
                     },
                     CircleShape,
@@ -1533,13 +1539,13 @@ private fun PowStepLine(row: ConciseStepRow, persian: Boolean, font: androidx.co
                 PowStepState.DONE -> Icon(
                     Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = YosraColors.ConnectedGreen,
+                    tint = YosraColors.ScanAcceptedGreen,
                     modifier = Modifier.size(13.dp),
                 )
                 PowStepState.FAILED -> Icon(
                     Icons.Rounded.Close,
                     contentDescription = null,
-                    tint = YosraColors.ErrorRed,
+                    tint = YosraColors.ScanRejectedRed,
                     modifier = Modifier.size(13.dp),
                 )
                 PowStepState.RUNNING -> CircularProgressIndicator(
@@ -1575,10 +1581,10 @@ private fun PowStepLine(row: ConciseStepRow, persian: Boolean, font: androidx.co
                 Text(
                     text = homeLatinDigits(if (persian) localizePersian(row.detail) else row.detail),
                     color = when (row.scanAccepted) {
-                        true -> YosraColors.ConnectedGreen
-                        false -> YosraColors.ErrorRed
+                        true -> YosraColors.ScanAcceptedGreen
+                        false -> YosraColors.ScanRejectedRed
                         null -> if (row.state == PowStepState.FAILED) {
-                            YosraColors.ErrorRed.copy(alpha = 0.8f)
+                            YosraColors.ScanRejectedRed.copy(alpha = 0.8f)
                         } else {
                             YosraColors.TextSecondary
                         }
@@ -1702,6 +1708,68 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 val title = if (parts.getOrNull(1) == "trying") "Scanning address" else "Rejected: ${parts.drop(1).joinToString(" ")}"
                 PowStepCopy(title, parts.firstOrNull().orEmpty())
             }
+            text.startsWith("Turbo scan again") -> PowStepCopy(
+                "Turbo scan again: previous gateway did not pass",
+            )
+            text.startsWith("Previously rejected gateway skipped") -> PowStepCopy(
+                "Previously rejected gateway skipped; not measured again",
+                text.removePrefix("Previously rejected gateway skipped ").trim(),
+            )
+            text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
+                "Balanced pool scan: stopping after 6 accepted or 30s",
+            )
+            text.startsWith("Balanced pool scan stopped") -> PowStepCopy(
+                "Balanced pool scan stopped",
+                text.substringAfter(":").trim(),
+            )
+            text.startsWith("Gateway pool ready") -> PowStepCopy(
+                "Candidate pool from this scan",
+                text.substringAfter(":").trim(),
+            )
+            text.startsWith("Gateway from same scan pool") -> PowStepCopy(
+                "Gateway from the same scan pool; no new scan",
+                text.removePrefix("Gateway from same scan pool ")
+                    .substringBefore(";").trim(),
+            )
+            text.startsWith("Cached gateway failed; scanning once") -> PowStepCopy(
+                "Cached gateway failed; scanning once to build the candidate pool",
+            )
+            text.startsWith("Gateway slow") -> PowStepCopy(
+                "Gateway slow (" + text.substringAfter("(").substringBefore(")") +
+                    if ("scanning again (turbo)" in text) {
+                        "); scanning again (turbo)"
+                    } else {
+                        "); trying the next gateway from the same scan pool"
+                    },
+                text.substringAfter(") ").substringBefore(";").trim(),
+            )
+            text.startsWith("Gateway speed accepted") -> PowStepCopy(
+                "Gateway speed accepted (" +
+                    text.substringAfter("(").substringBefore(")") + ")",
+                text.substringAfter(") ").trim(),
+            )
+            text.startsWith("Gateway speed check failed; retrying") -> PowStepCopy(
+                "Gateway speed check failed; retrying the same gateway",
+            )
+            text.startsWith("Gateway speed check failed") -> PowStepCopy(
+                if ("scanning again (turbo)" in text) {
+                    "Gateway speed check failed; scanning again (turbo)"
+                } else {
+                    "Gateway speed check failed; trying the next gateway from the same scan pool"
+                },
+            )
+            text.startsWith("Carrier TLS handshake failed") -> PowStepCopy(
+                if ("scanning again (turbo)" in text) {
+                    "Carrier TLS handshake failed; scanning again (turbo)"
+                } else {
+                    "Carrier TLS handshake failed; trying the next gateway from the same scan pool"
+                },
+                text.removePrefix("Carrier TLS handshake failed ")
+                    .substringBefore(";").trim(),
+            )
+            text.startsWith("No gateway passed the speed check") -> PowStepCopy(
+                "No gateway passed the speed check; connection not started",
+            )
             text.startsWith("MASQUE carrier start") -> PowStepCopy(
                 "MASQUE carrier: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
             )
@@ -1879,17 +1947,52 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("هندشیک TLS حامل تأیید شد", lastWord(text))
         text.startsWith("Carrier TLS handshake failed") ->
             PowStepCopy(
-                "هندشیک TLS حامل تأیید نشد؛ جستجوی گیت‌وی دیگر",
+                if ("scanning again (turbo)" in text) {
+                    "هندشیک TLS حامل تأیید نشد؛ اسکن سریع دوباره"
+                } else {
+                    "هندشیک TLS حامل تأیید نشد؛ امتحان گیت‌وی بعدی از همان مخزن اسکن"
+                },
                 text.removePrefix("Carrier TLS handshake failed ").substringBefore(";").trim(),
             )
+        text.startsWith("Turbo scan again") -> PowStepCopy(
+            "اسکن سریع دوباره: گیت‌وی قبلی به حد نصاب نرسید",
+        )
+        text.startsWith("Previously rejected gateway skipped") -> PowStepCopy(
+            "گیت‌وی قبلاً ردشده کنار گذاشته شد؛ دوباره سنجیده نمی‌شود",
+            text.removePrefix("Previously rejected gateway skipped ").trim(),
+        )
+        text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
+            "اسکن متعادل با مخزن بزرگ‌تر: توقف بعد از ۶ قبول‌شده یا ۳۰ ثانیه",
+        )
+        text.startsWith("Balanced pool scan stopped") -> PowStepCopy(
+            "اسکن متعادل متوقف شد",
+            text.substringAfter(":").trim()
+                .replace("scan window", "پنجرهٔ اسکن")
+                .replace("accepted", "قبول‌شده"),
+        )
+        text.startsWith("Gateway pool ready") -> PowStepCopy(
+            "مخزن کاندیداهای همین اسکن آماده شد",
+            text.substringAfter(":").trim()
+                .replace("candidates from this scan", "کاندیدا از همین اسکن"),
+        )
+        text.startsWith("Gateway from same scan pool") -> PowStepCopy(
+            "گیت‌وی بعدی از همان مخزن اسکن؛ اسکن تازه‌ای نشد",
+            text.removePrefix("Gateway from same scan pool ")
+                .substringBefore(";").trim(),
+        )
+        text.startsWith("Cached gateway failed; scanning once") -> PowStepCopy(
+            "گیت‌وی ذخیره‌شده رد شد؛ یک اسکن برای ساخت مخزن کاندیداها",
+        )
         text.startsWith("Carrier TLS handshake not verified") ->
             PowStepCopy("هندشیک TLS حامل تأیید نشد؛ اتصال شروع نشد")
         text.startsWith("Checking gateway speed before connecting") ->
             PowStepCopy("سنجش سرعت گیت‌وی پیش از اتصال")
         text.startsWith("Gateway speed check failed; retrying") ->
             PowStepCopy("سنجش سرعت انجام نشد؛ تلاش دوباره روی همان گیت‌وی")
-        text.startsWith("Gateway speed check failed; searching") ->
-            PowStepCopy("سنجش سرعت انجام نشد؛ جستجوی گیت‌وی دیگر")
+        text.startsWith("Gateway speed check failed; scanning") ->
+            PowStepCopy("سنجش سرعت انجام نشد؛ اسکن سریع دوباره")
+        text.startsWith("Gateway speed check failed; trying") ->
+            PowStepCopy("سنجش سرعت انجام نشد؛ امتحان گیت‌وی بعدی از همان مخزن اسکن")
         text.startsWith("No gateway passed the speed check") ->
             PowStepCopy("هیچ گیت‌وی از تست سرعت رد نشد؛ اتصال شروع نشد")
         text.startsWith("Gateway slow") && "returning" in text ->
@@ -1900,11 +2003,17 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Gateway slow") ->
             PowStepCopy(
                 "گیت‌وی کند است (" + text.substringAfter("(").substringBefore(")") +
-                    ")؛ جستجوی گیت‌وی سریع‌تر",
+                    if ("scanning again (turbo)" in text) {
+                        ")؛ اسکن سریع دوباره"
+                    } else {
+                        ")؛ امتحان گیت‌وی بعدی از همان مخزن اسکن"
+                    },
+                text.substringAfter(") ").substringBefore(";").trim(),
             )
         text.startsWith("Gateway speed accepted") ->
             PowStepCopy(
                 "سرعت گیت‌وی قبول شد (" + text.substringAfter("(").substringBefore(")") + ")",
+                text.substringAfter(") ").trim(),
             )
         text.startsWith("Fast ranking: connected without a speed check") &&
             "background" in text ->

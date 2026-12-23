@@ -309,12 +309,12 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
         PowMenuChoice(
             PowCoreConfig.SCAN_TURBO,
             homeText("Fast", "سریع"),
-            homeText("Short scan, quickest connect.", "اسکن کوتاه و اتصال سریع‌تر."), icon = Icons.Outlined.Bolt,
+            homeText("Default. Short scan, quickest connect.", "پیش‌فرض. اسکن کوتاه و اتصال سریع‌تر."), icon = Icons.Outlined.Bolt,
         ),
         PowMenuChoice(
             PowCoreConfig.SCAN_BALANCED,
             homeText("Balanced", "متعادل"),
-            homeText("A balance of speed and coverage.", "تعادل بین سرعت و تعداد آی‌پی‌های بررسی‌شده."), icon = Icons.Outlined.Speed,
+            homeText("In Best speed, a bigger pool: scan stops after 6 accepted or 30s.", "در بهترین سرعت مخزن بزرگ‌تر: اسکن بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود."), icon = Icons.Outlined.Speed,
         ),
         PowMenuChoice(
             PowCoreConfig.SCAN_THOROUGH,
@@ -643,8 +643,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_BEST,
                             homeText("Best speed", "بهترین سرعت"),
                             homeText(
-                                "Thorough scan of all candidates first, then TLS handshake verified and speed checked before connecting; at most 3 gateway attempts, up to 180s per scan, connection may take much longer. Test download up to 8 MB per check.",
-                                "اول اسکن کامل همهٔ کاندیداها، بعد تأیید هندشیک TLS و سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ حداکثر ۳ تلاش گیت‌وی، هر اسکن تا ۱۸۰ ثانیه و اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
+                                "Default ranking. Scans once in your chosen search mode (turbo by default; balanced builds a bigger pool, stopping after 6 accepted or 30s; thorough checks all), then TLS handshake verified and speed checked before connecting, only on that scan's accepted gateways (at most 3, best first; turbo scans again if none passes, rejected gateways are never re-measured). Test download up to 8 MB per check.",
+                                "رتبه‌بندی پیش‌فرض. یک بار با حالت جستجوی انتخابی خودت اسکن می‌کند (پیش‌فرض سریع؛ متعادل مخزن بزرگ‌تر می‌سازد و بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود؛ دقیق همه را می‌گردد)، بعد تأیید هندشیک TLS و سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ سرعت فقط روی قبول‌شده‌های همان اسکن سنجیده می‌شود (حداکثر ۳ تا، بهترین اول؛ در اسکن سریع اگر هیچ‌کدام رد نشد دوباره اسکن می‌شود و گیت‌وی ردشده دوباره سنجیده نمی‌شود). هر سنجش تا 8 MB دانلود آزمایشی.",
                             ),
                             icon = Icons.Outlined.NetworkCheck,
                         ),

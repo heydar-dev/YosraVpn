@@ -168,6 +168,12 @@ object YosraColors {
     val ConnectedGreen: Color get() = YosraThemeState.palette.connected
     val DisconnectingAmber: Color get() = YosraThemeState.palette.disconnecting
     val ErrorRed: Color get() = YosraThemeState.palette.error
+    // Scan/gateway outcome colours stay literally green/red in
+    // every theme: palette.connected is rose pink in Classic and
+    // orange in Solaris, which made accepted IPs look light red
+    // next to rejected ones (run-105 report).
+    val ScanAcceptedGreen: Color = Color(0xFF2EE6A8)
+    val ScanRejectedRed: Color = Color(0xFFFF5A6E)
     val TextPrimary: Color get() = YosraThemeState.palette.textPrimary
     val TextSecondary: Color get() = YosraThemeState.palette.textSecondary
     val CardBorder: Color get() = YosraThemeState.palette.cardBorder
