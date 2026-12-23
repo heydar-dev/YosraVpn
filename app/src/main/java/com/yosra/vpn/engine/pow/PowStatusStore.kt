@@ -39,6 +39,11 @@ data class PowUiStatus(
 }
 
 object PowStatusStore {
+    // A thorough scan reports every candidate address as its own
+    // step, so the cap must hold a full scan plus the stages around
+    // it without pushing the early stages out.
+    private const val MAX_STEPS = 192
+
     private val mutableStatus = MutableStateFlow(PowUiStatus.Idle)
     val status: StateFlow<PowUiStatus> = mutableStatus.asStateFlow()
 
@@ -89,6 +94,7 @@ object PowStatusStore {
         val current = mutableStatus.value
         val steps = current.steps.toMutableList()
         val last = steps.lastOrNull()
+        if (last != null && last.text == clean && last.state == state) return
         if (last != null && last.state == PowStepState.RUNNING && last.text.startsWith("Scan ")) {
             steps[steps.lastIndex] = PowStep(clean, state)
             mutableStatus.value = current.copy(steps = steps)
@@ -98,7 +104,27 @@ object PowStatusStore {
             steps[steps.lastIndex] = last.copy(state = PowStepState.DONE)
         }
         steps += PowStep(clean, state)
-        mutableStatus.value = current.copy(steps = steps.takeLast(24))
+        mutableStatus.value = current.copy(steps = steps.takeLast(MAX_STEPS))
+    }
+
+    /**
+     * Live scan progress, updated in place as each candidate result
+     * arrives so the user can see the scan actually moving instead
+     * of wondering whether it stopped.
+     */
+    fun progress(text: String) {
+        val clean = text.trim().take(180)
+        if (clean.isEmpty()) return
+        val current = mutableStatus.value
+        val steps = current.steps.toMutableList()
+        val existing = steps.indexOfLast { it.text.startsWith("Gateway scan progress") }
+        if (existing >= 0) {
+            if (steps[existing].text == clean) return
+            steps[existing] = PowStep(clean, PowStepState.RUNNING)
+        } else {
+            steps += PowStep(clean, PowStepState.RUNNING)
+        }
+        mutableStatus.value = current.copy(steps = steps.takeLast(MAX_STEPS))
     }
 
     fun note(text: String, failed: Boolean = false, outerStage: Boolean = false) {
@@ -115,7 +141,7 @@ object PowStatusStore {
         steps += PowStep(clean, if (failed) PowStepState.FAILED else PowStepState.RUNNING)
         mutableStatus.value = current.copy(
             detail = if (outerStage) clean else current.detail,
-            steps = steps.takeLast(24),
+            steps = steps.takeLast(MAX_STEPS),
         )
     }
 

@@ -94,7 +94,17 @@ class PowConnectionCoordinator(
             socksPort = CANDIDATE_SOCKS_PORT,
             workDirName = "aether-candidate",
         ).also { core ->
-            core.onStep = { _, _ -> }
+            // Scan candidates from the background search are shown
+            // like any other scanned address; other candidate-core
+            // steps stay silent so the live connection's steps are
+            // not overwritten.
+            core.onStep = { text, _ ->
+                when {
+                    text.startsWith("Gateway scan progress") -> PowStatusStore.progress(text)
+                    text.startsWith("Scan ") ->
+                        PowStatusStore.scan(text, text.substringAfterLast(' '))
+                }
+            }
             core.onRawLog = { line ->
                 AppLogRepository.debug(LogSource.POW, "Aether candidate: ${line.take(500)}")
             }
@@ -1068,7 +1078,8 @@ class PowConnectionCoordinator(
                 )
                 if (!silent) {
                     PowStatusStore.note(
-                        "Carrier TLS handshake failed; searching for another gateway",
+                        "Carrier TLS handshake failed ${ready.gateway.orEmpty()}; " +
+                            "searching for another gateway",
                         true,
                     )
                 }
@@ -1091,7 +1102,9 @@ class PowConnectionCoordinator(
                 "Carrier TLS handshake verified gateway=${ready.gateway} " +
                     "carrier=${ready.carrier} realVerify=${currentSettings.carrierRealVerify}",
             )
-            if (!silent) PowStatusStore.note("Carrier TLS handshake verified")
+            if (!silent) {
+                PowStatusStore.note("Carrier TLS handshake verified ${ready.gateway.orEmpty()}")
+            }
             if (!bestMode) {
                 // Fast connects without a speed check (the search for
                 // a faster carrier runs afterwards, in the
@@ -1161,7 +1174,8 @@ class PowConnectionCoordinator(
                 PowGatewaySpeedProbe.Decision.ACCEPT -> {
                     if (!silent) {
                         PowStatusStore.note(
-                            "Gateway speed accepted (${formatMbps(result.kbps)} MB/s)",
+                            "Gateway speed accepted (${formatMbps(result.kbps)} MB/s) " +
+                                ready.gateway.orEmpty(),
                         )
                     }
                     return commitOuterReady(ready, attemptPlan.settings)
@@ -1173,8 +1187,8 @@ class PowConnectionCoordinator(
                     if (!silent) {
                         PowStatusStore.note(
                             if (result.valid) {
-                                "Gateway slow (${formatMbps(result.kbps)} MB/s); " +
-                                    "searching for a faster gateway"
+                                "Gateway slow (${formatMbps(result.kbps)} MB/s) " +
+                                    "${ready.gateway.orEmpty()}; searching for a faster gateway"
                             } else {
                                 "Gateway speed check failed; searching for another gateway"
                             },
@@ -1199,8 +1213,8 @@ class PowConnectionCoordinator(
                     }
                     if (!silent) {
                         PowStatusStore.note(
-                            "Gateway slow (${formatMbps(result.kbps)} MB/s); " +
-                                "returning to the fastest gateway found",
+                            "Gateway slow (${formatMbps(result.kbps)} MB/s) " +
+                                "${ready.gateway.orEmpty()}; returning to the fastest gateway found",
                         )
                     }
                     if (!stopOuterLeg() || stopRequested.get()) return null
@@ -1628,6 +1642,7 @@ class PowConnectionCoordinator(
                         "Fast ranking candidate gateway=$gateway TLS verification " +
                             "failed reason=$tlsFailure; candidate rejected",
                     )
+                    PowStatusStore.scan("Scan $gateway rejected", "rejected")
                     continue
                 }
                 val candidate = measureGatewaySpeedGated(
@@ -1644,8 +1659,10 @@ class PowConnectionCoordinator(
                         "minKbps=$minKbps",
                 )
                 if (!PowGatewaySpeedProbe.shouldSwitchFast(current, candidate, minKbps)) {
+                    PowStatusStore.scan("Scan $gateway rejected", "rejected")
                     continue
                 }
+                PowStatusStore.scan("Scan $gateway accepted", "accepted")
                 if (fastRankSwitches.get() >= FAST_RANK_MAX_SWITCHES) return
                 // Clearly faster, really measured: one controlled
                 // switch. Stop the candidate core first so the main

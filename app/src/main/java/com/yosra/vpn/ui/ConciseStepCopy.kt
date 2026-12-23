@@ -17,6 +17,8 @@ internal data class ConciseStepRow(
     val state: PowStepState,
     val repeats: Int = 1,
     val ipv6Hint: Boolean = false,
+    /** Scan-candidate outcome: true accepted (green), false rejected (red), null not a scan row. */
+    val scanAccepted: Boolean? = null,
 )
 
 /**
@@ -27,9 +29,10 @@ internal data class ConciseStepRow(
  * a step, so per-candidate addresses, parameter dumps and long failure text
  * stay available there and in the tap-to-expand live-path facts.
  *
- * Kept in steps: the stage, carrier/exit, country, IP family, scan counts and
- * the exact failure stage. Dropped from steps: candidate IP:port values,
- * `key=value` parameter dumps, keepalive/flip tuning and other diagnostics.
+ * Kept in steps: the stage, carrier/exit, country, IP family, every scanned
+ * candidate IP:port with its accepted/rejected outcome, and the exact
+ * failure stage. Dropped from steps: `key=value` parameter dumps,
+ * keepalive/flip tuning and other diagnostics.
  */
 internal object ConciseStepCopy {
 
@@ -114,11 +117,40 @@ internal object ConciseStepCopy {
         else -> null
     }
 
+    /** One scanned candidate: "Scan <ip:port> accepted|rejected|trying". */
+    private fun scanRow(step: PowStep, persian: Boolean): ConciseStepRow {
+        val body = step.text.removePrefix("Scan ").trim()
+        val address = body.substringBefore(' ')
+        val outcome = body.substringAfterLast(' ')
+        val accepted = when (outcome) {
+            "accepted" -> true
+            "trying" -> null
+            else -> false
+        }
+        val title = when {
+            accepted == true -> if (persian) "قبول شد" else "Accepted"
+            accepted == false -> if (persian) "رد شد" else "Rejected"
+            else -> if (persian) "در حال اسکن" else "Scanning"
+        }
+        return ConciseStepRow(
+            title = title,
+            // Bidi-isolated so ip:port stays whole inside Persian text.
+            detail = homeLtr(address),
+            state = when (accepted) {
+                true -> PowStepState.DONE
+                false -> PowStepState.FAILED
+                null -> PowStepState.RUNNING
+            },
+            scanAccepted = accepted,
+        )
+    }
+
     /**
      * Map raw EoW steps to concise display rows. [label] is the existing
-     * single-language stage translation (title to detail); this layer filters,
-     * collapses per-candidate scan rows into one counts summary and shortens
-     * details, so one short line per stage remains.
+     * single-language stage translation (title to detail); this layer
+     * filters diagnostics and shortens details. Scanned candidates keep
+     * one row per address with its outcome, as the user asked to see
+     * exactly which addresses were scanned.
      */
     fun powRows(
         steps: List<PowStep>,
@@ -133,38 +165,16 @@ internal object ConciseStepCopy {
         while (index < source.size) {
             val step = source[index]
             if (isScanCandidate(step.text)) {
-                var end = index
-                var trying = 0
-                var rejected = 0
-                var accepted = 0
-                while (end < source.size && isScanCandidate(source[end].text)) {
-                    when (source[end].text.substringAfterLast(' ')) {
-                        "trying" -> trying++
-                        "accepted" -> accepted++
-                        else -> rejected++
-                    }
-                    end++
+                val row = scanRow(step, persian)
+                val previous = rows.lastOrNull()
+                // The same address reported twice in a row (verified,
+                // then candidate ok) is one row, not two.
+                if (previous == null || previous.detail != row.detail ||
+                    previous.scanAccepted != row.scanAccepted
+                ) {
+                    rows += row
                 }
-                val last = source[end - 1]
-                val atEnd = end == source.size
-                val state = when {
-                    last.state == PowStepState.RUNNING -> PowStepState.RUNNING
-                    // The scan moved on to a later stage: it is not a failure row.
-                    !atEnd -> PowStepState.DONE
-                    accepted > 0 -> PowStepState.DONE
-                    else -> PowStepState.FAILED
-                }
-                val counts = buildList {
-                    if (trying > 0) add(if (persian) "تلاش $trying" else "tried $trying")
-                    if (rejected > 0) add(if (persian) "رد $rejected" else "rejected $rejected")
-                    if (accepted > 0) add(if (persian) "پذیرفته $accepted" else "accepted $accepted")
-                }.joinToString(" · ")
-                rows += ConciseStepRow(
-                    title = if (persian) "اسکن آدرس‌ها" else "Scanning addresses",
-                    detail = counts,
-                    state = state,
-                )
-                index = end
+                index++
                 continue
             }
             val key = collapseKey(step.text)
@@ -175,17 +185,31 @@ internal object ConciseStepCopy {
             val latest = source[end - 1]
             val (rawTitle, rawDetail) = label(latest.text, persian)
             val ipv6Hint = latest.text.startsWith("IPv6 hint")
+            val detailTrimmed = rawDetail.trim()
             val row = ConciseStepRow(
                 title = shortenDetail(rawTitle, maxChars = 80),
-                // The IPv6/APN suggestion is user guidance, kept in full.
-                detail = if (ipv6Hint) rawDetail else shortenDetail(rawDetail),
-                state = latest.state,
+                detail = when {
+                    // The IPv6/APN suggestion is user guidance, kept in full.
+                    ipv6Hint -> rawDetail
+                    // A bare gateway address is the point of the step;
+                    // keep it whole instead of shortening it away.
+                    ipv4.matches(detailTrimmed) || bracketedIpv6.matches(detailTrimmed) ->
+                        homeLtr(detailTrimmed)
+                    else -> shortenDetail(rawDetail)
+                },
+                state = if (
+                    latest.text.startsWith("Gateway scan progress") && end < source.size
+                ) {
+                    PowStepState.DONE
+                } else {
+                    latest.state
+                },
                 repeats = end - index,
                 ipv6Hint = ipv6Hint,
             )
             val previous = rows.lastOrNull()
             if (previous != null && previous.title == row.title && previous.detail == row.detail &&
-                !row.ipv6Hint
+                !row.ipv6Hint && previous.scanAccepted == null
             ) {
                 rows[rows.lastIndex] = previous.copy(
                     state = row.state,

@@ -210,7 +210,22 @@ internal fun ConnectProgressOverlay(
                     val steps = ConnectProgressModel.autoSteps(auto)
                     val focused = steps.getOrNull(ConnectProgressModel.focusIndex(steps))?.detail.orEmpty()
                     val detail = if (mode == OverlayMode.FAILED && auto.error.isNotBlank()) {
-                        ConciseStepCopy.shortenDetail(auto.error, maxChars = 96)
+                        homeText(
+                            ConciseStepCopy.shortenDetail(auto.error, maxChars = 96),
+                            when {
+                                auto.error.startsWith("Config list could not") ->
+                                    "لیست کانفیگ دریافت نشد (GitHub/jsDelivr)"
+                                auto.error.startsWith("WARP entry did not") ->
+                                    "ورودی WARP بالا نیامد؛ خروجی زنجیره‌ای متوقف شد"
+                                auto.error.startsWith("Connecting to the tested") ->
+                                    "اتصال به کانفیگ‌های تست‌شده ناموفق بود؛ دوباره تلاش کنید یا کانفیگ خودتان را وارد کنید"
+                                auto.error.startsWith("No healthy config") ->
+                                    "هیچ کانفیگ سالمی پیدا نشد"
+                                auto.error.startsWith("No verified config") ->
+                                    "برای کشور انتخابی کانفیگ تأییدشده‌ای پیدا نشد؛ از کشور دیگری وصل نمی‌شویم"
+                                else -> "اتصال برقرار نشد"
+                            },
+                        )
                     } else {
                         focused
                     }

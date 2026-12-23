@@ -51,7 +51,14 @@ internal object PowStatusCopy {
             trimmed.startsWith("Reconnecting") -> "دارم دوباره وصل میشم"
             trimmed.contains("exit failed for requested country") ->
                 "خروجی در کشور انتخابی وصل نشد"
-            trimmed.isNotEmpty() -> homeLtr(ConciseStepCopy.shortenDetail(trimmed, maxChars = 80))
+            trimmed.startsWith("Gateway scan") -> "دارم گیت‌وی‌ها رو اسکن می‌کنم..."
+            trimmed.startsWith("Carrier TLS") -> "دارم هندشیک حامل رو بررسی می‌کنم..."
+            trimmed.startsWith("Gateway speed") || trimmed.startsWith("Checking gateway speed") ->
+                "دارم سرعت گیت‌وی رو می‌سنجم..."
+            trimmed.startsWith("Fast ranking") -> "وصل شدم؛ دارم دنبال حامل سریع‌تر می‌گردم..."
+            trimmed.startsWith("WARP") || trimmed.startsWith("MASQUE") ->
+                "دارم به ${homeLtr("WARP")} وصل میشم..."
+            trimmed.isNotEmpty() -> "دارم وصل میشم..."
             phase == PowPhase.OUTER -> "دارم وصل میشم..."
             phase == PowPhase.INNER -> "یه لحظه، دارم تونل رو راه میندازم..."
             percent in 1..99 -> "${homeLtr("Yosra EoW")} $percent% ..."

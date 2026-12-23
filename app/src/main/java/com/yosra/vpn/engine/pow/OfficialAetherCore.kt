@@ -61,9 +61,20 @@ class OfficialAetherCore(
 
     private val appContext = context.applicationContext
 
-    /** Concise one-language connection step; detail stays in the raw log. */
+    /**
+     * Concise one-language connection step; detail stays in the raw log.
+     * Per-candidate scan steps ("Scan <ip:port> accepted/rejected") go
+     * through [PowStatusStore.scan] so every scanned address stays as
+     * its own step instead of replacing the previous one.
+     */
     var onStep: (text: String, failed: Boolean) -> Unit = { text, failed ->
-        PowStatusStore.note(text, failed)
+        if (text.startsWith("Gateway scan progress")) {
+            PowStatusStore.progress(text)
+        } else if (text.startsWith("Scan ")) {
+            PowStatusStore.scan(text, text.substringAfterLast(' '))
+        } else {
+            PowStatusStore.note(text, failed)
+        }
     }
 
     /** Every raw core line, unmapped. */
@@ -86,6 +97,13 @@ class OfficialAetherCore(
     @Volatile private var process: Process? = null
     @Volatile private var logThread: Thread? = null
     @Volatile private var lastStep: String = ""
+
+    // Live scan counters for the progress step: total candidates
+    // from the core's scan-started line, outcomes as they arrive.
+    @Volatile private var scanTotal: Int = 0
+    @Volatile private var scanDone: Int = 0
+    @Volatile private var scanAccepted: Int = 0
+    private val scanSeen = mutableSetOf<String>()
 
     /** "h3" / "h2" while a MASQUE attempt is live, "" otherwise. */
     @Volatile var activeCarrier: String = ""
@@ -309,6 +327,11 @@ class OfficialAetherCore(
             put(OWNER_ENV, AndroidProcess.myPid().toString())
             // Identity/config locations for the core to manage itself; no
             // key material is created or read by this layer.
+            // Rejected scan probes are trace-only in the core; raise
+            // only the prober modules to trace so every scanned
+            // address can be shown in the steps, without flooding
+            // the raw log with the rest of the core's trace output.
+            put("RUST_LOG", "info,aether::prober=trace,aether::wg_prober=trace")
             put("AETHER_CONFIG", configFile.absolutePath)
             put("AETHER_MASQUE_CONFIG", File(workDir, MASQUE_CONFIG_FILE).absolutePath)
             certificateDirectories()?.let { put("SSL_CERT_DIR", it) }
@@ -349,16 +372,52 @@ class OfficialAetherCore(
         val line = raw.trim()
         if (line.isEmpty() || gen != generation.get()) return
         lastLogLine = line
-        onRawLog(line)
         val message = logMessage(line)
+        // Rejected-probe trace lines become scan steps; writing all
+        // of them to the raw log too would flood it on a thorough
+        // scan, so the step list is their record.
+        if (!isProbeTraceLine(message)) onRawLog(line)
         gatewayOf(message)?.let { selectedGateway = it }
         exitLocationOf(message)?.let { exitLocation = it }
         if (isErrorLine(message)) lastErrorLine = message.take(300)
-        stepForLogLine(message)?.let { step ->
-            if (step.text != lastStep) {
-                lastStep = step.text
-                onStep(step.text, step.failed)
+        val step = stepForLogLine(message)
+        if (step != null && step.text != lastStep) {
+            lastStep = step.text
+            onStep(step.text, step.failed)
+        }
+        trackScanProgress(message, step)
+    }
+
+    /**
+     * Counts candidate outcomes as the core reports them and emits
+     * an in-place progress step, so a thorough scan visibly moves
+     * candidate by candidate instead of looking stopped.
+     */
+    private fun trackScanProgress(message: String, step: Step?) {
+        if (step != null && step.text.startsWith("Gateway scan started")) {
+            scanTotal = CANDIDATES_REGEX.find(message)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            scanDone = 0
+            scanAccepted = 0
+            synchronized(scanSeen) { scanSeen.clear() }
+            if (scanTotal > 0) {
+                onStep("Gateway scan progress 0/$scanTotal · 0 accepted", false)
             }
+            return
+        }
+        if (step == null || !step.text.startsWith("Scan ")) return
+        val address = step.text.removePrefix("Scan ").substringBefore(' ')
+        val outcome = step.text.substringAfterLast(' ')
+        if (outcome == "trying") return
+        synchronized(scanSeen) {
+            if (!scanSeen.add(address)) return
+        }
+        scanDone++
+        if (outcome == "accepted") scanAccepted++
+        if (scanTotal > 0) {
+            onStep(
+                "Gateway scan progress $scanDone/$scanTotal · $scanAccepted accepted",
+                false,
+            )
         }
     }
 
@@ -831,6 +890,31 @@ class OfficialAetherCore(
         private val CANDIDATES_REGEX =
             Regex("""candidates[=:\s]+(\d+)""", RegexOption.IGNORE_CASE)
 
+        // Per-candidate scan outcomes. Accepted probes are info in
+        // the core ("candidate ok", "ironclad verified"); rejected
+        // probes are trace-only and reach us because RUST_LOG raises
+        // the prober modules (see launchProcess).
+        private val CANDIDATE_OK_REGEX = Regex(
+            """(?:candidate ok|ironclad(?: wg)? verified)\s+(\S+?)(?:\s|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val PROBE_REJECTED_REGEX = Regex(
+            """(?:ironclad(?: wg)?\s+(\S+?)\s+failed|(?:h2 |wg )?probe\s+(\S+?)\s+->)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val CACHED_GATEWAY_REGEX = Regex(
+            """(?:verifying cached gateway|retrying last known-good gateway)\s+(\S+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val CACHED_DEAD_REGEX = Regex(
+            """cached gateway\s+(\S+?)\s+no longer answers""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Trace lines that exist only to report a rejected probe. */
+        fun isProbeTraceLine(message: String): Boolean =
+            PROBE_REJECTED_REGEX.containsMatchIn(message)
+
         fun gatewayOf(message: String): String? =
             GATEWAY_REGEX.find(message)?.groupValues?.get(1)?.trimEnd(',', ';')
 
@@ -853,6 +937,19 @@ class OfficialAetherCore(
          */
         fun stepForLogLine(message: String): Step? {
             val lower = message.lowercase()
+            CANDIDATE_OK_REGEX.find(message)?.let { match ->
+                return Step("Scan ${match.groupValues[1].trimEnd(',', ';')} accepted")
+            }
+            PROBE_REJECTED_REGEX.find(message)?.let { match ->
+                val address = match.groupValues[1].ifBlank { match.groupValues[2] }
+                return Step("Scan ${address.trimEnd(',', ';')} rejected", failed = true)
+            }
+            CACHED_DEAD_REGEX.find(message)?.let { match ->
+                return Step("Scan ${match.groupValues[1].trimEnd(',', ';')} rejected", failed = true)
+            }
+            CACHED_GATEWAY_REGEX.find(message)?.let { match ->
+                return Step("Scan ${match.groupValues[1].trimEnd(',', ';')} trying")
+            }
             gatewayOf(message)?.let { gateway ->
                 return Step("MASQUE gateway selected $gateway")
             }

@@ -1137,7 +1137,7 @@ class YosraVpnService : VpnService() {
         } catch (error: Throwable) {
             chainEntryActive = false
             runCatching { powCoordinator.stop() }
-            AutoBootstrapStore.fail("ورودی WARP بالا نیامد؛ خروجی زنجیره‌ای متوقف شد")
+            AutoBootstrapStore.fail("WARP entry did not come up; chained exit stopped")
             AppLogRepository.error(LogSource.POW, "WARP chain entry failed; failing closed", error)
             throw error
         }
@@ -1227,7 +1227,7 @@ class YosraVpnService : VpnService() {
             .filter { it != failedUri }
         if (ranked.isNotEmpty() && tryEntries(ranked.take(AUTO_FAILOVER_TRIES))) return
         if (AutoBootstrapStore.snapshot.value.error.isBlank()) {
-            AutoBootstrapStore.fail("اتصال به کانفیگ‌های تست‌شده ناموفق بود؛ دوباره تلاش کنید یا کانفیگ خودتان را وارد کنید")
+            AutoBootstrapStore.fail("Connecting to the tested configs failed; retry or add your own config")
         }
         AppLogRepository.error(LogSource.SERVICE, "AUTO found no working config for this network")
         failClosedLocked(token)

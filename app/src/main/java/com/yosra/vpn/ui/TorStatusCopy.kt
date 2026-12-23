@@ -70,7 +70,7 @@ internal object TorStatusCopy {
                 "اتصال مجدد برای کشور خروجی"
             trimmed.startsWith("Tor connect failed") || trimmed.startsWith("Tor reconnect failed") ->
                 "اتصال ${homeLtr("Tor")} برقرار نشد"
-            trimmed.isNotEmpty() -> homeLtr(ConciseStepCopy.shortenDetail(trimmed, maxChars = 80))
+            trimmed.isNotEmpty() -> "در حال اتصال ${homeLtr("Tor")}..."
             phase == TorPhase.BRIDGING -> "در حال اعمال بریج ${homeLtr("WebTunnel")}"
             showRouteProgress -> "در حال شروع ${homeLtr("Tor / WebTunnel")}"
             else -> "در حال شروع ${homeLtr("Tor / WebTunnel")}"

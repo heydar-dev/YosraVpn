@@ -1498,10 +1498,16 @@ private fun powStepRows(
 
 @Composable
 private fun PowStepLine(row: ConciseStepRow, persian: Boolean, font: androidx.compose.ui.text.font.FontFamily?) {
-    val titleColor = when (row.state) {
-        PowStepState.DONE -> YosraColors.TextPrimary.copy(alpha = 0.88f)
-        PowStepState.FAILED -> YosraColors.TextPrimary.copy(alpha = 0.88f)
-        PowStepState.RUNNING -> YosraColors.TextPrimary
+    // Scanned candidates carry their outcome in colour, as asked:
+    // accepted green, rejected red, in both themes via theme tokens.
+    val titleColor = when (row.scanAccepted) {
+        true -> YosraColors.ConnectedGreen
+        false -> YosraColors.ErrorRed
+        null -> when (row.state) {
+            PowStepState.DONE -> YosraColors.TextPrimary.copy(alpha = 0.88f)
+            PowStepState.FAILED -> YosraColors.TextPrimary.copy(alpha = 0.88f)
+            PowStepState.RUNNING -> YosraColors.TextPrimary
+        }
     }
     val direction = TextStyle(textDirection = if (persian) TextDirection.Rtl else TextDirection.Ltr)
     Row(
@@ -1568,10 +1574,14 @@ private fun PowStepLine(row: ConciseStepRow, persian: Boolean, font: androidx.co
             if (row.detail.isNotBlank()) {
                 Text(
                     text = homeLatinDigits(if (persian) localizePersian(row.detail) else row.detail),
-                    color = if (row.state == PowStepState.FAILED) {
-                        YosraColors.ErrorRed.copy(alpha = 0.8f)
-                    } else {
-                        YosraColors.TextSecondary
+                    color = when (row.scanAccepted) {
+                        true -> YosraColors.ConnectedGreen
+                        false -> YosraColors.ErrorRed
+                        null -> if (row.state == PowStepState.FAILED) {
+                            YosraColors.ErrorRed.copy(alpha = 0.8f)
+                        } else {
+                            YosraColors.TextSecondary
+                        }
                     },
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
@@ -1665,6 +1675,22 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
     if (!persian) {
         return when {
             text.startsWith("MASQUE accepted") -> PowStepCopy("MASQUE connected", lastWord(text))
+            text.startsWith("MASQUE gateway selected") ->
+                PowStepCopy("Gateway selected", lastWord(text))
+            text.startsWith("Gateway scan started") ->
+                PowStepCopy("Gateway scan started", text.removePrefix("Gateway scan started").trim().trimStart('·').trim())
+            text.startsWith("Gateway scan progress") ->
+                PowStepCopy("Scanning gateways", text.removePrefix("Gateway scan progress ").trim())
+            text.startsWith("WARP exit location") ->
+                PowStepCopy("WARP exit location", text.removePrefix("WARP exit location ").trim())
+            text.startsWith("WARP identity refused") ->
+                PowStepCopy("WARP identity refused; requesting a new one")
+            text.startsWith("Registering WARP identity") -> PowStepCopy("Registering WARP identity")
+            text.startsWith("WARP identity ready") -> PowStepCopy("WARP identity ready")
+            text.startsWith("Trying saved gateway") -> PowStepCopy("Trying saved gateway")
+            text.startsWith("No usable gateway found") -> PowStepCopy("No usable gateway found")
+            text.startsWith("WARP tunnel established") -> PowStepCopy("WARP tunnel established")
+            text.startsWith("WARP SOCKS listening") -> PowStepCopy("WARP tunnel ready")
             text.startsWith("Trying saved clean address") -> PowStepCopy("Trying saved address", lastWord(text))
             text.startsWith("Saved clean address accepted") -> PowStepCopy("Saved address answered", lastWord(text))
             text.startsWith("Saved clean HTTP/2 address") -> PowStepCopy("New clean address saved", lastWord(text))
@@ -1850,9 +1876,12 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("MASQUE HTTP/3 pin") ->
             PowStepCopy("حالت HTTP/3 ثابت ماند", text.substringAfter(":").trim())
         text.startsWith("Carrier TLS handshake verified") ->
-            PowStepCopy("هندشیک TLS حامل تأیید شد")
+            PowStepCopy("هندشیک TLS حامل تأیید شد", lastWord(text))
         text.startsWith("Carrier TLS handshake failed") ->
-            PowStepCopy("هندشیک TLS حامل تأیید نشد؛ جستجوی گیت‌وی دیگر")
+            PowStepCopy(
+                "هندشیک TLS حامل تأیید نشد؛ جستجوی گیت‌وی دیگر",
+                text.removePrefix("Carrier TLS handshake failed ").substringBefore(";").trim(),
+            )
         text.startsWith("Carrier TLS handshake not verified") ->
             PowStepCopy("هندشیک TLS حامل تأیید نشد؛ اتصال شروع نشد")
         text.startsWith("Checking gateway speed before connecting") ->
@@ -1902,7 +1931,60 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("حالت سریع: حامل سریع‌تری پیدا نشد؛ روی همین اتصال می‌مانیم")
         text.startsWith("Gateway replaced") ->
             PowStepCopy("گیت‌وی جایگزین شد؛ در حال اتصال دوباره")
-        else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
+        text.startsWith("Gateway scan started") -> PowStepCopy(
+            "اسکن گیت‌وی شروع شد",
+            text.removePrefix("Gateway scan started").trim().trimStart('·').trim()
+                .replace("thorough", "دقیق")
+                .replace("balanced", "متعادل")
+                .replace("turbo", "سریع")
+                .replace("verified", "تأییدشده")
+                .replace("ironclad", "بررسی واقعی")
+                .replace("candidates", "کاندیدا"),
+        )
+        text.startsWith("Gateway scan progress") -> PowStepCopy(
+            "در حال اسکن گیت‌وی‌ها",
+            text.removePrefix("Gateway scan progress ").trim()
+                .replace("accepted", "قبول‌شده"),
+        )
+        text.startsWith("MASQUE gateway selected") ->
+            PowStepCopy("گیت‌وی انتخاب شد", lastWord(text))
+        text.startsWith("WARP exit location") && "rejected" in text ->
+            PowStepCopy("کشور خروجی WARP رد شد", text.removePrefix("WARP exit location ").substringBefore(" ").trim())
+        text.startsWith("WARP exit location") ->
+            PowStepCopy("کشور خروجی WARP", text.removePrefix("WARP exit location ").trim())
+        text.startsWith("WARP identity refused") ->
+            PowStepCopy("هویت WARP رد شد؛ درخواست هویت جدید")
+        text.startsWith("Registering WARP identity") -> PowStepCopy("ثبت هویت WARP")
+        text.startsWith("WARP identity ready") -> PowStepCopy("هویت WARP آماده شد")
+        text.startsWith("Trying saved gateway") -> PowStepCopy("امتحان گیت‌وی ذخیره‌شده")
+        text.startsWith("No usable gateway found") -> PowStepCopy("هیچ گیت‌وی سالمی پیدا نشد")
+        text.startsWith("WARP tunnel established") -> PowStepCopy("تونل WARP برقرار شد")
+        text.startsWith("WARP SOCKS listening") -> PowStepCopy("تونل WARP آماده شد")
+        text.startsWith("MASQUE ready") -> PowStepCopy("MASQUE آماده شد")
+        text.startsWith("Handshake helper off") -> PowStepCopy(
+            "سایفون هندشیک",
+            "خاموش، چون خروجی سایفون یا خروجی خارجی WARP انتخاب شده",
+        )
+        text.startsWith("Chain entry fallback result") ->
+            PowStepCopy("ورودی زنجیره‌ای با حامل خودکار بالا آمد")
+        text.startsWith("Chain entry fallback") ->
+            PowStepCopy("ورودی زنجیره‌ای نشد؛ امتحان حامل خودکار")
+        text.startsWith("Reconnect: clean restart") ->
+            PowStepCopy("اتصال دوباره از اول بعد از تلاش ناموفق")
+        text.startsWith("Psiphon exit country requested") -> PowStepCopy(
+            "کشور خروجی سایفون",
+            text.substringAfter("requested").trim().trimStart(':').trim()
+                .replace("automatic country", "کشور خودکار"),
+        )
+        text.startsWith("Foreign WARP exit needs the handshake helper") ->
+            PowStepCopy("خروجی خارجی WARP بدون سایفون هندشیک شروع نشد")
+        text.startsWith("EoW core") ->
+            PowStepCopy("هستهٔ EoW برای این دستگاه در برنامه نیست")
+        text.startsWith("Yosra EoW connect failed") || text.startsWith("Yosra EoW reconnect failed") ->
+            PowStepCopy("اتصال Yosra EoW برقرار نشد")
+        text.startsWith("Official Aether core failed") ->
+            PowStepCopy("هستهٔ رسمی Aether اجرا نشد")
+        else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: "مرحلهٔ اتصال")
     }
 }
 

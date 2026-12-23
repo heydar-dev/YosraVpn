@@ -129,7 +129,7 @@ class AutoConfigBootstrapper(context: Context) {
             (!store.extraSourcesEnabled() || extraResults.size == AutoConfigFeed.EXTRA_FEEDS.size)
         val reconcile = reconcileCountryQueue(parsed, feedComplete)
         if (parsed.isEmpty()) {
-            AutoBootstrapStore.fail("لیست کانفیگ دریافت نشد (GitHub/jsDelivr)", AutoStage.LIST)
+            AutoBootstrapStore.fail("Config list could not be downloaded (GitHub/jsDelivr)", AutoStage.LIST)
             XrayLiveFlow.fail(XrayFlowStageId.LIST, "GitHub / jsDelivr / API در دسترس نبود")
             return emptyList()
         }
@@ -273,8 +273,8 @@ class AutoConfigBootstrapper(context: Context) {
         val ok = if (selectedCountry.isBlank()) okAll
             else okAll.filter { verifiedCountries[it.first.uri]?.first == selectedCountry }
         if (ok.isEmpty()) {
-            val message = if (selectedCountry.isBlank()) "هیچ کانفیگ سالمی پیدا نشد"
-                else "برای کشور انتخابی $selectedCountry کانفیگ تأییدشده‌ای پیدا نشد؛ از کشور دیگری وصل نمی‌شویم"
+            val message = if (selectedCountry.isBlank()) "No healthy config was found"
+                else "No verified config for the selected country $selectedCountry; not connecting from another country"
             AutoBootstrapStore.fail(message, AutoStage.TEST)
             XrayLiveFlow.fail(XrayFlowStageId.BATCH, message)
             return emptyList()

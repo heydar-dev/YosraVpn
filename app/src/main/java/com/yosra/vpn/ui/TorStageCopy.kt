@@ -66,7 +66,9 @@ internal object TorStageCopy {
                     "(در ${m.groupValues[3]}٪)."
             }
         val short = ConciseStepCopy.shortenDetail(t, maxChars = 80)
-        return short to short
+        // Unknown canonical detail stays in the raw log; the step
+        // itself remains in the selected language.
+        return short to "در حال اتصال Tor"
     }
 
     /** Tor bootstrap phase text from the daemon log line. */
@@ -83,7 +85,7 @@ internal object TorStageCopy {
             t.contains("Connecting to pluggable transport", true) -> "در حال اتصال به پل انتقال"
             t.contains("Starting", true) -> "شروع"
             t.contains("Done", true) -> "تمام شد"
-            else -> t
+            else -> "در حال اتصال Tor"
         }
         return t to fa
     }

@@ -558,8 +558,34 @@ class OfficialAetherCoreTest {
         val noGateway = OfficialAetherCore.stepForLogLine("scan failed: no usable gateway")
         assertEquals("No usable gateway found", noGateway?.text)
         assertTrue(noGateway!!.failed)
-        // Raw detail only: no step.
-        assertNull(OfficialAetherCore.stepForLogLine("probe 162.159.198.9:443 timeout after 6s"))
+        // Every scanned candidate becomes its own step, accepted
+        // green and rejected red in the UI, as they arrive.
+        assertEquals(
+            "Scan 162.159.198.1:500 accepted",
+            OfficialAetherCore.stepForLogLine(
+                "candidate ok 162.159.198.1:500 rtt=465ms",
+            )?.text,
+        )
+        assertEquals(
+            "Scan 162.159.198.1:500 accepted",
+            OfficialAetherCore.stepForLogLine(
+                "ironclad verified 162.159.198.1:500 real http round trip rtt=465ms",
+            )?.text,
+        )
+        val probeRejected = OfficialAetherCore.stepForLogLine(
+            "probe 162.159.198.9:443 -> timeout after 6s",
+        )
+        assertEquals("Scan 162.159.198.9:443 rejected", probeRejected?.text)
+        assertTrue(probeRejected!!.failed)
+        assertTrue(
+            OfficialAetherCore.isProbeTraceLine("probe 162.159.198.9:443 -> timeout"),
+        )
+        assertEquals(
+            "Scan 162.159.198.2:1701 rejected",
+            OfficialAetherCore.stepForLogLine(
+                "cached gateway 162.159.198.2:1701 no longer answers; trying the next one",
+            )?.text,
+        )
         // Header stripping keeps the machine message.
         assertEquals(
             "selected MASQUE gateway 162.159.198.2:443",

@@ -19,37 +19,37 @@ class ConciseStepCopyTest {
     private fun rows(steps: List<PowStep>, persian: Boolean = false) =
         ConciseStepCopy.powRows(steps, persian) { text, _ -> text to "" }
 
-    @Test fun scanCandidatesCollapseIntoCounts() {
+    @Test fun scanCandidatesKeepOneRowPerAddressWithOutcome() {
         val result = rows(
             listOf(
                 PowStep("Carrier type MASQUE HTTP/3", PowStepState.DONE),
-                PowStep("Scan 162.159.198.1:1701 trying", PowStepState.DONE),
-                PowStep("Scan 162.159.198.1:1701 timeout", PowStepState.FAILED),
-                PowStep("Scan 162.159.199.2:1701 trying", PowStepState.DONE),
-                PowStep("Scan 162.159.199.2:1701 reset", PowStepState.FAILED),
+                PowStep("Gateway scan progress 2/92 · 0 accepted", PowStepState.RUNNING),
+                PowStep("Scan 162.159.198.1:1701 rejected", PowStepState.FAILED),
+                PowStep("Scan 162.159.199.2:1701 rejected", PowStepState.FAILED),
+                PowStep("Scan 162.159.200.3:1701 accepted", PowStepState.DONE),
                 PowStep("MASQUE accepted 162.159.200.3:1701", PowStepState.RUNNING),
             ),
         )
-        assertEquals(3, result.size)
-        assertEquals("Scanning addresses", result[1].title)
-        assertEquals("tried 2 · rejected 2", result[1].detail)
-        // Scan moved on to a later stage: not shown as a failure row.
-        assertEquals(PowStepState.DONE, result[1].state)
-        assertFalse(result.any { it.title.contains("162.159") || it.detail.contains("162.159") })
+        // Every scanned address is visible with its outcome.
+        val scanRows = result.filter { it.scanAccepted != null }
+        assertEquals(3, scanRows.size)
+        assertEquals(listOf(false, false, true), scanRows.map { it.scanAccepted })
+        assertTrue(scanRows[0].detail.contains("162.159.198.1:1701"))
+        assertTrue(scanRows[2].detail.contains("162.159.200.3:1701"))
+        assertEquals(PowStepState.FAILED, scanRows[0].state)
+        assertEquals(PowStepState.DONE, scanRows[2].state)
     }
 
-    @Test fun scanFailureAtEndKeepsFailedStateAndCountsFa() {
+    @Test fun scanRowsArePersianInPersianMode() {
         val result = rows(
             listOf(
-                PowStep("Scan 162.159.198.1:1701 trying", PowStepState.DONE),
-                PowStep("Scan 162.159.198.1:1701 timeout", PowStepState.FAILED),
+                PowStep("Scan 162.159.198.1:1701 rejected", PowStepState.FAILED),
+                PowStep("Scan 162.159.200.3:1701 accepted", PowStepState.DONE),
             ),
             persian = true,
         )
-        assertEquals(1, result.size)
-        assertEquals("اسکن آدرس‌ها", result[0].title)
-        assertEquals("تلاش 1 · رد 1", result[0].detail)
-        assertEquals(PowStepState.FAILED, result[0].state)
+        assertEquals(listOf("رد شد", "قبول شد"), result.map { it.title })
+        assertTrue(result[0].detail.contains("162.159.198.1:1701"))
     }
 
     @Test fun diagnosticAndRemovedFeatureStepsAreDemotedCarrierKept() {
