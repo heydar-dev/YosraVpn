@@ -1770,6 +1770,9 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("No gateway passed the speed check") -> PowStepCopy(
                 "No gateway passed the speed check; connection not started",
             )
+            text.startsWith("No gateway passed verification") -> PowStepCopy(
+                "No gateway passed verification; connection not started",
+            )
             text.startsWith("MASQUE carrier start") -> PowStepCopy(
                 "MASQUE carrier: " + text.removePrefix("MASQUE carrier start ").substringBefore(" ·"),
             )
@@ -1995,6 +1998,8 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("سنجش سرعت انجام نشد؛ امتحان گیت‌وی بعدی از همان مخزن اسکن")
         text.startsWith("No gateway passed the speed check") ->
             PowStepCopy("هیچ گیت‌وی از تست سرعت رد نشد؛ اتصال شروع نشد")
+        text.startsWith("No gateway passed verification") ->
+            PowStepCopy("هیچ گیت‌وی تأیید نشد؛ اتصال شروع نشد")
         text.startsWith("Gateway slow") && "returning" in text ->
             PowStepCopy(
                 "گیت‌وی کند است (" + text.substringAfter("(").substringBefore(")") +

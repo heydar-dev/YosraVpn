@@ -213,15 +213,15 @@ class OfficialAetherCore(
      * budgets ([PowCoreConfig.outerBudgetMs]). Throws [Failure] with a clear
      * reason, or [CancellationException] after killing the child.
      *
-     * [balancedPoolScan] is Best-speed ranking with the balanced
-     * choice: the core's own balanced scan caps H3 at 2 accepted
+     * [balancedPoolScan] is the balanced choice in any ranking
+     * mode: the core's own balanced scan caps H3 at 2 accepted
      * gateways, too small a pool to measure from, so a thorough
      * core scan runs instead and the app stops it as soon as
      * [BALANCED_POOL_TARGET] gateways are accepted or about
      * [BALANCED_POOL_SCAN_MS] of scanning passed (pool non-empty),
      * returning a pool-only [Ready] for the coordinator to pin.
-     * Real verification is the app layer's TLS + speed gate, so
-     * ironclad never overrides this path.
+     * Real verification is the app layer's TLS check (plus the
+     * speed gate in Best speed), so ironclad never overrides it.
      */
     suspend fun start(
         settings: PowEngineSettings,
@@ -486,7 +486,7 @@ class OfficialAetherCore(
 
     /**
      * Collects this attempt's accepted scan gateways (the pool
-     * Best-speed ranking measures from, no rescan) and whether a
+     * every ranking mode consumes from, no rescan) and whether a
      * scan or only a cached gateway ran.
      */
     private fun trackScanPool(message: String) {
@@ -775,7 +775,7 @@ class OfficialAetherCore(
         const val CONFIG_FILE = "aether.toml"
         const val MASQUE_CONFIG_FILE = "aether-masque.toml"
         const val OWNER_ENV = "YOSRA_AETHER_OWNER"
-        /** Balanced pool scan (Best-speed): stop at this many accepted. */
+        /** Balanced pool scan: stop at this many accepted. */
         const val BALANCED_POOL_TARGET = 6
         /** Balanced pool scan window before stopping with the pool so far. */
         const val BALANCED_POOL_SCAN_MS = 30_000L

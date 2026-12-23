@@ -314,7 +314,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
         PowMenuChoice(
             PowCoreConfig.SCAN_BALANCED,
             homeText("Balanced", "متعادل"),
-            homeText("In Best speed, a bigger pool: scan stops after 6 accepted or 30s.", "در بهترین سرعت مخزن بزرگ‌تر: اسکن بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود."), icon = Icons.Outlined.Speed,
+            homeText("Bigger pool in every ranking mode: scan stops after 6 accepted or 30s.", "در همهٔ حالت‌های رتبه‌بندی مخزن بزرگ‌تر: اسکن بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود."), icon = Icons.Outlined.Speed,
         ),
         PowMenuChoice(
             PowCoreConfig.SCAN_THOROUGH,

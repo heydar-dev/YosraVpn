@@ -941,7 +941,7 @@ class PowConnectionCoordinator(
         val budgetMs: Long,
         val quickReconnect: Boolean = true,
         val peerGateway: String? = null,
-        /** Best-speed + balanced: app-layer pool scan (see core). */
+        /** Balanced choice: app-layer pool scan (see core). */
         val balancedPoolScan: Boolean = false,
     )
 
@@ -964,9 +964,10 @@ class PowConnectionCoordinator(
      * - Best speed: the first scan follows the user's chosen
      *   search mode — thorough walks all candidates, turbo keeps
      *   the core scan (ironclad with real verification), and
-     *   balanced runs the app-layer pool scan: a thorough core
-     *   scan stopped at 6 accepted gateways or ~30s, because the
-     *   core's own balanced caps H3 at 2 accepted. Every
+     *   balanced always runs the app-layer pool scan (every
+     *   ranking mode, Heydar): a thorough core scan stopped at
+     *   6 accepted gateways or ~30s, because the core's own
+     *   balanced caps H3 at 2 accepted. Every
      *   gateway that one scan accepted forms the candidate pool
      *   (selected first, then best probe RTT). Speed is measured
      *   only on pool members, pinned one by one; a replacement is
@@ -991,10 +992,14 @@ class PowConnectionCoordinator(
      *   exit starts; afterwards [maybeStartFastBackgroundRanking]
      *   measures the current gateway and searches for a clearly
      *   faster carrier on a second core, switching at most once.
-     *   Only a TLS failure (gateway passes no data) rescans, at most
-     *   [FAST_RANK_MAX_CANDIDATES] attempts, so a dead gateway never
-     *   becomes the connection. Unchanged by the pool rule.
+     *   Only a TLS failure (gateway passes no data) moves on, at
+     *   most [FAST_RANK_MAX_CANDIDATES] attempts, so a dead gateway
+     *   never becomes the connection. With the balanced choice the
+     *   replacement is the next member of the same pool; other
+     *   scan modes rescan as before.
      * - Off: TLS-verified leg committed, no speed measurement ever.
+     *   With the balanced choice the pool is built the same way
+     *   and a TLS failure takes the next pool member.
      */
     private suspend fun raiseOuterLeg(
         silent: Boolean = false,
@@ -1005,9 +1010,10 @@ class PowConnectionCoordinator(
         val rankingMode = currentSettings.gatewaySpeedRankingMode
         val ranking = rankingMode != PowEngineSettings.GATEWAY_SPEED_OFF
         val bestMode = rankingMode == PowEngineSettings.GATEWAY_SPEED_BEST
-        // Best follows the user's chosen scan mode; balanced gets
-        // the bigger app-layer pool, and no replacement is rescanned.
-        val balancedPool = bestMode &&
+        // Balanced always gets the bigger app-layer pool, in every
+        // ranking mode (Heydar: not only in Best speed), and a
+        // replacement comes from that pool, never a rescan.
+        val balancedPool =
             currentSettings.scanMode == PowCoreConfig.SCAN_BALANCED
         val originalPlan = (plan ?: OuterAttemptPlan(
             settings = currentSettings,
@@ -1023,8 +1029,9 @@ class PowConnectionCoordinator(
             }
         }
         val maxAttempts = when {
-            !ranking -> 1
-            // Fast rescans only on TLS failure (dead gateway).
+            // Off with the balanced pool may walk pool members on
+            // TLS failure; plain Off stays a single attempt.
+            !ranking && !balancedPool -> 1
             !bestMode -> FAST_RANK_MAX_CANDIDATES
             silent -> 2
             else -> 3
@@ -1044,12 +1051,17 @@ class PowConnectionCoordinator(
         val rejectedGateways = mutableSetOf<String>()
         val turboScan = bestMode &&
             currentSettings.scanMode == PowCoreConfig.SCAN_TURBO
+        val gateFailNote = if (bestMode) {
+            "No gateway passed the speed check; connection not started"
+        } else {
+            "No gateway passed verification; connection not started"
+        }
 
         fun poolHasNext(): Boolean =
             pool.any {
                 it.gateway !in triedGateways && it.gateway !in rejectedGateways
             } ||
-                (!poolBuilt && !scanAfterCacheUsed) ||
+                ((bestMode || balancedPool) && !poolBuilt && !scanAfterCacheUsed) ||
                 (turboScan && turboRescanCycles < MAX_TURBO_RESCAN_CYCLES)
 
         /**
@@ -1101,7 +1113,7 @@ class PowConnectionCoordinator(
                 }
                 return gatewayPinPlan(candidate)
             }
-            if (!poolBuilt && !scanAfterCacheUsed) {
+            if ((bestMode || balancedPool) && !poolBuilt && !scanAfterCacheUsed) {
                 scanAfterCacheUsed = true
                 AppLogRepository.info(
                     LogSource.POW,
@@ -1172,7 +1184,7 @@ class PowConnectionCoordinator(
                 // Core never came up on this attempt (scan/handshake
                 // inside the core failed): no TLS verify, no speed
                 // check, no Psiphon on this gateway.
-                if (bestMode && poolBuilt) {
+                if (poolBuilt) {
                     // A pinned pool candidate did not come up: it
                     // counts as an attempt; try the next pool member
                     // within the cap, still without rescanning.
@@ -1204,7 +1216,7 @@ class PowConnectionCoordinator(
                         outerGateFailed = true
                         if (!silent) {
                             PowStatusStore.note(
-                                "No gateway passed the speed check; connection not started",
+                                gateFailNote,
                                 true,
                             )
                         }
@@ -1213,10 +1225,40 @@ class PowConnectionCoordinator(
                     attemptPlan = next
                     continue
                 }
-                if (attemptsUsed == 0 || attemptsUsed >= maxAttempts || bestMode) {
-                    // Best: the scan itself (or the cached gateway)
-                    // never came up; there is no pool and no second
-                    // scan for a replacement.
+                if (balancedPool && !poolBuilt && !scanAfterCacheUsed &&
+                    attemptPlan.peerGateway == null &&
+                    !attemptPlan.balancedPoolScan
+                ) {
+                    // A cached gateway never came up before any scan
+                    // ran: the one balanced pool scan builds the pool.
+                    scanAfterCacheUsed = true
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "Cached gateway did not come up; running the one " +
+                            "balanced pool scan to build the candidate pool",
+                    )
+                    attemptPlan = gatewayRescanPlan(
+                        OfficialAetherCore.Ready(
+                            label = "MASQUE",
+                            carrier = aetherCore.activeCarrier,
+                            gateway = aetherCore.selectedGateway,
+                            exitLocation = null,
+                            elapsedMs = 0L,
+                        ),
+                        budgetMs = 0L,
+                        scanMode = PowCoreConfig.SCAN_BALANCED,
+                    ).copy(
+                        balancedPoolScan = true,
+                        budgetMs = BALANCED_POOL_SCAN_BUDGET_MS,
+                    )
+                    continue
+                }
+                if (attemptsUsed == 0 || attemptsUsed >= maxAttempts ||
+                    bestMode || balancedPool
+                ) {
+                    // The scan itself (or the cached gateway) never
+                    // came up; there is no pool and no second scan
+                    // for a replacement.
                     outerGateFailed = ranking
                     return null
                 }
@@ -1237,16 +1279,15 @@ class PowConnectionCoordinator(
                 )
                 continue
             }
-            if (bestMode) {
-                // Dead cached gateways from this attempt join the
-                // rejected set for the rest of this connection try.
-                rejectedGateways += ready.rejectedGateways
-            }
-            if (bestMode && ready.poolOnly) {
+            // Dead cached gateways from this attempt join the
+            // rejected set for the rest of this connection try.
+            rejectedGateways += ready.rejectedGateways
+            if (ready.poolOnly) {
                 // Balanced pool scan stopped early: no tunnel yet.
                 // The pool is every accepted gateway, best RTT
                 // first; pin them one by one (at most maxAttempts
-                // measured), never rescan for a replacement.
+                // tried/measured), never rescan for a replacement.
+                // Every ranking mode consumes the pool this way.
                 poolBuilt = true
                 val ordered = ready.scanCandidates.sortedWith(
                     compareBy { it.rttMs ?: Long.MAX_VALUE },
@@ -1260,8 +1301,8 @@ class PowConnectionCoordinator(
                         "(${ready.poolStopReason}); candidate pool " +
                         "size=${ordered.size} " +
                         "pool=${ordered.joinToString(",") { it.gateway }} " +
-                        "selectedMode=balanced effective=thorough-stopped-early; " +
-                        "measuring pool members only, no rescan",
+                        "selectedMode=balanced effective=thorough-stopped-early " +
+                        "ranking=$rankingMode; pool members only, no rescan",
                 )
                 if (!silent) {
                     PowStatusStore.note(
@@ -1275,7 +1316,7 @@ class PowConnectionCoordinator(
                     outerGateFailed = true
                     if (!silent) {
                         PowStatusStore.note(
-                            "No gateway passed the speed check; connection not started",
+                            gateFailNote,
                             true,
                         )
                     }
@@ -1283,7 +1324,9 @@ class PowConnectionCoordinator(
                 }
                 continue
             }
-            if (bestMode && ready.scanned && (!poolBuilt || turboScan)) {
+            if ((bestMode || balancedPool) && ready.scanned &&
+                (!poolBuilt || turboScan)
+            ) {
                 // Build the pool from this scan: selected first,
                 // then the other accepted gateways by best RTT.
                 // Turbo rescans add their accepted gateways too;
@@ -1318,9 +1361,7 @@ class PowConnectionCoordinator(
                     )
                 }
             }
-            if (bestMode && ready.gateway != null &&
-                ready.gateway in rejectedGateways
-            ) {
+            if (ready.gateway != null && ready.gateway in rejectedGateways) {
                 // The scan returned a gateway already rejected in
                 // this try (core has no exclude): skip it without
                 // measuring; it does not count toward the cap.
@@ -1339,7 +1380,14 @@ class PowConnectionCoordinator(
                     )
                 }
                 if (!stopOuterLeg() || stopRequested.get()) return null
-                attemptPlan = nextBestPlan(ready) ?: run {
+                attemptPlan = (if (bestMode || balancedPool) {
+                    nextBestPlan(ready)
+                } else if (turboRescanCycles < MAX_TURBO_RESCAN_CYCLES) {
+                    turboRescanCycles++
+                    gatewayRescanPlan(ready, FAST_RANK_SCAN_BUDGET_MS)
+                } else {
+                    null
+                }) ?: run {
                     outerGateFailed = true
                     AppLogRepository.warning(
                         LogSource.POW,
@@ -1349,7 +1397,7 @@ class PowConnectionCoordinator(
                     )
                     if (!silent) {
                         PowStatusStore.note(
-                            "No gateway passed the speed check; connection not started",
+                            gateFailNote,
                             true,
                         )
                     }
@@ -1372,7 +1420,7 @@ class PowConnectionCoordinator(
                         "carrier=${ready.carrier} attempt=$attemptsUsed/$maxAttempts " +
                         "reason=$tlsFailure; gateway rejected, no speed check",
                 )
-                if (bestMode && ready.gateway != null) {
+                if (ready.gateway != null) {
                     rejectedGateways += ready.gateway
                     PowStatusStore.scan("Scan ${ready.gateway} rejected", "rejected")
                 }
@@ -1381,7 +1429,7 @@ class PowConnectionCoordinator(
                         "Carrier TLS handshake failed ${ready.gateway.orEmpty()}; " +
                             if (bestMode && turboScan) {
                                 "scanning again (turbo)"
-                            } else if (bestMode) {
+                            } else if (bestMode || balancedPool) {
                                 "trying the next gateway from the same scan pool"
                             } else {
                                 "searching for another gateway"
@@ -1400,12 +1448,12 @@ class PowConnectionCoordinator(
                     }
                     return null
                 }
-                attemptPlan = if (bestMode) {
+                attemptPlan = if (bestMode || balancedPool) {
                     nextBestPlan(ready) ?: run {
                         outerGateFailed = true
                         if (!silent) {
                             PowStatusStore.note(
-                                "No gateway passed the speed check; connection not started",
+                                gateFailNote,
                                 true,
                             )
                         }
