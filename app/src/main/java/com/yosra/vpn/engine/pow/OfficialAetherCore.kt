@@ -816,8 +816,12 @@ class OfficialAetherCore(
          * core's exit report or the app probe) must arrive within
          * this window; the scan itself keeps the full attempt
          * budget. Bounds the silent hang after "socks5 listening".
+         * The core validates the tunnel itself and its exit report
+         * normally lands within a few seconds of SOCKS answering
+         * (about 4.4s in the run-107 log), so a longer wait only
+         * stalls on a gateway that is not carrying data.
          */
-        const val DATA_PROOF_TIMEOUT_MS = 20_000L
+        const val DATA_PROOF_TIMEOUT_MS = 8_000L
         const val STOP_GRACE_MS = 2_000L
         private const val EXIT_POLL_MS = 50L
         private const val SIGTERM = 15
