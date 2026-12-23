@@ -1697,6 +1697,9 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("Saved gateways did not answer") -> PowStepCopy(
                 "Saved gateways did not answer; scanning fresh",
             )
+            text.startsWith("IPv6 unavailable") -> PowStepCopy(
+                "IPv6 is not available on this network; scanning with IPv4",
+            )
             text.startsWith("Bigger-pool scan") -> PowStepCopy(
                 "Bigger-pool scan: fast scan returned only rejected gateways",
             )
@@ -2086,6 +2089,9 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Trying saved gateway") -> PowStepCopy("امتحان گیت‌وی ذخیره‌شده")
         text.startsWith("Saved gateways did not answer") -> PowStepCopy(
             "گیت‌وی‌های ذخیره‌شده جواب ندادند؛ اسکن تازه شروع شد",
+        )
+        text.startsWith("IPv6 unavailable") -> PowStepCopy(
+            "IPv6 روی این شبکه نیست؛ اسکن با IPv4 انجام می‌شود",
         )
         text.startsWith("Bigger-pool scan") -> PowStepCopy(
             "اسکن با مخزن بزرگ‌تر: اسکن سریع فقط گیت‌وی‌های ردشده را برگرداند",

@@ -117,6 +117,12 @@ class OfficialAetherCore(
     @Volatile private var cachedTryingAttempt: Boolean = false
     @Volatile private var cachedTryingStartedAtMs: Long = 0L
     @Volatile private var scanStartedAtMs: Long = 0L
+    // Core said the host has no IPv6 route during this attempt:
+    // awaitReady fails at once so start() can restart on IPv4
+    // instead of riding the core's 2s rescanning loop (run-110
+    // log: ~66s of it in turbo, ~28s in balanced).
+    @Volatile private var noIpv6RouteSeen: Boolean = false
+    @Volatile private var activeIpFamily: String = ""
 
     /** "h3" / "h2" while a MASQUE attempt is live, "" otherwise. */
     @Volatile var activeCarrier: String = ""
@@ -244,12 +250,16 @@ class OfficialAetherCore(
         val poolStopReason: String = "",
         /** Cached gateways reported dead during this attempt. */
         val rejectedGateways: List<String> = emptyList(),
+        /** IP family actually passed to the core ("v4"/"v6"/"both"). */
+        val ipFamily: String = "",
     )
 
     enum class FailureKind {
         UNSUPPORTED_ANDROID, MISSING_BINARY, EXITED, TIMEOUT, NO_DATA,
         /** Cached gateways ate their whole budget; restart with a fresh scan. */
         CACHED_TIMEOUT,
+        /** Core reported no IPv6 route; restart this carrier on IPv4. */
+        NO_IPV6_ROUTE,
     }
 
     class Failure(
@@ -308,10 +318,52 @@ class OfficialAetherCore(
             stopProcessLocked()
             reapLeftovers(exceptPid = null)
             val protocol = protocolFor(validated)
-            val attempts = carrierAttempts(validated)
+            // Effective IP family vs the real network, checked on
+            // every start (first connect, rescan, pool pin, Fast
+            // background candidate, gool, handshake): a stored v6
+            // (or both) on a network with no global IPv6 address
+            // and no default IPv6 route makes the core scan
+            // nothing and loop "no IPv6 route / rescanning" every
+            // 2s for the whole budget (run-110 log). Downgrade
+            // only the effective family to IPv4; the stored user
+            // choice is untouched and applies again wherever IPv6
+            // really exists. UNKNOWN keeps the choice (transient
+            // sampling must not override a manual pin); the core's
+            // own no-route line below is the reactive backstop.
+            var effectiveSettings = validated
+            val requestedIp = ipFlag(validated, protocol)
+            // Only a family that asks for IPv6 needs the check;
+            // IPv4 starts (the common case) pay no sampling delay.
+            val ipv6Snapshot = if (requestedIp == "v4") {
+                null
+            } else {
+                NetworkIpv6.snapshotStable(appContext) { line ->
+                    AppLogRepository.info(LogSource.POW, line)
+                }.snapshot
+            }
+            val effectiveIp = ipv6Snapshot?.let {
+                effectiveIpFamily(requestedIp, it.state)
+            } ?: requestedIp
+            if (effectiveIp != requestedIp) {
+                effectiveSettings = validated.copy(
+                    masqueIpVersion = effectiveIp,
+                ).validated()
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "IPv6 unavailable on this network " +
+                        "(${ipv6Snapshot?.detail()}); requested ip=$requestedIp, " +
+                        "scanning with IPv4 instead (stored choice kept)",
+                )
+                onStep(
+                    "IPv6 unavailable on this network; scanning with IPv4",
+                    false,
+                )
+            }
+            val attempts = carrierAttempts(effectiveSettings)
             var lastFailure: Failure? = null
             var quickReconnectForAttempt = quickReconnect
             var cachedRestartUsed = false
+            var ipv6RestartUsed = false
             var cachedWasTried = false
             var preservedDeadCachedGateways: List<String> = emptyList()
             for ((index, carrier) in attempts.withIndex()) {
@@ -322,7 +374,7 @@ class OfficialAetherCore(
                 while (true) {
                 try {
                     val child = launchProcess(
-                        validated, protocol, carrier, quickReconnectForAttempt,
+                        effectiveSettings, protocol, carrier, quickReconnectForAttempt,
                         peerGateway, handshakeViaUrl, balancedPoolScan,
                     )
                     val poolStopReason = awaitReady(
@@ -360,6 +412,7 @@ class OfficialAetherCore(
                                         deadCachedGateways.toList()
                                     }
                                 ).distinct(),
+                            ipFamily = ipFlag(effectiveSettings, protocol),
                         )
                     }
                     ready.set(true)
@@ -386,11 +439,38 @@ class OfficialAetherCore(
                                     deadCachedGateways.toList()
                                 }
                             ).distinct(),
+                        ipFamily = ipFlag(effectiveSettings, protocol),
                     )
                 } catch (cancelled: CancellationException) {
                     withContext(NonCancellable) { stopProcessLocked() }
                     throw cancelled
                 } catch (failure: Failure) {
+                    if (failure.kind == FailureKind.NO_IPV6_ROUTE &&
+                        peerGateway == null && !ipv6RestartUsed &&
+                        !stopping.get()
+                    ) {
+                        // The network lost (or never had) its IPv6
+                        // route after the pre-check: restart this
+                        // same carrier at once on IPv4 with a fresh
+                        // scan, never ride the core's rescanning
+                        // loop to the budget end.
+                        ipv6RestartUsed = true
+                        stopProcessLocked()
+                        effectiveSettings = effectiveSettings.copy(
+                            masqueIpVersion = "v4",
+                        ).validated()
+                        quickReconnectForAttempt = false
+                        AppLogRepository.warning(
+                            LogSource.POW,
+                            "Core reported no IPv6 route; restarting " +
+                                "$attemptLabel with IPv4 fresh scan",
+                        )
+                        onStep(
+                            "IPv6 unavailable on this network; scanning with IPv4",
+                            false,
+                        )
+                        continue
+                    }
                     if (failure.kind == FailureKind.CACHED_TIMEOUT &&
                         quickReconnectForAttempt && peerGateway == null &&
                         !cachedRestartUsed && !stopping.get()
@@ -508,6 +588,8 @@ class OfficialAetherCore(
         cachedTryingAttempt = false
         cachedTryingStartedAtMs = 0L
         scanStartedAtMs = 0L
+        noIpv6RouteSeen = false
+        activeIpFamily = ipFlag(settings, protocol)
         val builder = ProcessBuilder(arguments)
             .directory(workDir)
             .redirectErrorStream(true)
@@ -574,6 +656,7 @@ class OfficialAetherCore(
         gatewayOf(message)?.let { selectedGateway = it }
         exitLocationOf(message)?.let { exitLocation = it }
         if (isErrorLine(message)) lastErrorLine = message.take(300)
+        if (isNoIpv6RouteLine(message)) noIpv6RouteSeen = true
         val step = stepForLogLine(message)
         if (step != null && step.text != lastStep) {
             lastStep = step.text
@@ -695,6 +778,12 @@ class OfficialAetherCore(
                 throw Failure(
                     FailureKind.EXITED,
                     "$attemptLabel ended: ${lastErrorLine.ifBlank { "exit ${exitCodeOf(child)}" }}",
+                )
+            }
+            if (noIpv6RouteSeen && activeIpFamily != "v4") {
+                throw Failure(
+                    FailureKind.NO_IPV6_ROUTE,
+                    "$attemptLabel scan has no IPv6 route on this network",
                 )
             }
             val nowMs = SystemClock.elapsedRealtime()
@@ -1117,6 +1206,29 @@ class OfficialAetherCore(
             if (explicit != null) return explicit
             return PowCoreConfig.outerPlan(validated).ipFor(protocol.coreName)
         }
+
+        /**
+         * Family actually given to the core: on a network proven
+         * to have no IPv6 (no global address, no default route)
+         * v6/both can only loop the core's rescanning, so the
+         * effective family is IPv4. The stored choice is not
+         * changed; ON and UNKNOWN keep the requested family.
+         */
+        fun effectiveIpFamily(
+            requested: String,
+            ipv6State: NetworkIpv6.State,
+        ): String = if (
+            ipv6State == NetworkIpv6.State.OFF &&
+            requested.trim().lowercase() in setOf("v6", "both")
+        ) {
+            "v4"
+        } else {
+            requested
+        }
+
+        /** The core's clear no-IPv6-route scan error. */
+        fun isNoIpv6RouteLine(message: String): Boolean =
+            "no ipv6 route" in message.lowercase()
 
         /**
          * `--masque-sni` value: the user's own list exactly as chosen, or

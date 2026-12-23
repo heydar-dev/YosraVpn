@@ -464,6 +464,55 @@ class OfficialAetherCoreTest {
     }
 
     @Test
+    fun noIpv6NetworkDowngradesEffectiveFamilyToIpv4() {
+        // Run-110 log: Wi-Fi with no global IPv6 address and no
+        // default IPv6 route, stored ip=v6 — the fresh scan looped
+        // "host has no IPv6 route / rescanning" every 2s and
+        // scanned nothing. Effective family must be IPv4 there,
+        // for v6 and both alike, while the stored choice and any
+        // network that really has IPv6 keep the requested family.
+        for (requested in listOf("v6", "both")) {
+            assertEquals(
+                requested,
+                "v4",
+                OfficialAetherCore.effectiveIpFamily(
+                    requested, NetworkIpv6.State.OFF,
+                ),
+            )
+            assertEquals(
+                requested,
+                requested,
+                OfficialAetherCore.effectiveIpFamily(
+                    requested, NetworkIpv6.State.ON,
+                ),
+            )
+            assertEquals(
+                requested,
+                requested,
+                OfficialAetherCore.effectiveIpFamily(
+                    requested, NetworkIpv6.State.UNKNOWN,
+                ),
+            )
+        }
+        assertEquals(
+            "v4",
+            OfficialAetherCore.effectiveIpFamily("v4", NetworkIpv6.State.OFF),
+        )
+        // The core's clear error line is recognised for the
+        // immediate IPv4 restart, ordinary scan lines are not.
+        assertTrue(
+            OfficialAetherCore.isNoIpv6RouteLine(
+                "[-] host has no IPv6 route; IPv6 scan needs native IPv6 connectivity",
+            ),
+        )
+        assertFalse(
+            OfficialAetherCore.isNoIpv6RouteLine(
+                "[-] no usable MASQUE gateway found: rescanning shortly",
+            ),
+        )
+    }
+
+    @Test
     fun noRemovedFeatureReachesTheOfficialCli() {
         val settings = PowEngineSettings(carrierChoice = "auto", exitMode = "riseup")
         for (carrier in OfficialAetherCore.Carrier.entries) {

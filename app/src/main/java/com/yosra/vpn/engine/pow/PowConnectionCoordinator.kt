@@ -103,6 +103,8 @@ class PowConnectionCoordinator(
                     text.startsWith("Gateway scan progress") -> PowStatusStore.progress(text)
                     text.startsWith("Scan ") ->
                         PowStatusStore.scan(text, text.substringAfterLast(' '))
+                    text.startsWith("IPv6 unavailable") ->
+                        PowStatusStore.note(text)
                 }
             }
             core.onRawLog = { line ->
@@ -1703,7 +1705,7 @@ class PowConnectionCoordinator(
                     "scan=${OfficialAetherCore.effectiveScanMode(plan.settings, plan.balancedPoolScan)}" +
                     (if (plan.balancedPoolScan) " balancedPoolScan=true" else "") +
                     " selected=${plan.settings.scanMode}" +
-                    " ip=${OfficialAetherCore.ipFlag(plan.settings, OfficialAetherCore.Protocol.MASQUE)}" +
+                    " ipRequested=${OfficialAetherCore.ipFlag(plan.settings, OfficialAetherCore.Protocol.MASQUE)}" +
                     (plan.peerGateway?.let { ", peer=$it" } ?: "") +
                     (if (!plan.quickReconnect && plan.peerGateway == null) {
                         ", no-quick-reconnect"
@@ -1790,10 +1792,12 @@ class PowConnectionCoordinator(
         store.saveOuterProtocol("masque")
         lastOuterProtocol = "masque"
         wonTransport = ready.carrier
-        wonIp = OfficialAetherCore.ipFlag(
-            settingsUsed,
-            OfficialAetherCore.Protocol.MASQUE,
-        )
+        wonIp = ready.ipFamily.ifBlank {
+            OfficialAetherCore.ipFlag(
+                settingsUsed,
+                OfficialAetherCore.Protocol.MASQUE,
+            )
+        }
         outerCommitted = true
         outerGeneration.incrementAndGet()
         masquePath.reportReady()
