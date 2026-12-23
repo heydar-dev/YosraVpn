@@ -947,18 +947,24 @@ class PowConnectionCoordinator(
      *
      * Connection order (Heydar):
      * - Every mode first verifies the real TLS handshake + real data
-     *   through the tunnel ([PowGatewaySpeedProbe.verifyTls], on top
-     *   of the core's ironclad scan when real carrier verification
-     *   is on). A TLS failure rejects the gateway in every mode.
-     * - Best speed: then the single-endpoint speed measurement must
-     *   pass the minimum, and only then is the leg committed, so
+     *   through the tunnel ([PowGatewaySpeedProbe.verifyTls]). A TLS
+     *   failure rejects the gateway in every mode.
+     * - Best speed: every scan (the first one and each replacement)
+     *   is a real thorough scan of all candidates — never ironclad,
+     *   which the core caps at 2 healthy H3 gateways before
+     *   stopping; real verification here is the app layer's TLS
+     *   check plus the single-endpoint speed measurement, which
+     *   must pass the minimum before the leg is committed, so
      *   Psiphon / the final exit can start. At most 3 gateway
      *   attempts (2 when silent/reconnecting), plus at most one pin
      *   back to an earlier gateway that measured at/above the
      *   minimum — re-verified and re-measured like any attempt. An
      *   invalid measurement retries the same gateway up to
      *   [GATEWAY_SPEED_MEASURE_TRIES] times before rejecting it.
-     *   Exhaustion fails clearly; there is no unmeasured rescue.
+     *   The core CLI cannot exclude an already-measured gateway, so
+     *   a thorough rescan may return the same slow gateway; it is
+     *   counted as an attempt with its earlier result and never
+     *   loops. Exhaustion fails clearly; no unmeasured rescue.
      * - Fast: NO speed check before connecting. The first
      *   TLS-verified gateway is committed at once and Psiphon/the
      *   exit starts; afterwards [maybeStartFastBackgroundRanking]
@@ -975,13 +981,28 @@ class PowConnectionCoordinator(
     ): String? {
         if (stopRequested.get()) return null
         outerGateFailed = false
-        val originalPlan = plan ?: OuterAttemptPlan(
-            settings = currentSettings,
-            budgetMs = OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
-        )
         val rankingMode = currentSettings.gatewaySpeedRankingMode
         val ranking = rankingMode != PowEngineSettings.GATEWAY_SPEED_OFF
         val bestMode = rankingMode == PowEngineSettings.GATEWAY_SPEED_BEST
+        val basePlan = plan ?: OuterAttemptPlan(
+            settings = currentSettings,
+            budgetMs = OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
+        )
+        // Best speed searches with a real thorough scan from the
+        // very first attempt (a peer pin skips scanning entirely and
+        // keeps its own plan). Ironclad would stop after 2 healthy
+        // H3 gateways; thorough walks every candidate, and the app
+        // layer's TLS + speed gate is the real verification.
+        val originalPlan = if (bestMode && basePlan.peerGateway == null) {
+            basePlan.copy(
+                settings = basePlan.settings.copy(
+                    scanMode = PowCoreConfig.SCAN_THOROUGH,
+                ).validated(),
+                budgetMs = GATEWAY_SPEED_BEST_SCAN_BUDGET_MS,
+            )
+        } else {
+            basePlan
+        }
         val maxAttempts = when {
             !ranking -> 1
             // Fast rescans only on TLS failure (dead gateway).
@@ -990,7 +1011,7 @@ class PowConnectionCoordinator(
             else -> 3
         }
         val rescanBudgetMs = if (bestMode) {
-            GATEWAY_SPEED_BEST_RESCAN_BUDGET_MS
+            GATEWAY_SPEED_BEST_SCAN_BUDGET_MS
         } else {
             FAST_RANK_SCAN_BUDGET_MS
         }
@@ -998,6 +1019,11 @@ class PowConnectionCoordinator(
         var attemptsUsed = 0
         var pinUsed = false
         var best: BestGateway? = null
+        // Best gateways already measured this round, by gateway id:
+        // a thorough rescan returning one of them counts as an
+        // attempt with its earlier result instead of re-measuring
+        // (the core CLI has no way to exclude it from the scan).
+        val measuredGateways = mutableMapOf<String, PowGatewaySpeedProbe.Result>()
         while (true) {
             if (stopRequested.get()) return null
             val ready = startOuterOnce(attemptPlan, silent)
@@ -1028,7 +1054,7 @@ class PowConnectionCoordinator(
             }
             attemptsUsed++
             // Step 1: TLS handshake + real data, before speed/Psiphon.
-            val tlsFailure = PowGatewaySpeedProbe.verifyTls(CHAIN_SOCKS_PORT)
+            val tlsFailure = verifyTlsWithRetry(CHAIN_SOCKS_PORT, ready.gateway)
             if (stopRequested.get()) {
                 stopOuterLeg()
                 return null
@@ -1090,8 +1116,24 @@ class PowConnectionCoordinator(
                 return commitOuterReady(ready, attemptPlan.settings)
             }
             // Best speed, step 2: single-endpoint speed gate before
-            // Psiphon/exit.
-            val result = measureGatewaySpeedGated(silent)
+            // Psiphon/exit. A thorough rescan may return a gateway
+            // already measured this round (no CLI exclude exists):
+            // count the attempt with its earlier result, never loop.
+            val earlierResult = ready.gateway?.let { measuredGateways[it] }
+            val result = if (earlierResult != null && !pinUsed) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Gateway speed gate: thorough rescan returned already-" +
+                        "measured gateway=${ready.gateway} " +
+                        "kbps=${earlierResult.kbps} valid=${earlierResult.valid}; " +
+                        "counted as attempt $attemptsUsed/$maxAttempts, not re-measured",
+                )
+                earlierResult
+            } else {
+                measureGatewaySpeedGated(silent).also { measured ->
+                    ready.gateway?.let { measuredGateways[it] = measured }
+                }
+            }
             if (stopRequested.get()) {
                 stopOuterLeg()
                 return null
@@ -1200,7 +1242,10 @@ class PowConnectionCoordinator(
             AppLogRepository.info(
                 LogSource.POW,
                 "Outer attempt: MASQUE official core (${plan.budgetMs / 1000}s per carrier, " +
-                    "${plan.settings.scanMode}" +
+                    "scan=${OfficialAetherCore.effectiveScanMode(plan.settings)}" +
+                    " selected=${plan.settings.scanMode}" +
+                    " realVerify=${plan.settings.carrierRealVerify}" +
+                    " ip=${OfficialAetherCore.ipFlag(plan.settings, OfficialAetherCore.Protocol.MASQUE)}" +
                     (plan.peerGateway?.let { ", peer=$it" } ?: "") +
                     (if (!plan.quickReconnect && plan.peerGateway == null) {
                         ", no-quick-reconnect"
@@ -1291,6 +1336,23 @@ class PowConnectionCoordinator(
     }
 
     /**
+     * IP family for an internal rescan/pin plan: the same family the
+     * first attempt used. Pinning the carrier internally must not
+     * silently change it (run-102 log: first attempt dual-stack,
+     * replacement IPv4-only, because the internal H3 pin implied
+     * v4). An explicit user choice always stays exactly as chosen.
+     */
+    private fun preservedIpVersion(): String =
+        if (currentSettings.masqueIpVersion == PowEngineSettings.MASQUE_IP_AUTO) {
+            OfficialAetherCore.ipFlag(
+                currentSettings,
+                OfficialAetherCore.Protocol.MASQUE,
+            )
+        } else {
+            currentSettings.masqueIpVersion
+        }
+
+    /**
      * Rescan plan: thorough scan for this attempt only (never saved),
      * no cached gateway, budget capped by the caller. The carrier is
      * pinned to the one that just worked so an Auto session does not
@@ -1316,6 +1378,7 @@ class PowConnectionCoordinator(
             settings = currentSettings.copy(
                 scanMode = PowCoreConfig.SCAN_THOROUGH,
                 carrierChoice = pinnedChoice,
+                masqueIpVersion = preservedIpVersion(),
             ).validated(),
             budgetMs = budgetMs,
             quickReconnect = false,
@@ -1333,7 +1396,10 @@ class PowConnectionCoordinator(
             }
         }
         return OuterAttemptPlan(
-            settings = currentSettings.copy(carrierChoice = pinnedChoice).validated(),
+            settings = currentSettings.copy(
+                carrierChoice = pinnedChoice,
+                masqueIpVersion = preservedIpVersion(),
+            ).validated(),
             budgetMs = GATEWAY_SPEED_PIN_BUDGET_MS,
             quickReconnect = true,
             peerGateway = best.gateway,
@@ -1342,6 +1408,33 @@ class PowConnectionCoordinator(
 
     private fun formatMbps(kbps: Int): String =
         String.format(java.util.Locale.US, "%.1f", kbps / 1000.0)
+
+    /**
+     * TLS verification with ONE bounded retry: a gateway the core
+     * already validated with real HTTP must not be discarded for a
+     * single transient timeout (run-102 log: ironclad-verified
+     * gateway, exit IR, then one 6s SocketTimeout rejected it
+     * unmeasured). Two attempts total, each reason logged; the
+     * TLS -> speed -> Psiphon order is unchanged.
+     */
+    private suspend fun verifyTlsWithRetry(port: Int, gateway: String?): String {
+        val first = PowGatewaySpeedProbe.verifyTls(port)
+        if (first.isEmpty() || stopRequested.get()) return first
+        AppLogRepository.warning(
+            LogSource.POW,
+            "Carrier TLS verification attempt 1/2 failed gateway=$gateway " +
+                "reason=$first; retrying once before rejecting",
+        )
+        val second = PowGatewaySpeedProbe.verifyTls(port)
+        if (second.isNotEmpty()) {
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Carrier TLS verification attempt 2/2 failed gateway=$gateway " +
+                    "reason=$second; gateway rejected",
+            )
+        }
+        return second
+    }
 
     /**
      * Single-endpoint measurement, retried on the SAME gateway up to
@@ -1528,7 +1621,7 @@ class PowConnectionCoordinator(
                     continue
                 }
                 triedGateways += gateway
-                val tlsFailure = PowGatewaySpeedProbe.verifyTls(CANDIDATE_SOCKS_PORT)
+                val tlsFailure = verifyTlsWithRetry(CANDIDATE_SOCKS_PORT, gateway)
                 if (tlsFailure.isNotEmpty()) {
                     AppLogRepository.warning(
                         LogSource.POW,
@@ -2235,11 +2328,13 @@ class PowConnectionCoordinator(
                     PowLiveExit.updatePath { it.copy(psiphonProtocol = activeTunnelProtocol) }
                 }
             }
+            // Hundreds of "updated server" lines flood the raw log
+            // and carry server entries; count them silently instead
+            // of logging each one.
+            if (text.contains("updated server")) return
             AppLogRepository.info(LogSource.POW, text.take(300))
-            if (!text.contains("updated server")) {
-                runCatching {
-                    java.io.File(appContext.filesDir, "pow-diag.log").appendText(text.take(500) + "\n")
-                }
+            runCatching {
+                java.io.File(appContext.filesDir, "pow-diag.log").appendText(text.take(500) + "\n")
             }
         }
 
@@ -2690,8 +2785,24 @@ class PowConnectionCoordinator(
             // the outer leg (SIM switch / radio change / mid-session death).
             if (stopRequested.get()) return false
             // Recovery = reconnect: same scan mode and budget as a
-            // manual connect, manual carrier pin kept.
-            val outer = raiseOuterLeg(silent = true, plan = outerPlan)
+            // manual connect, manual carrier pin kept. After a
+            // network change the cached gateways belong to the old
+            // network and the core verifies them serially (5s each
+            // in the run-102 log, 10s wasted): scan fresh instead.
+            val effectivePlan = outerPlan ?: if (reason.startsWith("sim-switch")) {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Network changed ($reason): fresh scan, cached gateways skipped",
+                )
+                OuterAttemptPlan(
+                    settings = currentSettings,
+                    budgetMs = OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
+                    quickReconnect = false,
+                )
+            } else {
+                null
+            }
+            val outer = raiseOuterLeg(silent = true, plan = effectivePlan)
             if (outer == null) {
                 AppLogRepository.warning(LogSource.POW, "Could not raise a fresh WARP hop")
                 return false
@@ -2759,8 +2870,11 @@ class PowConnectionCoordinator(
         // and an invalid measurement retries the same gateway at most
         // this many times before the gateway is rejected.
         private const val GATEWAY_SPEED_MEASURE_TRIES = 3
-        // Best-speed replacement search cap, per replacement scan.
-        private const val GATEWAY_SPEED_BEST_RESCAN_BUDGET_MS = 90_000L
+        // Best-speed thorough-scan cap, per scan (first and each
+        // replacement): generous enough to walk all ~92 H3
+        // candidates (20 probes, 10s each in the core) without
+        // hanging the connection forever.
+        private const val GATEWAY_SPEED_BEST_SCAN_BUDGET_MS = 180_000L
         private const val GATEWAY_SPEED_PIN_BUDGET_MS = 30_000L
         // Fast mode: background candidate search on a second core.
         // Generous thorough-scan budget per candidate (Heydar: the

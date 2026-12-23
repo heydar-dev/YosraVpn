@@ -389,6 +389,11 @@ class OfficialAetherCore(
             }
             if (socksGreetingAnswers(minOf(PROBE_TIMEOUT_MS, remainingMs).toInt())) {
                 greetingAnswered = true
+                // The core reporting an exit location already proved
+                // real data through the tunnel (its own trace lookup);
+                // do not spend seconds re-proving it with an app probe
+                // before the coordinator's TLS verification.
+                if (exitLocation != null) return
                 // Same data-plane proof the coordinator already trusts for
                 // the outer leg: a real HTTP round trip through the SOCKS.
                 val probeTimeoutMs = minOf(DATA_PROBE_TIMEOUT_MS, remainingMs).toInt()
@@ -549,7 +554,7 @@ class OfficialAetherCore(
         const val OWNER_ENV = "YOSRA_AETHER_OWNER"
         const val READY_POLL_MS = 500L
         const val PROBE_TIMEOUT_MS = 1_000L
-        const val DATA_PROBE_TIMEOUT_MS = 5_000L
+        const val DATA_PROBE_TIMEOUT_MS = 2_500L
         const val STOP_GRACE_MS = 2_000L
         private const val EXIT_POLL_MS = 50L
         private const val SIGTERM = 15
@@ -636,13 +641,44 @@ class OfficialAetherCore(
         fun labelFor(protocol: Protocol, carrier: Carrier?): String =
             carrier?.label ?: PowCoreConfig.outerLabel(protocol.coreName)
 
+        /**
+         * The scan mode the core actually runs for these settings.
+         * An explicit thorough choice always runs thorough, even with
+         * real carrier verification on: the official core caps every
+         * other H3 scan at 2 healthy gateways (MASQUE_H3_ENOUGH) and
+         * stops ~1s later, so ironclad silently replacing thorough
+         * made the user's thorough choice — and every ranking search,
+         * which sets thorough — stop after a few carriers. Ranking
+         * searches verify for real at the app layer instead (TLS
+         * handshake + measured download speed), so ironclad there is
+         * duplicate. Turbo/balanced with real verification on keep
+         * the core's ironclad scan (real HTTP proof per candidate);
+         * with it off, the chosen mode runs as chosen.
+         */
+        fun effectiveScanMode(settings: PowEngineSettings): String {
+            val validated = settings.validated()
+            val chosen = PowCoreConfig.normalizeScanMode(validated.scanMode)
+            return when {
+                chosen == PowCoreConfig.SCAN_THOROUGH -> PowCoreConfig.SCAN_THOROUGH
+                validated.carrierRealVerify -> "ironclad"
+                else -> chosen
+            }
+        }
+
         /** Existing scan budgets, per carrier attempt. */
         fun defaultAttemptTimeoutMs(settings: PowEngineSettings): Long {
             val validated = settings.validated()
-            return PowCoreConfig.outerBudgetMs(
-                protocol = protocolFor(validated).coreName,
-                scanMode = validated.scanMode,
-            )
+            // Budget follows the scan that actually runs, so the app
+            // never cuts a scan before the core's own deadline
+            // (thorough 300s, ironclad 180s in the official core).
+            return when (effectiveScanMode(validated)) {
+                PowCoreConfig.SCAN_THOROUGH -> 300_000L
+                "ironclad" -> 210_000L
+                else -> PowCoreConfig.outerBudgetMs(
+                    protocol = protocolFor(validated).coreName,
+                    scanMode = validated.scanMode,
+                )
+            }
         }
 
         /**
@@ -697,7 +733,7 @@ class OfficialAetherCore(
                 add("--protocol")
                 add(protocol.flagValue)
                 add("--scan")
-                add(if (validated.carrierRealVerify) "ironclad" else PowCoreConfig.normalizeScanMode(validated.scanMode))
+                add(effectiveScanMode(validated))
                 add("--ip")
                 add(ipFlag(validated, protocol))
                 if (protocol == Protocol.MASQUE) {

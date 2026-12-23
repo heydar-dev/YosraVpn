@@ -109,12 +109,15 @@ data class PowEngineSettings(
      */
     val handshakeExitMode: String = HANDSHAKE_OFF,
     /**
-     * Real carrier verification (official core ironclad scan): every
-     * candidate gateway must open a real tunnel and carry a real HTTP
-     * request before it is trusted, not just answer a handshake.
-     * Default on; it replaces the scan strategy with the core's
-     * ironclad one (same candidate pool as balanced, real-HTTP proof
-     * per candidate), so connecting can take longer.
+     * Real carrier verification, default on. With a turbo/balanced
+     * search choice it runs the core's ironclad scan (real HTTP
+     * proof per candidate, capped at 2 healthy H3 gateways). An
+     * explicit thorough choice and every ranking search still run
+     * a real thorough scan of all candidates instead — ironclad
+     * must not silently override them — and are verified for real
+     * at the app layer: TLS handshake with real data, plus the
+     * measured download speed where ranking applies. See
+     * OfficialAetherCore.effectiveScanMode.
      */
     val carrierRealVerify: Boolean = true,
 ) {

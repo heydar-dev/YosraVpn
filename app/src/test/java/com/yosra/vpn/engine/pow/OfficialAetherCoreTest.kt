@@ -141,6 +141,40 @@ class OfficialAetherCoreTest {
         )
         assertEquals("balanced", valueAfter(unknown, "--scan"))
 
+        // An explicit thorough choice runs thorough even with real
+        // carrier verification on (ironclad would stop after 2
+        // healthy H3 gateways); turbo/balanced keep ironclad there.
+        for (mode in listOf("turbo", "balanced")) {
+            val scanned = arguments(
+                PowEngineSettings(carrierChoice = "auto", scanMode = mode, carrierRealVerify = true),
+                OfficialAetherCore.Carrier.HTTP3,
+            )
+            assertEquals(mode, "ironclad", valueAfter(scanned, "--scan"))
+        }
+        val thorough = arguments(
+            PowEngineSettings(carrierChoice = "auto", scanMode = "thorough", carrierRealVerify = true),
+            OfficialAetherCore.Carrier.HTTP3,
+        )
+        assertEquals("thorough", valueAfter(thorough, "--scan"))
+        assertEquals(
+            "thorough",
+            OfficialAetherCore.effectiveScanMode(
+                PowEngineSettings(scanMode = "deep", carrierRealVerify = true),
+            ),
+        )
+        assertEquals(
+            "ironclad",
+            OfficialAetherCore.effectiveScanMode(
+                PowEngineSettings(scanMode = "balanced", carrierRealVerify = true),
+            ),
+        )
+        assertEquals(
+            "balanced",
+            OfficialAetherCore.effectiveScanMode(
+                PowEngineSettings(scanMode = "balanced", carrierRealVerify = false),
+            ),
+        )
+
         // An invalid manual SNI falls back to the automatic chess-first list.
         val badSni = arguments(
             PowEngineSettings(carrierChoice = "auto", masqueH2Sni = "192.0.2.1"),

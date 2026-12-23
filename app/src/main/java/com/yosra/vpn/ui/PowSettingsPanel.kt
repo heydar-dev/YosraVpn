@@ -643,8 +643,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_BEST,
                             homeText("Best speed", "بهترین سرعت"),
                             homeText(
-                                "TLS handshake verified, then speed checked and rescanned before connecting; at most 3 gateway attempts, connection may take much longer. Test download up to 8 MB per check.",
-                                "اول اسکن و تأیید هندشیک TLS، بعد سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ حداکثر ۳ تلاش گیت‌وی و اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
+                                "Thorough scan of all candidates first, then TLS handshake verified and speed checked before connecting; at most 3 gateway attempts, up to 180s per scan, connection may take much longer. Test download up to 8 MB per check.",
+                                "اول اسکن کامل همهٔ کاندیداها، بعد تأیید هندشیک TLS و سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ حداکثر ۳ تلاش گیت‌وی، هر اسکن تا ۱۸۰ ثانیه و اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
                             ),
                             icon = Icons.Outlined.NetworkCheck,
                         ),
