@@ -147,7 +147,10 @@ internal object PowGatewaySpeedProbe {
      */
     suspend fun verifyTls(port: Int): String = withContext(Dispatchers.IO) {
         runCatching {
-            val result = measureOnce(port, Endpoint(ENDPOINT.host, "/__down?bytes=1"), download = false)
+            val result = measureOnce(
+                port, Endpoint(ENDPOINT.host, "/__down?bytes=1"),
+                download = false, budgetMs = TLS_VERIFY_BUDGET_MS,
+            )
             if (result.valid) "" else result.reason
         }.getOrElse { error ->
             "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
@@ -156,7 +159,7 @@ internal object PowGatewaySpeedProbe {
     }
 
     suspend fun measure(port: Int): Result = withContext(Dispatchers.IO) {
-        runCatching { measureOnce(port, ENDPOINT) }.getOrElse { error ->
+        runCatching { measureOnce(port, ENDPOINT, budgetMs = MEASURE_BUDGET_MS) }.getOrElse { error ->
             Result(
                 kbps = 0, bytes = 0L, stalled = false, valid = false,
                 reason = "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
@@ -165,15 +168,31 @@ internal object PowGatewaySpeedProbe {
         }
     }
 
-    private fun measureOnce(port: Int, endpoint: Endpoint, download: Boolean = true): Result {
+    private fun measureOnce(
+        port: Int,
+        endpoint: Endpoint,
+        download: Boolean = true,
+        budgetMs: Long = MEASURE_BUDGET_MS,
+    ): Result {
+        // One total deadline for the whole probe: per-read socket
+        // timeouts alone let a trickling peer stretch every phase
+        // (connect, SOCKS, handshake, headers) to its own 6s and
+        // the stage looked hung with no log line (run-107).
+        val deadlineMs = SystemClock.elapsedRealtime() + budgetMs
+        fun remainingMs(): Int =
+            (deadlineMs - SystemClock.elapsedRealtime()).toInt()
+                .also { check(it > 0) { "probe budget ${budgetMs}ms exceeded" } }
         val plain = Socket()
         try {
-            plain.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MS)
-            plain.soTimeout = HEADER_TIMEOUT_MS
-            socksConnect(plain, endpoint.host, 443)
+            plain.connect(
+                InetSocketAddress("127.0.0.1", port),
+                minOf(CONNECT_TIMEOUT_MS, remainingMs()),
+            )
+            plain.soTimeout = minOf(HEADER_TIMEOUT_MS, remainingMs())
+            socksConnect(plain, endpoint.host, 443, deadlineMs)
             val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(plain, endpoint.host, 443, true) as SSLSocket
-            tls.soTimeout = HEADER_TIMEOUT_MS
+            tls.soTimeout = minOf(HEADER_TIMEOUT_MS, remainingMs())
             tls.sslParameters = tls.sslParameters.apply {
                 serverNames = listOf(SNIHostName(endpoint.host))
                 endpointIdentificationAlgorithm = "HTTPS"
@@ -187,21 +206,21 @@ internal object PowGatewaySpeedProbe {
             tls.outputStream.write(request.toByteArray(Charsets.US_ASCII))
             tls.outputStream.flush()
             val input = BufferedInputStream(tls.inputStream, BUFFER_BYTES)
-            val status = readStatusLine(input)
+            val status = readStatusLine(input, deadlineMs)
             if (status != 200) {
                 return Result(
                     kbps = 0, bytes = 0L, stalled = false, valid = false,
                     reason = "${endpoint.host}: HTTP $status",
                 )
             }
-            skipHeaders(input)
+            skipHeaders(input, deadlineMs)
             if (!download) {
                 // TLS verification only: handshake + real HTTP 200
                 // headers over the tunnel are the proof.
                 return Result(kbps = 0, bytes = 0L, stalled = false, valid = true, reason = endpoint.host)
             }
             // From here a stall is the gateway's fault, not the endpoint's.
-            tls.soTimeout = STALL_TIMEOUT_MS
+            tls.soTimeout = minOf(STALL_TIMEOUT_MS, remainingMs())
             return readWindow(input).copy(reason = endpoint.host)
         } finally {
             runCatching { plain.close() }
@@ -209,12 +228,17 @@ internal object PowGatewaySpeedProbe {
     }
 
     /** SOCKS5 CONNECT with the hostname, so DNS happens past the core. */
-    private fun socksConnect(socket: Socket, host: String, port: Int) {
+    private fun socksConnect(
+        socket: Socket,
+        host: String,
+        port: Int,
+        deadlineMs: Long,
+    ) {
         val out = socket.outputStream
         val input = socket.inputStream
         out.write(byteArrayOf(0x05, 0x01, 0x00))
         out.flush()
-        val greeting = readExactly(input, 2)
+        val greeting = readExactly(input, 2, deadlineMs)
         check(greeting[0].toInt() == 0x05 && greeting[1].toInt() == 0x00) {
             "SOCKS greeting refused"
         }
@@ -223,23 +247,30 @@ internal object PowGatewaySpeedProbe {
         out.write(hostBytes)
         out.write(byteArrayOf((port shr 8).toByte(), port.toByte()))
         out.flush()
-        val head = readExactly(input, 4)
+        val head = readExactly(input, 4, deadlineMs)
         check(head[0].toInt() == 0x05 && head[1].toInt() == 0x00) {
             "SOCKS connect refused (${head[1].toInt()})"
         }
         val addressLength = when (head[3].toInt()) {
             0x01 -> 4
             0x04 -> 16
-            0x03 -> readExactly(input, 1)[0].toInt() and 0xFF
+            0x03 -> readExactly(input, 1, deadlineMs)[0].toInt() and 0xFF
             else -> error("SOCKS reply address type ${head[3].toInt()}")
         }
-        readExactly(input, addressLength + 2)
+        readExactly(input, addressLength + 2, deadlineMs)
     }
 
-    private fun readExactly(input: InputStream, count: Int): ByteArray {
+    private fun readExactly(
+        input: InputStream,
+        count: Int,
+        deadlineMs: Long,
+    ): ByteArray {
         val buffer = ByteArray(count)
         var offset = 0
         while (offset < count) {
+            check(SystemClock.elapsedRealtime() < deadlineMs) {
+                "probe budget exceeded"
+            }
             val read = input.read(buffer, offset, count - offset)
             check(read > 0) { "connection closed early" }
             offset += read
@@ -247,9 +278,12 @@ internal object PowGatewaySpeedProbe {
         return buffer
     }
 
-    private fun readLine(input: InputStream): String {
+    private fun readLine(input: InputStream, deadlineMs: Long): String {
         val line = StringBuilder()
         while (true) {
+            check(SystemClock.elapsedRealtime() < deadlineMs) {
+                "probe budget exceeded"
+            }
             val next = input.read()
             if (next < 0) break
             if (next == '\n'.code) break
@@ -259,15 +293,15 @@ internal object PowGatewaySpeedProbe {
         return line.toString()
     }
 
-    private fun readStatusLine(input: InputStream): Int {
-        val line = readLine(input)
+    private fun readStatusLine(input: InputStream, deadlineMs: Long): Int {
+        val line = readLine(input, deadlineMs)
         return line.split(' ').getOrNull(1)?.toIntOrNull()
             ?: error("bad HTTP status line")
     }
 
-    private fun skipHeaders(input: InputStream) {
+    private fun skipHeaders(input: InputStream, deadlineMs: Long) {
         while (true) {
-            if (readLine(input).isEmpty()) return
+            if (readLine(input, deadlineMs).isEmpty()) return
         }
     }
 
@@ -313,6 +347,12 @@ internal object PowGatewaySpeedProbe {
             valid = true,
         )
     }
+
+    /** Total cap for one TLS verification attempt (2 attempts max). */
+    const val TLS_VERIFY_BUDGET_MS = 12_000L
+
+    /** Total cap for one speed measurement (3 tries max). */
+    const val MEASURE_BUDGET_MS = 20_000L
 
     private const val WINDOW_MS = 4_000L
     private const val STALL_TIMEOUT_MS = 1_500

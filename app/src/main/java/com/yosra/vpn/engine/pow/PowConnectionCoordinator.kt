@@ -1806,6 +1806,15 @@ class PowConnectionCoordinator(
      * TLS -> speed -> Psiphon order is unchanged.
      */
     private suspend fun verifyTlsWithRetry(port: Int, gateway: String?): String {
+        // Live step + start log: this stage used to be silent
+        // until it failed, which read as a hang after WARP exit.
+        PowStatusStore.note(
+            "Verifying carrier TLS handshake ${gateway.orEmpty()}".trim(),
+        )
+        AppLogRepository.info(
+            LogSource.POW,
+            "Carrier TLS verification started gateway=$gateway port=$port",
+        )
         val first = PowGatewaySpeedProbe.verifyTls(port)
         if (first.isEmpty() || stopRequested.get()) return first
         AppLogRepository.warning(
@@ -1841,6 +1850,11 @@ class PowConnectionCoordinator(
         if (!silent) {
             PowStatusStore.note("Checking gateway speed before connecting")
         }
+        AppLogRepository.info(
+            LogSource.POW,
+            "Gateway speed measurement started " +
+                "gateway=${gatewayLabel ?: aetherCore.selectedGateway} port=$port",
+        )
         var result = PowGatewaySpeedProbe.measure(port)
         var tries = 1
         while (true) {

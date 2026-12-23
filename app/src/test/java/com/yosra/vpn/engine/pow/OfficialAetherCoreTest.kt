@@ -548,6 +548,22 @@ class OfficialAetherCoreTest {
             "DE",
             OfficialAetherCore.exitLocationOf("exit location de accepted"),
         )
+        // Normal no-policy report line (run-107 log): the app
+        // must learn the exit from this shape too, or ready
+        // waits on its own data probe.
+        assertEquals(
+            "IR",
+            OfficialAetherCore.exitLocationOf(
+                "masque exit: 104.28.214.168, IR via ARN, " +
+                    "4377ms to cloudflare, warp on",
+            ),
+        )
+        assertEquals(
+            "WARP exit location IR",
+            OfficialAetherCore.stepForLogLine(
+                "masque exit: 104.28.214.168, IR via ARN, warp on",
+            )?.text,
+        )
         val rejected = OfficialAetherCore.stepForLogLine("exit location IR rejected")
         assertEquals("WARP exit location IR rejected", rejected?.text)
         assertTrue(rejected!!.failed)

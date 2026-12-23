@@ -575,6 +575,7 @@ class OfficialAetherCore(
     ): String? {
         val deadlineMs = SystemClock.elapsedRealtime() + timeoutMs.coerceAtLeast(1_000L)
         var greetingAnswered = false
+        var greetingSinceMs = 0L
         while (true) {
             val remainingMs = deadlineMs - SystemClock.elapsedRealtime()
             if (remainingMs <= 0L) {
@@ -611,7 +612,34 @@ class OfficialAetherCore(
                 }
             }
             if (socksGreetingAnswers(minOf(PROBE_TIMEOUT_MS, remainingMs).toInt())) {
+                if (!greetingAnswered) {
+                    greetingSinceMs = SystemClock.elapsedRealtime()
+                    // Live step + log: the wait for data proof must
+                    // never be silent (run-107 log stopped here).
+                    onStep("Verifying WARP data path", false)
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Official Aether core $attemptLabel SOCKS answering; " +
+                            "waiting for data proof (exit report or probe, " +
+                            "max ${DATA_PROOF_TIMEOUT_MS / 1000}s)",
+                    )
+                }
                 greetingAnswered = true
+                if (exitLocation == null &&
+                    SystemClock.elapsedRealtime() - greetingSinceMs >
+                    DATA_PROOF_TIMEOUT_MS
+                ) {
+                    // SOCKS answers but no data proof arrived: fail
+                    // this gateway clearly instead of silently
+                    // waiting out the whole carrier budget (210s).
+                    // The coordinator rejects it and moves to the
+                    // next pool candidate / turbo rescan.
+                    throw Failure(
+                        FailureKind.NO_DATA,
+                        "$attemptLabel answered SOCKS but carried no data " +
+                            "in ${DATA_PROOF_TIMEOUT_MS / 1000}s",
+                    )
+                }
                 // The core reporting an exit location already proved
                 // real data through the tunnel (its own trace lookup);
                 // do not spend seconds re-proving it with an app probe
@@ -782,6 +810,14 @@ class OfficialAetherCore(
         const val READY_POLL_MS = 500L
         const val PROBE_TIMEOUT_MS = 1_000L
         const val DATA_PROBE_TIMEOUT_MS = 2_500L
+
+        /**
+         * After the SOCKS greeting first answers, data proof (the
+         * core's exit report or the app probe) must arrive within
+         * this window; the scan itself keeps the full attempt
+         * budget. Bounds the silent hang after "socks5 listening".
+         */
+        const val DATA_PROOF_TIMEOUT_MS = 20_000L
         const val STOP_GRACE_MS = 2_000L
         private const val EXIT_POLL_MS = 50L
         private const val SIGTERM = 15
@@ -1064,6 +1100,17 @@ class OfficialAetherCore(
             Regex("""selected MASQUE gateway (\S+)""", RegexOption.IGNORE_CASE)
         private val EXIT_LOCATION_REGEX =
             Regex("""exit location ([A-Za-z]{2})\b""", RegexOption.IGNORE_CASE)
+
+        // Normal (no exit policy) core report, spawned after SOCKS
+        // is exposed: "[+] masque exit: 104.28.214.168, IR via ARN,
+        // 4377ms to cloudflare, warp on". The "exit location XX
+        // accepted" shape only appears with an exit policy
+        // (gool/handshake), so without this the app never learned
+        // the exit and awaitReady waited on its own data probe.
+        private val EXIT_REPORT_REGEX = Regex(
+            """\bexit:\s*\S+,\s*([A-Za-z]{2})\s+via\b""",
+            RegexOption.IGNORE_CASE,
+        )
         private val SCAN_MODE_REGEX =
             Regex("""scan(?: mode)?[=:\s]+(turbo|balanced|thorough|verified|ironclad)""", RegexOption.IGNORE_CASE)
         private val CANDIDATES_REGEX =
@@ -1126,7 +1173,9 @@ class OfficialAetherCore(
         }
 
         fun exitLocationOf(message: String): String? =
-            EXIT_LOCATION_REGEX.find(message)?.groupValues?.get(1)?.uppercase()
+            (EXIT_LOCATION_REGEX.find(message)
+                ?: EXIT_REPORT_REGEX.find(message))
+                ?.groupValues?.get(1)?.uppercase()
 
         fun isErrorLine(message: String): Boolean {
             val lower = message.lowercase()
@@ -1170,6 +1219,9 @@ class OfficialAetherCore(
             return when {
                 "identity refused" in lower ->
                     Step("WARP identity refused. Requesting a new one.", failed = true)
+                "provisioning" in lower && "identity" in lower ||
+                    "no masque identity" in lower ->
+                    Step("Registering WARP identity")
                 "register" in lower && ("identity" in lower || "key" in lower || "warp" in lower) ->
                     Step("Registering WARP identity")
                 ("identity" in lower || "certificate" in lower) &&

@@ -1946,6 +1946,13 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("اسکن HTTP/2", text.substringAfter(":").trim())
         text.startsWith("MASQUE HTTP/3 pin") ->
             PowStepCopy("حالت HTTP/3 ثابت ماند", text.substringAfter(":").trim())
+        text.startsWith("Verifying carrier TLS handshake") ->
+            PowStepCopy(
+                "در حال تأیید هندشیک TLS حامل",
+                text.removePrefix("Verifying carrier TLS handshake ").trim(),
+            )
+        text.startsWith("Verifying WARP data path") ->
+            PowStepCopy("در حال بررسی مسیر دادهٔ WARP")
         text.startsWith("Carrier TLS handshake verified") ->
             PowStepCopy("هندشیک TLS حامل تأیید شد", lastWord(text))
         text.startsWith("Carrier TLS handshake failed") ->
