@@ -100,6 +100,30 @@ internal object PowGatewaySpeedProbe {
         }
     }
 
+    /**
+     * Fast-mode background switch decision (pure): switch only to a
+     * candidate that was really measured valid, not stalled, and at
+     * or above the user's minimum — and, when the current gateway is
+     * already at/above the minimum, only when the candidate is
+     * clearly faster (at least [FAST_SWITCH_MARGIN_PERCENT]% above
+     * the current speed), so a good connection is never traded for
+     * measurement noise. A current gateway below the minimum, stalled
+     * or unmeasurable is replaced by any passing candidate.
+     */
+    fun shouldSwitchFast(current: Result, candidate: Result, minKbps: Int): Boolean {
+        if (!candidate.valid || candidate.stalled || candidate.kbps < minKbps) {
+            return false
+        }
+        if (!current.valid || current.stalled || current.kbps < minKbps) {
+            return true
+        }
+        return candidate.kbps * 100 >=
+            current.kbps * (100 + FAST_SWITCH_MARGIN_PERCENT)
+    }
+
+    /** Clear-superiority margin for trading a healthy gateway, percent. */
+    const val FAST_SWITCH_MARGIN_PERCENT = 25
+
     /** The single measurement endpoint (Heydar: one is enough). */
     private val ENDPOINT = Endpoint("speed.cloudflare.com", "/__down?bytes=8000000")
 

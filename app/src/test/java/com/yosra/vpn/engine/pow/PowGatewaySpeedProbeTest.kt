@@ -1,6 +1,8 @@
 package com.yosra.vpn.engine.pow
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Pure gateway-speed math and ranking decision (no network). */
@@ -74,6 +76,48 @@ class PowGatewaySpeedProbeTest {
         assertEquals(
             PowGatewaySpeedProbe.Decision.REJECT,
             PowGatewaySpeedProbe.decide(result(700), 1_200, 2, 2, 700, true),
+        )
+    }
+
+    @Test
+    fun fastSwitchNeedsMeasuredClearlyFasterCandidate() {
+        // Current below the minimum: any passing candidate wins.
+        assertTrue(
+            PowGatewaySpeedProbe.shouldSwitchFast(result(400), result(700), 600),
+        )
+        // Current unmeasurable or stalled: any passing candidate wins.
+        assertTrue(
+            PowGatewaySpeedProbe.shouldSwitchFast(
+                result(0, valid = false), result(700), 600,
+            ),
+        )
+        assertTrue(
+            PowGatewaySpeedProbe.shouldSwitchFast(
+                result(2_000, stalled = true), result(700), 600,
+            ),
+        )
+        // Current healthy: noise-level gains never trade the gateway;
+        // at least 25% faster is required.
+        assertFalse(
+            PowGatewaySpeedProbe.shouldSwitchFast(result(2_000), result(2_400), 600),
+        )
+        assertTrue(
+            PowGatewaySpeedProbe.shouldSwitchFast(result(2_000), result(2_500), 600),
+        )
+        // Candidate below the minimum, invalid or stalled never wins,
+        // however bad the current gateway is.
+        assertFalse(
+            PowGatewaySpeedProbe.shouldSwitchFast(result(100), result(500), 600),
+        )
+        assertFalse(
+            PowGatewaySpeedProbe.shouldSwitchFast(
+                result(100), result(0, valid = false), 600,
+            ),
+        )
+        assertFalse(
+            PowGatewaySpeedProbe.shouldSwitchFast(
+                result(100), result(3_000, stalled = true), 600,
+            ),
         )
     }
 

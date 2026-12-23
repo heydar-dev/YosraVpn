@@ -46,7 +46,18 @@ import kotlinx.coroutines.withContext
  * within the attempt budget. A manual H2/H3 pin is a single attempt and is
  * never flipped here.
  */
-class OfficialAetherCore(context: Context) {
+class OfficialAetherCore(
+    context: Context,
+    /**
+     * SOCKS listener port. The main leg uses
+     * [PowCoreConfig.CHAIN_SOCKS_PORT]; the Fast-ranking background
+     * search runs a second, independent instance on its own port and
+     * work directory so the live connection is never disturbed while
+     * candidates are scanned and measured.
+     */
+    private val socksPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT,
+    private val workDirName: String = WORK_DIR_NAME,
+) {
 
     private val appContext = context.applicationContext
 
@@ -196,7 +207,7 @@ class OfficialAetherCore(context: Context) {
                         "Official Aether core ready: $attemptLabel" +
                             (selectedGateway?.let { " gateway=$it" } ?: "") +
                             (exitLocation?.let { " exit=$it" } ?: "") +
-                            " socks=127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}",
+                            " socks=127.0.0.1:$socksPort",
                     )
                     return@withContext Ready(
                         label = PowCoreConfig.outerLabel(protocol.coreName),
@@ -274,6 +285,7 @@ class OfficialAetherCore(context: Context) {
             quickReconnect = quickReconnect,
             peerGateway = peerGateway,
             handshakeViaUrl = handshakeViaUrl,
+            socksPort = socksPort,
         )
         AppLogRepository.info(
             LogSource.POW,
@@ -381,7 +393,7 @@ class OfficialAetherCore(context: Context) {
                 // the outer leg: a real HTTP round trip through the SOCKS.
                 val probeTimeoutMs = minOf(DATA_PROBE_TIMEOUT_MS, remainingMs).toInt()
                 if (probeTimeoutMs > 0 &&
-                    PowPathProbe.measureMsLite(PowCoreConfig.CHAIN_SOCKS_PORT, probeTimeoutMs) > 0L
+                    PowPathProbe.measureMsLite(socksPort, probeTimeoutMs) > 0L
                 ) {
                     return
                 }
@@ -396,7 +408,7 @@ class OfficialAetherCore(context: Context) {
             socket.tcpNoDelay = true
             socket.soTimeout = timeoutMs.coerceAtLeast(1)
             socket.connect(
-                InetSocketAddress("127.0.0.1", PowCoreConfig.CHAIN_SOCKS_PORT),
+                InetSocketAddress("127.0.0.1", socksPort),
                 timeoutMs.coerceAtLeast(1),
             )
             val output = socket.getOutputStream()
@@ -464,7 +476,7 @@ class OfficialAetherCore(context: Context) {
      */
     private fun reapLeftovers(exceptPid: Long?) {
         val binaryPath = binaryFile.absolutePath
-        val bind = "127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}"
+        val bind = "127.0.0.1:$socksPort"
         val entries = runCatching { File("/proc").listFiles() }.getOrNull() ?: return
         val stale = mutableListOf<Int>()
         for (entry in entries) {
@@ -508,7 +520,7 @@ class OfficialAetherCore(context: Context) {
             .filter { it.isNotEmpty() }
     }.getOrNull()
 
-    private fun workDir(): File = File(appContext.filesDir, WORK_DIR_NAME)
+    private fun workDir(): File = File(appContext.filesDir, workDirName)
 
     private fun certificateDirectories(): String? =
         ANDROID_CERT_DIRS.filter { File(it).isDirectory }
@@ -673,6 +685,7 @@ class OfficialAetherCore(context: Context) {
             quickReconnect: Boolean = true,
             peerGateway: String? = null,
             handshakeViaUrl: String? = null,
+            socksPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT,
         ): List<String> {
             val validated = settings.validated()
             return buildList {
@@ -680,7 +693,7 @@ class OfficialAetherCore(context: Context) {
                 add("--config")
                 add(configPath)
                 add("--bind")
-                add("127.0.0.1:${PowCoreConfig.CHAIN_SOCKS_PORT}")
+                add("127.0.0.1:$socksPort")
                 add("--protocol")
                 add(protocol.flagValue)
                 add("--scan")

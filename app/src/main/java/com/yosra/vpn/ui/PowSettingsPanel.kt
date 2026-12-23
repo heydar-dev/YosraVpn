@@ -626,16 +626,16 @@ private fun PowAdvancedCard(
                     label = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
                     sheetTitle = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
                     subtitle = homeText(
-                        "TLS verified first, then speed checked, then connected",
-                        "اول هندشیک TLS تأیید می‌شود، بعد سرعت سنجیده می‌شود، بعد اتصال",
+                        "Fast connects first and searches after; Best speed checks before connecting",
+                        "سریع اول وصل می‌شود و بعد می‌گردد؛ بهترین سرعت اول می‌سنجد و بعد وصل می‌شود",
                     ),
                     choices = listOf(
                         PowMenuChoice(
                             PowEngineSettings.GATEWAY_SPEED_FAST,
                             homeText("Fast", "سریع"),
                             homeText(
-                                "TLS handshake verified, then one speed check before connecting; at most 2 gateway attempts. Psiphon never starts before the check passes. Test download up to 8 MB.",
-                                "اول هندشیک TLS تأیید می‌شود، بعد پیش از اتصال یک سنجش سرعت؛ حداکثر ۲ تلاش گیت‌وی. سایفون قبل از رد شدن از تست شروع نمی‌شود. دانلود آزمایشی تا 8 MB.",
+                                "Connects right away after TLS verification, without a speed check. Then, in the background, it measures the current gateway and searches (thorough scan, up to 180s per candidate, at most 3 candidates) for a clearly faster carrier and switches once. The search shares your connection; the switch briefly reconnects. Not with the handshake helper.",
+                                "بعد از تأیید هندشیک TLS، بدون سنجش سرعت فوراً وصل می‌شود. بعد در پس‌زمینه سرعت گیت‌وی فعلی را می‌سنجد و دنبال حامل سریع‌تر می‌گردد (اسکن کامل، تا ۱۸۰ ثانیه برای هر کاندیدا، حداکثر ۳ کاندیدا) و یک بار سویچ می‌کند. جستجو از همان اتصال استفاده می‌کند و سویچ یک اتصال کوتاه دوباره دارد. با خروجی هندشیک کار نمی‌کند.",
                             ),
                             icon = Icons.Outlined.Bolt,
                         ),
@@ -644,7 +644,7 @@ private fun PowAdvancedCard(
                             homeText("Best speed", "بهترین سرعت"),
                             homeText(
                                 "TLS handshake verified, then speed checked and rescanned before connecting; at most 3 gateway attempts, connection may take much longer. Test download up to 8 MB per check.",
-                                "اول هندشیک TLS تأیید می‌شود، بعد پیش از اتصال سرعت سنجیده و دوباره جستجو می‌شود؛ حداکثر ۳ تلاش گیت‌وی و اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
+                                "اول اسکن و تأیید هندشیک TLS، بعد سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ حداکثر ۳ تلاش گیت‌وی و اتصال ممکن است خیلی دیرتر آماده شود. هر سنجش تا 8 MB دانلود آزمایشی.",
                             ),
                             icon = Icons.Outlined.NetworkCheck,
                         ),
@@ -652,8 +652,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_OFF,
                             homeText("Off", "خاموش"),
                             homeText(
-                                "No speed check; first gateway found is used.",
-                                "بدون سنجش سرعت؛ اولین گیت‌وی پیدا‌شده استفاده می‌شود.",
+                                "No speed check and no background search; first TLS-verified gateway is used.",
+                                "بدون سنجش سرعت و بدون جستجوی پس‌زمینه؛ اولین گیت‌وی تأییدشده با TLS استفاده می‌شود.",
                             ),
                             icon = Icons.Outlined.Block,
                         ),

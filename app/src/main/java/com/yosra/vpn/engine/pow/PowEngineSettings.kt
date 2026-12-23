@@ -62,12 +62,16 @@ data class PowEngineSettings(
     /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
     val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
     /**
-     * Gateway speed ranking mode: [GATEWAY_SPEED_FAST] (measure
-     * before handover, at most 2 gateway attempts) or
-     * [GATEWAY_SPEED_BEST] (measure before handover, at most 3
-     * attempts), or [GATEWAY_SPEED_OFF]. With ranking on, Psiphon
-     * never starts until a gateway passed the single-endpoint speed
-     * check at/above the minimum; fast no longer means zero delay.
+     * Gateway speed ranking mode (Heydar): [GATEWAY_SPEED_FAST]
+     * connects right away after TLS verification, with NO speed
+     * check before connecting, then measures the current gateway
+     * and searches in the background (second core, thorough scan)
+     * for a clearly faster carrier, switching at most once per
+     * session. [GATEWAY_SPEED_BEST] scans first: TLS verification,
+     * then the single-endpoint speed check must pass the minimum
+     * (at most 3 gateway attempts) before Psiphon/the exit starts.
+     * [GATEWAY_SPEED_OFF] never measures speed. TLS verification
+     * itself applies in every mode.
      */
     val gatewaySpeedRankingMode: String = GATEWAY_SPEED_BEST,
     /** Minimum acceptable gateway speed in KB/s (600 = 0.6 MB/s, the default); field name kept short. */

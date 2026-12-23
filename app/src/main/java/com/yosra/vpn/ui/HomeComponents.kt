@@ -1877,6 +1877,29 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy(
                 "سرعت گیت‌وی قبول شد (" + text.substringAfter("(").substringBefore(")") + ")",
             )
+        text.startsWith("Fast ranking: connected without a speed check") &&
+            "background" in text ->
+            PowStepCopy("حالت سریع: بدون سنجش سرعت وصل شد؛ جستجوی حامل سریع‌تر در پس‌زمینه")
+        text.startsWith("Fast ranking: connected without a speed check") ->
+            PowStepCopy("حالت سریع: بدون سنجش سرعت وصل شد")
+        text.startsWith("Fast ranking: WARP entry connected without a speed check") ->
+            PowStepCopy("حالت سریع: ورودی WARP بدون سنجش سرعت وصل شد")
+        text.startsWith("Fast ranking: current gateway") ->
+            PowStepCopy(
+                "حالت سریع: سرعت گیت‌وی فعلی (" +
+                    text.substringAfter("current gateway ").substringBefore(";") +
+                    ")؛ جستجوی حامل سریع‌تر در پس‌زمینه",
+            )
+        text.startsWith("Fast ranking: searching for a faster carrier") ->
+            PowStepCopy("حالت سریع: جستجوی حامل سریع‌تر در پس‌زمینه")
+        text.startsWith("Fast ranking: switching to a faster carrier") ->
+            PowStepCopy(
+                "حالت سریع: سویچ به حامل سریع‌تر (" +
+                    text.substringAfter("(").substringBefore(")") +
+                    ")؛ اتصال کوتاه دوباره",
+            )
+        text.startsWith("Fast ranking: no faster carrier found") ->
+            PowStepCopy("حالت سریع: حامل سریع‌تری پیدا نشد؛ روی همین اتصال می‌مانیم")
         text.startsWith("Gateway replaced") ->
             PowStepCopy("گیت‌وی جایگزین شد؛ در حال اتصال دوباره")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: text)
