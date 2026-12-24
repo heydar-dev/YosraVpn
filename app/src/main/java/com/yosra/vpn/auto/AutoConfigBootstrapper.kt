@@ -472,6 +472,86 @@ class AutoConfigBootstrapper(context: Context) {
         if (speeds.isNotEmpty()) store.update(key) { AutoRanking.withSpeed(it, speeds) }
     }
 
+    /**
+     * Xray speed ranking with the EoW settings (Heydar 25 Dec):
+     * distinct candidates, real TLS handshake + real data first
+     * (the download itself), single destination speed.cloudflare.com,
+     * sequential measurement until one reaches [minKbps] when
+     * [stopAtPass] (Best), otherwise all measured (Fast background).
+     * Returns uri -> kbit/s for measured candidates.
+     */
+    suspend fun measureCandidates(
+        uris: List<String>,
+        snapshot: UnderlyingNetworkSnapshot,
+        settings: AdvancedSettingsData,
+        systemDns: List<InetAddress>,
+        chainSocksPort: Int? = null,
+        minKbps: Int,
+        stopAtPass: Boolean,
+        onResult: (String, Long?) -> Unit = { _, _ -> },
+    ): Map<String, Long> {
+        val distinct = uris.distinct().take(MAX_SPEED_CANDIDATES)
+        if (distinct.isEmpty()) return emptyMap()
+        val prepared = distinct.mapNotNull { uri ->
+            val runtimeUri = withEchKey(uri, snapshot, systemDns, HashMap())
+            runCatching {
+                val profile = ProfileUriParser.parse(runtimeUri)
+                val direct = DirectCompatProfileParser.parse(profile)
+                    ?: return@runCatching null
+                uri to Pair(profile, direct)
+            }.getOrNull()
+        }
+        if (prepared.isEmpty()) return emptyMap()
+        val ports = prepared.map { ServerSocket(0).use { it.localPort } }
+        val routes = prepared.mapIndexed { i, (_, pd) ->
+            MciXrayBatchRoute(
+                tag = "speed$i",
+                edge = MciEdge(pd.second.address, pd.second.port, "auto", 1),
+                settings = settings.copy(
+                    connectionMode = CONNECTION_MODE_PROXY,
+                    socksAddress = "127.0.0.1",
+                    socksPort = ports[i],
+                    socksUdp = false,
+                ).validated(),
+                runtimeOptions = MciXrayRuntimeOptions(
+                    identityOverride = pd.second.identity,
+                    finalmaskEnabled = false,
+                    preserveEmptyAlpn = true,
+                    preserveTransportFields = true,
+                    quietLogging = true,
+                    chainSocksPort = chainSocksPort,
+                ),
+            )
+        }
+        val core = MciXrayCore(appContext)
+        val speeds = LinkedHashMap<String, Long>()
+        try {
+            core.startBatch(routes, prepared.first().second.first)
+            for ((i, entry) in prepared.withIndex()) {
+                coroutineContext.ensureActive()
+                val kbps = runCatching { download(ports[i]) }.getOrNull()
+                onResult(entry.first, kbps)
+                log(
+                    "AUTO speed candidate ${i + 1}/${prepared.size}: " +
+                        "${kbps?.toString() ?: "invalid"} kbit/s (min $minKbps)",
+                )
+                if (kbps != null) {
+                    speeds[entry.first] = kbps
+                    if (stopAtPass && kbps >= minKbps) break
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log("AUTO speed ranking skipped: ${e.message}")
+        } finally {
+            runCatching { core.stop() }
+        }
+        if (speeds.isNotEmpty()) {
+            store.update(networkKey(snapshot)) { AutoRanking.withSpeed(it, speeds) }
+        }
+        return speeds
+    }
+
     /** kbit/s of a [SPEED_BYTES] HTTPS download through the SOCKS port. */
     private fun download(port: Int): Long? {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
@@ -689,8 +769,9 @@ class AutoConfigBootstrapper(context: Context) {
         const val PAGE_TIMEOUT_MS = 2_000
         const val SPEED_INTERVAL_MS = 6L * 60 * 60 * 1000
         const val SPEED_CONFIGS = 3
-        const val SPEED_BYTES = 262_144L
-        const val SPEED_TIMEOUT_MS = 12_000
+        const val MAX_SPEED_CANDIDATES = 10
+        const val SPEED_BYTES = 2_097_152L
+        const val SPEED_TIMEOUT_MS = 20_000
         private const val SPEED_HOST = "speed.cloudflare.com"
         /** Set to "debug" to see each batch outbound error in logcat. */
         const val BATCH_LOG_LEVEL = "warning"

@@ -110,6 +110,9 @@ class YosraVpnService : VpnService() {
     private val autoBootstrapper by lazy { AutoConfigBootstrapper(applicationContext) }
     /** The Patterniha link Auto is connected with, so a health failure can be charged to it. */
     @Volatile private var activeAutoUri: String? = null
+    /** Fast-ranking switch target: tried first on the next Auto connect, once. */
+    @Volatile private var preferredAutoUri: String? = null
+    @Volatile private var fastSwitchDoneForToken: Long = -1L
     /**
      * Chained exit behind WARP (Xray Auto only): the EoW coordinator is up as
      * a WARP-only entry on PowCoreConfig.CHAIN_SOCKS_PORT and Xray proxy
@@ -1063,7 +1066,48 @@ class YosraVpnService : VpnService() {
             }
             try {
                 runCatching {
-                    autoBootstrapper.measureSpeeds(snapshot, settings, systemDns, ::wanted, chainSocksPort)
+                    val powSettings = powEngineStore.snapshot()
+                    val mode = powSettings.gatewaySpeedRankingMode
+                    if (mode != com.yosra.vpn.engine.pow.PowEngineSettings.GATEWAY_SPEED_OFF) {
+                        val current = activeAutoUri
+                        val candidates = (listOfNotNull(current) +
+                            autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri))
+                            .distinct()
+                        val speeds = autoBootstrapper.measureCandidates(
+                            candidates, snapshot, settings, systemDns, chainSocksPort,
+                            minKbps = powSettings.gatewaySpeedMinKbps,
+                            stopAtPass = false,
+                        )
+                        // Fast: switch at most once, same margins as EoW —
+                        // candidate must pass the minimum; if current is
+                        // healthy it must be at least 25% faster.
+                        if (mode == com.yosra.vpn.engine.pow.PowEngineSettings.GATEWAY_SPEED_FAST &&
+                            current != null && fastSwitchDoneForToken != token
+                        ) {
+                            val currentKbps = speeds[current] ?: 0L
+                            val best = speeds.entries
+                                .filter { it.key != current && it.value >= powSettings.gatewaySpeedMinKbps }
+                                .maxByOrNull { it.value }
+                            val shouldSwitch = best != null &&
+                                (currentKbps < powSettings.gatewaySpeedMinKbps ||
+                                    best.value >= currentKbps * 5 / 4)
+                            if (shouldSwitch && best != null && wanted()) {
+                                fastSwitchDoneForToken = token
+                                preferredAutoUri = best.key
+                                AppLogRepository.info(
+                                    LogSource.ADAPTIVE,
+                                    "AUTO fast ranking switch: current $currentKbps " +
+                                        "kbit/s, candidate ${best.value} kbit/s",
+                                )
+                                com.yosra.vpn.auto.XrayLiveFlow.branch(
+                                    "رتبه‌بندی سریع",
+                                    "کانفیگ سریع‌تر پیدا شد: ${best.value} kbit/s",
+                                    "تعویض یک‌باره",
+                                )
+                                scheduleRuntimeRecovery(token, "fast ranking switch to faster Xray config", penalizeCandidate = false)
+                            }
+                        }
+                    }
                     // Gradual background country scan fills the verified-country catalog.
                     autoBootstrapper.scanCountries(snapshot, settings, systemDns, ::wanted, chainSocksPort)
                 }
@@ -1185,6 +1229,47 @@ class YosraVpnService : VpnService() {
             return false
         }
 
+        // Xray speed ranking, same settings as EoW (Heydar 25 Dec):
+        // Best measures distinct candidates (TLS+data, then
+        // speed.cloudflare.com) until one passes the minimum and
+        // connects only with a passing candidate; Fast connects
+        // first and searches in background; Off never measures.
+        val powSettings = powEngineStore.snapshot()
+        val rankingMode = powSettings.gatewaySpeedRankingMode
+        val minKbps = powSettings.gatewaySpeedMinKbps
+        suspend fun bestGate(uris: List<String>): List<String> {
+            if (rankingMode != com.yosra.vpn.engine.pow.PowEngineSettings.GATEWAY_SPEED_BEST) {
+                return uris
+            }
+            com.yosra.vpn.auto.XrayLiveFlow.start(
+                com.yosra.vpn.auto.XrayFlowStageId.SPEED_RANK,
+                "بهترین سرعت: سنجش کانفیگ‌ها تا رسیدن به حداقل $minKbps kbit/s",
+            )
+            val speeds = autoBootstrapper.measureCandidates(
+                uris, snapshot, settings, systemDns, chainSocksPortOrNull(),
+                minKbps = minKbps, stopAtPass = true,
+            ) { _, kbps ->
+                com.yosra.vpn.auto.XrayLiveFlow.start(
+                    com.yosra.vpn.auto.XrayFlowStageId.SPEED_RANK,
+                    if (kbps == null) {
+                        "سنجش سرعت نامعتبر؛ کانفیگ بعدی"
+                    } else {
+                        "سرعت اندازه‌گیری‌شده: $kbps kbit/s (حداقل $minKbps)"
+                    },
+                )
+            }
+            val passing = uris.filter { (speeds[it] ?: 0L) >= minKbps }
+            com.yosra.vpn.auto.XrayLiveFlow.done(
+                com.yosra.vpn.auto.XrayFlowStageId.SPEED_RANK,
+                if (passing.isEmpty()) {
+                    "هیچ کانفیگی به حداقل سرعت نرسید"
+                } else {
+                    "کانفیگ با سرعت کافی پیدا شد: ${speeds[passing.first()]} kbit/s"
+                },
+            )
+            return passing
+        }
+
         val selectedCountry = autoBootstrapper.store.selectedCountry()
         // Cached fast path: only configs whose real exit country was already
         // verified through themselves. Label-only configs go through the
@@ -1205,7 +1290,10 @@ class YosraVpnService : VpnService() {
                 "کشور انتخابی $selectedCountry · ${countryUris?.size ?: 0} کانفیگ با کشور تأییدشده",
             )
         }
-        val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri)
+        val preferred = preferredAutoUri.also { preferredAutoUri = null }
+        val cached = (listOfNotNull(preferred) +
+            autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri))
+            .distinct()
             .filter { it != failedUri && (countryUris == null || it in countryUris) }
         if (cached.isNotEmpty()) {
             AppLogRepository.info(LogSource.ADAPTIVE, "AUTO using ${cached.size} cached configs for this network")
@@ -1215,7 +1303,7 @@ class YosraVpnService : VpnService() {
             com.yosra.vpn.auto.XrayLiveFlow.AUTO_STAGES.forEach {
                 com.yosra.vpn.auto.XrayLiveFlow.skip(it, "از رتبه‌بندی ذخیره‌شده‌ی این شبکه (${cached.size})")
             }
-            if (tryEntries(cached.take(AUTO_FAILOVER_TRIES))) return
+            if (tryEntries(bestGate(cached).take(AUTO_FAILOVER_TRIES))) return
             AppLogRepository.warning(LogSource.ADAPTIVE, "AUTO cached configs failed; re-bootstrapping")
             AutoBootstrapStore.begin()
             com.yosra.vpn.auto.XrayLiveFlow.branch("کانفیگ‌های ذخیره‌شده", "هیچ‌کدام وصل نشد", "جستجوی تازه")
@@ -1225,7 +1313,7 @@ class YosraVpnService : VpnService() {
         val ranked = autoBootstrapper.bootstrap(snapshot, settings, systemDns, chainSocksPortOrNull())
             .map(AutoRankedEntry::uri)
             .filter { it != failedUri }
-        if (ranked.isNotEmpty() && tryEntries(ranked.take(AUTO_FAILOVER_TRIES))) return
+        if (ranked.isNotEmpty() && tryEntries(bestGate(ranked).take(AUTO_FAILOVER_TRIES))) return
         if (AutoBootstrapStore.snapshot.value.error.isBlank()) {
             AutoBootstrapStore.fail("Connecting to the tested configs failed; retry or add your own config")
         }
