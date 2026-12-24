@@ -301,7 +301,7 @@ class OfficialAetherCore(
         handshakeViaUrl: String? = null,
         balancedPoolScan: Boolean = false,
     ): Ready = lifecycle.withLock {
-        withContext(Dispatchers.IO) {
+        withContext<Ready>(Dispatchers.IO) {
             val startedAtMs = SystemClock.elapsedRealtime()
             val validated = settings.validated()
             availabilityError()?.let { reason ->
