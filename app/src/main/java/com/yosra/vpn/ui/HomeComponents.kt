@@ -1727,7 +1727,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                     .substringBefore(" (").trim(),
             )
             text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
-                "Balanced pool scan: stopping after 6 accepted or 30s",
+                "Balanced pool scan: stopping after 10 accepted or 45s",
             )
             text.startsWith("Balanced pool scan stopped") -> PowStepCopy(
                 "Balanced pool scan stopped",
@@ -1991,7 +1991,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 .substringBefore(" (").trim(),
         )
         text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
-            "اسکن متعادل با مخزن بزرگ‌تر: توقف بعد از ۶ قبول‌شده یا ۳۰ ثانیه",
+            "اسکن متعادل با مخزن بزرگ‌تر: توقف بعد از ۱۰ قبول‌شده یا ۴۵ ثانیه",
         )
         text.startsWith("Balanced pool scan stopped") -> PowStepCopy(
             "اسکن متعادل متوقف شد",

@@ -974,7 +974,7 @@ class PowConnectionCoordinator(
      *   TLS + speed gate below is the real verification), and
      *   balanced always runs the app-layer pool scan (every
      *   ranking mode, Heydar): a thorough core scan stopped at
-     *   6 accepted gateways or ~30s, because the core's own
+     *   10 accepted gateways or ~45s, because the core's own
      *   balanced caps H3 at 2 accepted. Every
      *   gateway that one scan accepted forms the candidate pool
      *   (selected first, then best probe RTT). Speed is measured
@@ -1990,7 +1990,7 @@ class PowConnectionCoordinator(
      * (no pre-connect speed check); now measure the current gateway
      * and search for a clearly faster carrier in the background.
      * Candidates come from a balanced-style pool scan (stopped at
-     * 6 accepted or ~30s) and are pinned/measured one by one on a
+     * 10 accepted or ~45s) and are pinned/measured one by one on a
      * second core instance with its own identity, so the
      * live connection keeps running untouched during the search.
      * At most [FAST_RANK_MAX_CANDIDATES] candidates are measured and
@@ -2139,7 +2139,7 @@ class PowConnectionCoordinator(
                 }
                 poolScans++
                 // Balanced-style pool scan on the candidate core:
-                // thorough core scan stopped at 6 accepted or ~30s,
+                // thorough core scan stopped at 10 accepted or ~45s,
                 // never the full ~50s thorough walk per candidate.
                 // Carrier pinned to the one carrying the live leg
                 // (manual pin/gool kept exactly by the plan).
@@ -3537,15 +3537,15 @@ class PowConnectionCoordinator(
         // its one scan uses the chosen mode's own budget.
         private const val GATEWAY_SPEED_MEASURE_TRIES = 3
         private const val GATEWAY_SPEED_PIN_BUDGET_MS = 30_000L
-        // Balanced pool scan budget: the scan stops at 6 accepted
-        // or ~30s with a non-empty pool; this caps the empty-pool
+        // Balanced pool scan budget: the scan stops at 10 accepted
+        // or ~45s with a non-empty pool; this caps the empty-pool
         // case so it cannot hang like a full thorough scan.
         private const val BALANCED_POOL_SCAN_BUDGET_MS = 120_000L
         // Turbo Best-speed rescans: bounded cycles so repeated
         // rejected gateways cannot loop forever.
         private const val MAX_TURBO_RESCAN_CYCLES = 5
         // Fast mode: background candidate search on a second core.
-        // Balanced-style pool scan (stops at 6 accepted or ~30s);
+        // Balanced-style pool scan (stops at 10 accepted or ~45s);
         // this budget only caps the empty-pool/provisioning case.
         // At most this many measured candidates and at most one
         // switch per session.

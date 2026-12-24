@@ -314,7 +314,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
         PowMenuChoice(
             PowCoreConfig.SCAN_BALANCED,
             homeText("Balanced", "متعادل"),
-            homeText("Bigger pool in every ranking mode: scan stops after 6 accepted or 30s.", "در همهٔ حالت‌های رتبه‌بندی مخزن بزرگ‌تر: اسکن بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود."), icon = Icons.Outlined.Speed,
+            homeText("Bigger pool in every ranking mode: scan stops after 10 accepted or 45s.", "در همهٔ حالت‌های رتبه‌بندی مخزن بزرگ‌تر: اسکن بعد از ۱۰ قبول‌شده یا ۴۵ ثانیه متوقف می‌شود."), icon = Icons.Outlined.Speed,
         ),
         PowMenuChoice(
             PowCoreConfig.SCAN_THOROUGH,
@@ -622,8 +622,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_FAST,
                             homeText("Fast", "سریع"),
                             homeText(
-                                "Default ranking. Connects right away after TLS verification, without a speed check. Then, in the background, it measures the current gateway and searches (balanced pool scan stopping at 6 accepted or 30s, at most 3 candidates measured, live gateway excluded) for a clearly faster carrier and switches once; it stops itself if the live tunnel struggles. The search shares your connection; the switch briefly reconnects. Not with the handshake helper.",
-                                "رتبه‌بندی پیش‌فرض. بعد از تأیید هندشیک TLS، بدون سنجش سرعت فوراً وصل می‌شود. بعد در پس‌زمینه سرعت گیت‌وی فعلی را می‌سنجد و دنبال حامل سریع‌تر می‌گردد (اسکن متعادل با توقف بعد از ۶ قبول‌شده یا ۳۰ ثانیه، حداکثر ۳ کاندیدا، بدون گیت‌وی فعلی) و یک بار سویچ می‌کند؛ اگر تونل زنده به مشکل بخورد جستجو خودش متوقف می‌شود. جستجو از همان اتصال استفاده می‌کند و سویچ یک اتصال کوتاه دوباره دارد. با خروجی هندشیک کار نمی‌کند.",
+                                "Default ranking. Connects right away after TLS verification, without a speed check. Then, in the background, it measures the current gateway and searches (balanced pool scan stopping at 10 accepted or 45s, at most 3 candidates measured, live gateway excluded) for a clearly faster carrier and switches once; it stops itself if the live tunnel struggles. The search shares your connection; the switch briefly reconnects. Not with the handshake helper.",
+                                "رتبه‌بندی پیش‌فرض. بعد از تأیید هندشیک TLS، بدون سنجش سرعت فوراً وصل می‌شود. بعد در پس‌زمینه سرعت گیت‌وی فعلی را می‌سنجد و دنبال حامل سریع‌تر می‌گردد (اسکن متعادل با توقف بعد از ۱۰ قبول‌شده یا ۴۵ ثانیه، حداکثر ۳ کاندیدا، بدون گیت‌وی فعلی) و یک بار سویچ می‌کند؛ اگر تونل زنده به مشکل بخورد جستجو خودش متوقف می‌شود. جستجو از همان اتصال استفاده می‌کند و سویچ یک اتصال کوتاه دوباره دارد. با خروجی هندشیک کار نمی‌کند.",
                             ),
                             icon = Icons.Outlined.Bolt,
                         ),
@@ -631,8 +631,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_BEST,
                             homeText("Best speed", "بهترین سرعت"),
                             homeText(
-                                "Scans once in your chosen search mode (turbo by default; balanced builds a bigger pool, stopping after 6 accepted or 30s; thorough checks all), then TLS handshake verified and speed checked before connecting, only on that scan's accepted gateways (at most 3, best first; any previously rejected gateway a later scan returns is checked again from scratch, it may answer now). Test download up to 8 MB per check.",
-                                "یک بار با حالت جستجوی انتخابی خودت اسکن می‌کند (پیش‌فرض سریع؛ متعادل مخزن بزرگ‌تر می‌سازد و بعد از ۶ قبول‌شده یا ۳۰ ثانیه متوقف می‌شود؛ دقیق همه را می‌گردد)، بعد تأیید هندشیک TLS و سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ سرعت فقط روی قبول‌شده‌های همان اسکن سنجیده می‌شود (حداکثر ۳ تا، بهترین اول؛ هر گیت‌وی قبلاً ردشده‌ای که اسکن بعدی برگرداند، از اول دوباره بررسی می‌شود، شاید این بار جواب بدهد). هر سنجش تا 8 MB دانلود آزمایشی.",
+                                "Scans once in your chosen search mode (turbo by default; balanced builds a bigger pool, stopping after 10 accepted or 45s; thorough checks all), then TLS handshake verified and speed checked before connecting, only on that scan's accepted gateways (at most 3, best first; any previously rejected gateway a later scan returns is checked again from scratch, it may answer now). Test download up to 8 MB per check.",
+                                "یک بار با حالت جستجوی انتخابی خودت اسکن می‌کند (پیش‌فرض سریع؛ متعادل مخزن بزرگ‌تر می‌سازد و بعد از ۱۰ قبول‌شده یا ۴۵ ثانیه متوقف می‌شود؛ دقیق همه را می‌گردد)، بعد تأیید هندشیک TLS و سنجش سرعت و رد شدن از حداقل، تازه بعد اتصال و سایفون؛ سرعت فقط روی قبول‌شده‌های همان اسکن سنجیده می‌شود (حداکثر ۳ تا، بهترین اول؛ هر گیت‌وی قبلاً ردشده‌ای که اسکن بعدی برگرداند، از اول دوباره بررسی می‌شود، شاید این بار جواب بدهد). هر سنجش تا 8 MB دانلود آزمایشی.",
                             ),
                             icon = Icons.Outlined.NetworkCheck,
                         ),

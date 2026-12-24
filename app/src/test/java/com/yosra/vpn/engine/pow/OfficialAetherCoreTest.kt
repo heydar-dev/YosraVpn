@@ -185,8 +185,8 @@ class OfficialAetherCoreTest {
             balancedPoolScan = true,
         )
         assertEquals("thorough", valueAfter(poolArgv, "--scan"))
-        assertEquals(6, OfficialAetherCore.BALANCED_POOL_TARGET)
-        assertEquals(30_000L, OfficialAetherCore.BALANCED_POOL_SCAN_MS)
+        assertEquals(10, OfficialAetherCore.BALANCED_POOL_TARGET)
+        assertEquals(45_000L, OfficialAetherCore.BALANCED_POOL_SCAN_MS)
         // Each cached gateway gets a fair 6s window, bounded by a
         // 12s total for the ring, then a fresh scan; an answered
         // cached gateway cancels the budget. Data proof is capped
@@ -428,6 +428,26 @@ class OfficialAetherCoreTest {
         assertEquals("162.159.199.2:4443", valueAfter(pinned, "--peer"))
         assertFalse("--quick-reconnect" in pinned)
         assertFalse("--no-quick-reconnect" in pinned)
+        // IPv6 pool candidate as the core log prints it must reach
+        // --peer bracketed, or the core exits "bad peer address".
+        val pinnedV6 = argv(
+            quickReconnect = false,
+            peerGateway = "2606:4700:103::a29f:c0c2:443",
+        )
+        assertEquals(
+            "[2606:4700:103::a29f:c0c2]:443",
+            valueAfter(pinnedV6, "--peer"),
+        )
+        assertEquals(
+            "[2606:4700:103::a29f:c0c2]:443",
+            OfficialAetherCore.formatPeerGateway(
+                "[2606:4700:103::a29f:c0c2]:443",
+            ),
+        )
+        assertEquals(
+            "162.159.199.2:4443",
+            OfficialAetherCore.formatPeerGateway("162.159.199.2:4443"),
+        )
     }
 
     @Test

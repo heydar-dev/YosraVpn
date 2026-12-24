@@ -252,7 +252,7 @@ class OfficialAetherCore(
          * pool member, not a connected gateway.
          */
         val poolOnly: Boolean = false,
-        /** Why the balanced pool scan stopped, e.g. "6 accepted". */
+        /** Why the balanced pool scan stopped, e.g. "10 accepted". */
         val poolStopReason: String = "",
         /** Cached gateways reported dead during this attempt. */
         val rejectedGateways: List<String> = emptyList(),
@@ -1080,9 +1080,9 @@ class OfficialAetherCore(
         const val GOOL_CONFIG_FILE = "aether-masque-gool.toml"
         const val OWNER_ENV = "YOSRA_AETHER_OWNER"
         /** Balanced pool scan: stop at this many accepted. */
-        const val BALANCED_POOL_TARGET = 6
+        const val BALANCED_POOL_TARGET = 10
         /** Balanced pool scan window before stopping with the pool so far. */
-        const val BALANCED_POOL_SCAN_MS = 30_000L
+        const val BALANCED_POOL_SCAN_MS = 45_000L
         const val READY_POLL_MS = 500L
         const val PROBE_TIMEOUT_MS = 1_000L
         const val DATA_PROBE_TIMEOUT_MS = 2_500L
@@ -1211,8 +1211,8 @@ class OfficialAetherCore(
          * is the app layer's job in every mode: TLS handshake with
          * real data before connecting, plus the measured speed
          * gate in Best speed. Balanced runs the app-layer pool
-         * scan (a thorough core scan stopped at 6 accepted or
-         * ~30s, because the core's own balanced caps H3 at 2
+         * scan (a thorough core scan stopped at 10 accepted or
+         * ~45s, because the core's own balanced caps H3 at 2
          * healthy gateways); thorough walks all candidates. The
          * Fast background search sets thorough itself.
          */
@@ -1285,6 +1285,27 @@ class OfficialAetherCore(
             } else {
                 chosen
             }
+        }
+
+        /**
+         * `--peer` value for a pinned gateway. The core parses a
+         * socket address, so an IPv6 gateway must be bracketed:
+         * the scan pool carries it unbracketed exactly as the core
+         * log prints it (2606:...:443), and passing that through
+         * made the core exit with "bad peer address" for every
+         * IPv6 pool candidate (24 Dec log). IPv4 stays as-is and
+         * an already-bracketed value is untouched. Internal
+         * identity keys keep the core's own unbracketed form.
+         */
+        fun formatPeerGateway(gateway: String): String {
+            val value = gateway.trim()
+            if (value.startsWith("[")) return value
+            val lastColon = value.lastIndexOf(':')
+            if (lastColon <= 0) return value
+            val host = value.substring(0, lastColon)
+            val port = value.substring(lastColon + 1)
+            if (':' !in host || port.toIntOrNull() == null) return value
+            return "[$host]:$port"
         }
 
         /**
@@ -1381,7 +1402,7 @@ class OfficialAetherCore(
                     // Pin one known gateway: the core skips scan/probe and
                     // retries this peer only, so no quick-reconnect flag.
                     add("--peer")
-                    add(peerGateway)
+                    add(formatPeerGateway(peerGateway))
                 } else if (quickReconnect) {
                     // Saved/last healthy gateway first, then scan continues.
                     add("--quick-reconnect")
