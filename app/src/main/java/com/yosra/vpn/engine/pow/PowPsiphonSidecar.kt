@@ -5,6 +5,7 @@ import com.yosra.vpn.logging.AppLogRepository
 import com.yosra.vpn.logging.LogSource
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +44,9 @@ internal class PowPsiphonSidecar(
     @Volatile private var baseConfig = ""
     @Volatile private var retryJob: Job? = null
     @Volatile private var listenPort = 0
+    /** Fast-switch preparation: tunnel 2 must not take sticky traffic. */
+    @Volatile private var switchPrepare = false
+    @Volatile private var connectedSignal: CompletableDeferred<Boolean>? = null
 
     /** Starts tunnel 2 from tunnel 1's winning config, or restarts it when the route changed. */
     fun ensure(primaryConfig: String, direct: Boolean) {
@@ -58,6 +62,34 @@ internal class PowPsiphonSidecar(
             }
         }
     }
+
+    /**
+     * Fast-switch make-before-break: start tunnel 2 through the
+     * candidate core upstream and wait until it is connected.
+     * Sticky routing stays off; the coordinator repoints the relay
+     * only after data verification. Returns false on timeout.
+     */
+    suspend fun prepareSwitch(primaryConfig: String, upstreamSocksPort: Int): Boolean {
+        val signal = CompletableDeferred<Boolean>()
+        lock.withLock {
+            if (client != null) stopLocked("switch prepare")
+            switchPrepare = true
+            connectedSignal = signal
+            baseConfig = runCatching {
+                JSONObject(primaryConfig)
+                    .put("UpstreamProxyURL", "socks5://127.0.0.1:$upstreamSocksPort")
+                    .toString()
+            }.getOrDefault(primaryConfig)
+            routeKey = "switch|$upstreamSocksPort"
+            failures.set(0)
+            startLocked()
+        }
+        val ok = withTimeoutOrNull(SWITCH_PREPARE_TIMEOUT_MS) { signal.await() } ?: false
+        if (!ok) stop()
+        return ok
+    }
+
+    fun isSwitchPrepared(): Boolean = switchPrepare && client != null
 
     suspend fun stop() {
         retryJob?.cancel()
@@ -109,6 +141,8 @@ internal class PowPsiphonSidecar(
     }
 
     private suspend fun stopLocked(reason: String) {
+        switchPrepare = false
+        connectedSignal = null
         generation.incrementAndGet()
         PowSocksConnectOnly.setSecondaryPort(0)
         PowStickyRoute.reset()
@@ -168,13 +202,20 @@ internal class PowPsiphonSidecar(
 
         override fun onConnecting() {
             if (!current()) return
-            // Lost its server and is reconnecting: its services move to tunnel 1.
-            PowSocksConnectOnly.setSecondaryPort(0)
+            if (!switchPrepare) PowSocksConnectOnly.setSecondaryPort(0)
         }
 
         override fun onConnected() {
             if (!current()) return
             failures.set(0)
+            connectedSignal?.complete(true)
+            if (switchPrepare) {
+                AppLogRepository.success(
+                    LogSource.POW,
+                    "Psiphon switch tunnel connected through candidate core",
+                )
+                return
+            }
             val port = listenPort.takeIf { it > 0 } ?: PowCoreConfig.SIDECAR_SOCKS_PORT
             PowSocksConnectOnly.setSecondaryPort(port)
             AppLogRepository.success(
@@ -229,5 +270,6 @@ internal class PowPsiphonSidecar(
         private const val MAX_RETRIES = 3
         private const val RETRY_BASE_MS = 20_000L
         private const val FORCE_STOP_MS = 3_000L
+        private const val SWITCH_PREPARE_TIMEOUT_MS = 60_000L
     }
 }

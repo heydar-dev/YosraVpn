@@ -159,6 +159,7 @@ class PowConnectionCoordinator(
     @Volatile private var museAcceptedExitIp = ""
     @Volatile private var museAcceptedExitCountry = ""
     @Volatile private var xrayExitActive = false
+    @Volatile private var fastSwitchExitActive = false
     @Volatile private var xrayExitCountry = ""
     private val museXrayExit by lazy { PowMuseXrayExit(appContext) }
     /** User picked 'Psiphon only': no EoW core/WARP leg at all, for connect and every retune. */
@@ -222,7 +223,8 @@ class PowConnectionCoordinator(
         !stopRequested.get() &&
             innerReady &&
             (warpOnly || psiphonTunnelCount.get() > 0 ||
-                (xrayExitActive && museXrayExit.isRunning())) &&
+                (xrayExitActive && museXrayExit.isRunning()) ||
+                (fastSwitchExitActive && sidecar.isSwitchPrepared())) &&
             (proxyMode || PowTun2Socks.isRunning) &&
             (directPsiphon || (aetherCore.isRunning() && aetherCore.isReady()))
 
@@ -2410,11 +2412,9 @@ class PowConnectionCoordinator(
                         PowStatusStore.scan("Scan $gateway accepted", "accepted")
                         if (fastRankSwitches.get() >= FAST_RANK_MAX_SWITCHES) return
                         if (liveTrouble()) return
-                        // Clearly faster, really measured: one
-                        // controlled switch. Stop the candidate core
-                        // first so the main leg can pin the same
-                        // gateway on its own port.
-                        runCatching { candidateCore?.stop() }
+                        // Clearly faster, really measured. Keep the
+                        // candidate core alive: dual-tunnel switch
+                        // prepares a second Psiphon through it.
                         switchToFasterGateway(
                             session, gateway, ready.carrier, candidate.kbps,
                             previousGateway = currentGateway,
@@ -2422,8 +2422,10 @@ class PowConnectionCoordinator(
                         )
                         return
                     } finally {
-                        withContext(NonCancellable) {
-                            runCatching { candidateCore?.stop() }
+                        if (!fastSwitchExitActive) {
+                            withContext(NonCancellable) {
+                                runCatching { candidateCore?.stop() }
+                            }
                         }
                     }
                 }
@@ -2452,6 +2454,110 @@ class PowConnectionCoordinator(
      * If the pin fails, a normal Fast rebuild restores the
      * connection instead of leaving it down.
      */
+    /**
+     * Dual-tunnel Fast switch (Heydar 25 Dec): candidate core
+     * (1825, own folder/identity, pinned measured gateway) plus a
+     * second Psiphon exit through it (1823, own data/identity,
+     * same config = same strict country and method order) is fully
+     * connected and data-verified while the live tunnel keeps
+     * serving the TUN. Switch = repoint relay upstream to 1823;
+     * old tunnel stays alive for a short rollback window, then is
+     * closed. Any failure before the repoint leaves the live
+     * tunnel untouched. TUN mode only; skipped when the permanent
+     * dual-tunnel setting already owns tunnel 2.
+     */
+    private suspend fun tryDualTunnelSwitch(
+        session: Int,
+        gateway: String,
+        carrier: String,
+        kbps: Int,
+    ): Boolean {
+        if (proxyMode || warpOnly || psiphonOnly || directPsiphon ||
+            chainEntryMode || sidecarWanted() || lastPsiphonConfig.isBlank()
+        ) {
+            return false
+        }
+        PowStatusStore.note(
+            "Fast ranking: preparing a second tunnel on the faster " +
+                "carrier (${formatMbps(kbps)} MB/s); current connection stays up",
+        )
+        AppLogRepository.info(
+            LogSource.POW,
+            "Fast dual switch: candidate core 127.0.0.1:$CANDIDATE_SOCKS_PORT " +
+                "gateway=$gateway, second Psiphon SOCKS " +
+                "${PowCoreConfig.SIDECAR_SOCKS_PORT} through it",
+        )
+        val prepared = withTimeoutOrNull(FAST_RANK_SWITCH_BUDGET_MS) {
+            sidecar.prepareSwitch(lastPsiphonConfig, CANDIDATE_SOCKS_PORT)
+        } ?: false
+        if (!prepared || !fastRankSessionLive(session)) {
+            PowStatusStore.note(
+                "Fast ranking: second tunnel did not connect; staying " +
+                    "on the current connection",
+                true,
+            )
+            runCatching { sidecar.stop() }
+            return false
+        }
+        // Data verification through the candidate exit before switch.
+        val sample = PowPathProbe.measureMsLite(
+            PowCoreConfig.SIDECAR_SOCKS_PORT, timeoutMs = 8_000,
+        )
+        if (sample <= 0L || !fastRankSessionLive(session)) {
+            PowStatusStore.note(
+                "Fast ranking: second tunnel passed no data; staying " +
+                    "on the current connection",
+                true,
+            )
+            runCatching { sidecar.stop() }
+            return false
+        }
+        // Near-instant switch: repoint relay, drop old splices.
+        val previousPort = socksPort
+        socksPort = PowCoreConfig.SIDECAR_SOCKS_PORT
+        PowSocksConnectOnly.setUpstreamPort(PowCoreConfig.SIDECAR_SOCKS_PORT)
+        PowSocksConnectOnly.setSecondaryPort(0)
+        PowSocksConnectOnly.dropRelays()
+        fastSwitchExitActive = true
+        PowLiveExit.publish(PowCoreConfig.SIDECAR_SOCKS_PORT, false)
+        fastRankSwitches.incrementAndGet()
+        PowStatusStore.note(
+            "Fast ranking: switched to the faster carrier; previous " +
+                "tunnel kept briefly for rollback",
+        )
+        publishConnected()
+        // Rollback window: verify the new exit still passes data;
+        // on failure repoint to the still-alive old tunnel.
+        delay(FAST_RANK_ROLLBACK_WINDOW_MS)
+        if (stopRequested.get() || session != sessionGeneration.get()) return true
+        val verify = PowPathProbe.measureMsLite(
+            PowCoreConfig.SIDECAR_SOCKS_PORT, timeoutMs = 8_000,
+        )
+        if (verify <= 0L) {
+            socksPort = previousPort
+            PowSocksConnectOnly.setUpstreamPort(previousPort)
+            PowSocksConnectOnly.dropRelays()
+            fastSwitchExitActive = false
+            PowLiveExit.publish(previousPort, false)
+            PowStatusStore.note(
+                "Fast ranking: new tunnel failed verification; rolled " +
+                    "back to the previous tunnel",
+                true,
+            )
+            runCatching { sidecar.stop() }
+            runCatching { candidateCore?.stop() }
+            publishConnected()
+            return true
+        }
+        // Verified: close the old tunnel (main Psiphon + main core).
+        // Candidate core + tunnel 2 are the session exit now; any
+        // later retune/stop tears them down and rebuilds normally.
+        discardPsiphonClient()
+        runCatching { stopOuterLeg(waitForExit = false) }
+        PowStatusStore.note("Fast ranking: faster tunnel verified; old tunnel closed")
+        return true
+    }
+
     private suspend fun switchToFasterGateway(
         session: Int,
         gateway: String,
@@ -2461,6 +2567,8 @@ class PowConnectionCoordinator(
         previousCarrier: String,
     ) {
         if (!fastRankSessionLive(session) || retuning.get()) return
+        if (tryDualTunnelSwitch(session, gateway, carrier, kbps)) return
+        runCatching { candidateCore?.stop() }
         // Make-before-break limit (audited 25 Dec): the candidate
         // gateway was already verified on the second core (TLS +
         // measured speed) before anything live is dropped, but the
@@ -3226,6 +3334,7 @@ class PowConnectionCoordinator(
         innerCallbacksArmed.set(false)
         PowSocksConnectOnly.setFailFast(false)
         withContext(Dispatchers.IO + NonCancellable) {
+            fastSwitchExitActive = false
             stopXrayExit()
             runCatching { sidecar.stop() }
             discardPsiphonClient()
@@ -3993,6 +4102,7 @@ class PowConnectionCoordinator(
         // instead of hanging disconnected (Heydar 25 Dec).
         private const val FAST_RANK_SWITCH_BUDGET_MS = 75_000L
         private const val FAST_RANK_REBUILD_BUDGET_MS = 120_000L
+        private const val FAST_RANK_ROLLBACK_WINDOW_MS = 15_000L
     }
 }
 
