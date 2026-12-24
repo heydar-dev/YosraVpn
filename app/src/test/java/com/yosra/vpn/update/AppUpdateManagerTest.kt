@@ -10,6 +10,29 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class AppUpdateManagerTest {
+    @Test fun fixedVersionUpdateDetectedByRunNumber() {
+        assertTrue(isUpdateAvailable("2.1.5", 116, "2.1.5", 115))
+        assertFalse(isUpdateAvailable("2.1.5", 115, "2.1.5", 115))
+        assertFalse(isUpdateAvailable("2.1.5", 114, "2.1.5", 115))
+        // Unknown current run (older install): any readable run is an update.
+        assertTrue(isUpdateAvailable("2.1.5", 115, "2.1.5", 0))
+        // Unreadable candidate run with same version is not offered blindly.
+        assertFalse(isUpdateAvailable("2.1.5", null, "2.1.5", 115))
+        // A genuinely newer version always counts.
+        assertTrue(isUpdateAvailable("2.1.6", null, "2.1.5", 115))
+    }
+
+    @Test fun parsesBuildRunAndDigest() {
+        assertEquals(115, parseBuildRun("YosraVpn-2.1.5-arm64-v8a-run115-signed.apk"))
+        assertEquals(116, parseBuildRun("notes mention run 116 here"))
+        assertNull(parseBuildRun("YosraVpn-2.1.5-arm64-v8a-signed.apk"))
+        val hex = "a".repeat(64)
+        assertEquals(hex, parseAssetDigest("sha256:$hex"))
+        assertNull(parseAssetDigest("sha256:not-hex"))
+        assertNull(parseAssetDigest(null))
+        assertNull(parseAssetDigest(""))
+    }
+
     @Test fun comparesSemanticReleaseVersions() {
         assertTrue(isVersionNewer("v1.0.8", "1.0.7"))
         assertTrue(isVersionNewer("2.0", "1.99.99"))

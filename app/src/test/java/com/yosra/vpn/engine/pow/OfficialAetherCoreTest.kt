@@ -751,4 +751,38 @@ class OfficialAetherCoreTest {
         assertEquals(5, steps.size)
         assertTrue(steps.none { step -> step.any { it in '\u0600'..'\u06FF' } })
     }
+    @Test
+    fun balancedPoolCapIdleAndFamilyRules() {
+        // Overshoot cap: best 10 by RTT only.
+        val pool = (1..21).map {
+            OfficialAetherCore.ScanCandidate("162.159.198.2:$it", it * 100L)
+        }
+        assertEquals(10, OfficialAetherCore.capBalancedPool(pool).size)
+        assertEquals("162.159.198.2:10", OfficialAetherCore.capBalancedPool(pool).last().gateway)
+        // Idle stop: >=5 accepted, no new for 10s.
+        assertEquals(
+            "no new gateway for 10s, 9 accepted",
+            OfficialAetherCore.balancedPoolStopReason(9, 22_000L, 10_000L),
+        )
+        assertNull(OfficialAetherCore.balancedPoolStopReason(4, 22_000L, 20_000L))
+        assertNull(OfficialAetherCore.balancedPoolStopReason(9, 22_000L, 5_000L))
+        assertEquals(
+            "10 accepted",
+            OfficialAetherCore.balancedPoolStopReason(14, 3_000L, 0L),
+        )
+        assertEquals(
+            "45s scan window, 3 accepted",
+            OfficialAetherCore.balancedPoolStopReason(3, 45_000L, 0L),
+        )
+        // Cached family matching + IPv6 fallback decision.
+        assertEquals("v4", OfficialAetherCore.gatewayFamily("162.159.199.2:4443"))
+        assertEquals("v6", OfficialAetherCore.gatewayFamily("2606:4700:103::a29f:c0c2:443"))
+        assertEquals("v6", OfficialAetherCore.gatewayFamily("[2606:4700:103::a29f:c0c2]:443"))
+        assertFalse(OfficialAetherCore.cachedMatchesFamily("162.159.199.2:4443", "v6"))
+        assertTrue(OfficialAetherCore.cachedMatchesFamily("162.159.199.2:4443", "both"))
+        assertTrue(OfficialAetherCore.shouldFallbackToIpv4("v6", true, false))
+        assertFalse(OfficialAetherCore.shouldFallbackToIpv4("v6", false, false))
+        assertFalse(OfficialAetherCore.shouldFallbackToIpv4("v6", true, true))
+        assertFalse(OfficialAetherCore.shouldFallbackToIpv4("both", true, false))
+    }
 }

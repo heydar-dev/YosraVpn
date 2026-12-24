@@ -148,6 +148,16 @@
             </intent-filter>
         </receiver>
         -->
+        <!-- Downloaded in-app update APK, handed to the system installer. -->
+        <provider
+            android:name=".update.UpdateApkProvider"
+            android:authorities="${applicationId}.update-apks"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_apk_paths" />
+        </provider>
         <provider
             android:name=".settings.DirectDomainExportProvider"
             android:authorities="${applicationId}.direct-domain-exports"

@@ -233,8 +233,10 @@ private fun VersionAndUpdateCard(
         )
         UpdateUiState.UpToDate -> homeText("You are using the latest release", "از آخرین نسخه استفاده می‌کنی")
         is UpdateUiState.Available -> homeText(
-            "Version ${state.release.version} is ready",
-            "نسخه ${supportLtr(state.release.version)} آماده‌ست",
+            "Build ${state.release.run?.let { "run$it" } ?: state.release.version} is ready" +
+                updateSizeSuffix(state.release.sizeBytes),
+            "بیلد ${supportLtr(state.release.run?.let { "run$it" } ?: state.release.version)} آماده‌ست" +
+                updateSizeSuffixFa(state.release.sizeBytes),
         )
         is UpdateUiState.Downloading -> state.progress?.let {
             homeText("Downloading update… $it%", "در حال دانلود به‌روزرسانی… ${supportLtr("$it%")}")
@@ -266,7 +268,7 @@ private fun VersionAndUpdateCard(
             Spacer(Modifier.size(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(homeText("Current version", "نسخه فعلی"), color = YosraColors.TextSecondary, fontSize = 10.5.sp)
-                Text("v${BuildConfig.VERSION_NAME}", color = YosraColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text("v${BuildConfig.VERSION_NAME} · run${BuildConfig.BUILD_RUN}", color = YosraColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             }
             if (state == UpdateUiState.Checking) {
                 CircularProgressIndicator(modifier = Modifier.size(21.dp), color = SupportPurple, strokeWidth = 2.dp)
@@ -330,14 +332,18 @@ internal fun AppUpdateDialog(
     }
     val description = when (state) {
         is UpdateUiState.Downloading -> homeText(
-            "The APK will be saved in Downloads.",
-            "فایل نصب در پوشهٔ دانلودها ذخیره می‌شود.",
+            "Downloading from GitHub; the file is verified before install.",
+            "در حال دانلود از ${supportLtr("GitHub")}؛ فایل قبل از نصب بررسی می‌شود.",
         )
         is UpdateUiState.Ready -> localizedUpdateMessage(state.message)
         is UpdateUiState.Error -> localizedUpdateMessage(state.message)
         else -> homeText(
-            "Version ${release.version} is available. Download it securely from the official GitHub release.",
-            "نسخه ${supportLtr(release.version)} آماده‌ست. فایل از ${supportLtr("Release")} رسمی ${supportLtr("GitHub")} به‌صورت امن دانلود می‌شه.",
+            "Build ${release.run?.let { "run$it" } ?: release.version} is available" +
+                updateSizeSuffix(release.sizeBytes) +
+                ". It downloads from the official GitHub release and is verified before install.",
+            "بیلد ${supportLtr(release.run?.let { "run$it" } ?: release.version)} آماده‌ست" +
+                updateSizeSuffixFa(release.sizeBytes) +
+                ". فایل از ${supportLtr("Release")} رسمی ${supportLtr("GitHub")} دانلود و قبل از نصب بررسی می‌شود.",
         )
     }
 
@@ -394,7 +400,7 @@ internal fun AppUpdateDialog(
                     Spacer(Modifier.height(14.dp))
                     Surface(color = SupportPurple.copy(alpha = 0.10f), shape = RoundedCornerShape(12.dp)) {
                         Text(
-                            "v${BuildConfig.VERSION_NAME}  →  v${release.version}",
+                            "v${BuildConfig.VERSION_NAME} run${BuildConfig.BUILD_RUN}  →  v${release.version}" + (release.run?.let { " run$it" } ?: ""),
                             color = Color(0xFFD7CAFF),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -432,9 +438,14 @@ internal fun AppUpdateDialog(
                             Icon(Icons.Outlined.Download, null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.size(8.dp))
                             Text(
-                                when (state) {
-                                    is UpdateUiState.Ready -> homeText("Install", "نصب")
-                                    is UpdateUiState.Error -> homeText("Try again", "دوباره امتحان کن")
+                                when {
+                                    (state is UpdateUiState.Error &&
+                                        state.message.startsWith("Allow installs from this app")) ||
+                                        (state is UpdateUiState.Ready &&
+                                            state.message.startsWith("Allow installs from this app")) ->
+                                        homeText("Open permission settings", "باز کردن تنظیمات مجوز")
+                                    state is UpdateUiState.Ready -> homeText("Install", "نصب")
+                                    state is UpdateUiState.Error -> homeText("Try again", "دوباره امتحان کن")
                                     else -> homeText("Download & install", "دانلود و نصب")
                                 },
                                 fontWeight = FontWeight.SemiBold,
@@ -461,7 +472,17 @@ private fun localizedUpdateMessage(message: String): String {
         message == "Android installer opened. Confirm the update to finish." ->
             "نصب‌کننده ${supportLtr("Android")} باز شد. برای تکمیل به‌روزرسانی، نصب رو تأیید کن."
         message == "Allow installs from this app; the installer will open when you return." ->
-            "اجازه نصب از این برنامه رو فعال کن؛ وقتی برگردی نصب‌کننده باز می‌شه."
+            "برای نصب به‌روزرسانی، در تنظیمات ${supportLtr("Android")} اجازهٔ نصب از این برنامه را فعال کن؛ وقتی برگردی ادامه پیدا می‌کند."
+        message == "Install permission was not granted, so the update was not installed." ->
+            "اجازهٔ نصب داده نشد، پس به‌روزرسانی نصب نشد."
+        message == "Install permission was not granted, so the update was not downloaded." ->
+            "اجازهٔ نصب داده نشد، پس به‌روزرسانی دانلود نشد."
+        message == "Update downloaded and verified. Tap Install to continue." ->
+            "به‌روزرسانی دانلود و بررسی شد. برای ادامه «نصب» را بزنید."
+        message == "Downloaded APK checksum does not match the GitHub digest" ->
+            "فایل دانلودشده سالم نیست و با ${supportLtr("GitHub")} یکی نیست؛ نصب انجام نشد."
+        message == "Update cache unavailable" -> "فضای ذخیرهٔ به‌روزرسانی در دسترس نیست"
+        message == "The release APK does not use HTTPS" -> "لینک فایل نصب امن نیست"
         message == "Android installer is unavailable" -> "نصب‌کننده ${supportLtr("Android")} در دسترس نیست"
         message == "The APK was saved to Downloads. Tap Install to continue." ->
             "فایل نصب در پوشهٔ دانلودها ذخیره شد. برای ادامه «نصب» را بزنید."
@@ -497,3 +518,9 @@ internal fun openExternalLink(context: Context, url: String) {
 
 private const val TELEGRAM_CHANNEL_URL = "https://t.me/YosraVpn"
 private const val TELEGRAM_GROUP_URL = "https://t.me/YosraVpnGroup"
+
+private fun updateSizeSuffix(sizeBytes: Long): String =
+    if (sizeBytes > 0L) " (${sizeBytes / (1024 * 1024)} MB)" else ""
+
+private fun updateSizeSuffixFa(sizeBytes: Long): String =
+    if (sizeBytes > 0L) " (${supportLtr("${sizeBytes / (1024 * 1024)} MB")})" else ""

@@ -1700,6 +1700,12 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("IPv6 unavailable") -> PowStepCopy(
                 "IPv6 is not available on this network; scanning with IPv4",
             )
+            text.startsWith("IPv6 scan found no gateway") -> PowStepCopy(
+                "IPv6 scan found no gateway; scanning with IPv4",
+            )
+            text.startsWith("Reconnecting: scanning") -> PowStepCopy(
+                "Reconnecting: scanning for a gateway",
+            )
             text.startsWith("Bigger-pool scan") -> PowStepCopy(
                 "Bigger-pool scan: fast scan returned only rejected gateways",
             )
@@ -1996,6 +2002,7 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Balanced pool scan stopped") -> PowStepCopy(
             "اسکن متعادل متوقف شد",
             text.substringAfter(":").trim()
+                .replace("no new gateway for", "بدون گیت‌وی تازه به مدت")
                 .replace("scan window", "پنجرهٔ اسکن")
                 .replace("accepted", "قبول‌شده"),
         )
@@ -2104,6 +2111,12 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         )
         text.startsWith("IPv6 unavailable") -> PowStepCopy(
             "IPv6 روی این شبکه نیست؛ اسکن با IPv4 انجام می‌شود",
+        )
+        text.startsWith("IPv6 scan found no gateway") -> PowStepCopy(
+            "اسکن IPv6 گیت‌وی پیدا نکرد؛ اسکن با IPv4 انجام می‌شود",
+        )
+        text.startsWith("Reconnecting: scanning") -> PowStepCopy(
+            "اتصال مجدد: در حال اسکن برای پیدا کردن گیت‌وی",
         )
         text.startsWith("Bigger-pool scan") -> PowStepCopy(
             "اسکن با مخزن بزرگ‌تر: اسکن سریع فقط گیت‌وی‌های ردشده را برگرداند",

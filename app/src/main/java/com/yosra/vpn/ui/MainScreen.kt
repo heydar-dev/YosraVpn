@@ -185,6 +185,9 @@ fun MainScreen(
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
     var updateDialogVisible by remember { mutableStateOf(false) }
     var awaitingDownloadPermission by remember { mutableStateOf<AppRelease?>(null) }
+    var pendingInstallRelease by remember { mutableStateOf<AppRelease?>(null) }
+    var pendingReadyInstall by remember { mutableStateOf<UpdateUiState.Ready?>(null) }
+    var installPermissionExplained by remember { mutableStateOf(false) }
     var backPromptVisible by remember { mutableStateOf(false) }
     var backPromptConnected by remember { mutableStateOf(false) }
 
@@ -230,7 +233,7 @@ fun MainScreen(
                     UpdateUiState.Ready(
                         release,
                         apkUri,
-                        "The APK was saved to Downloads. Tap Install to continue.",
+                        "Update downloaded and verified. Tap Install to continue.",
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -240,24 +243,96 @@ fun MainScreen(
             }
         }
     }
-    val downloadPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    // All permissions the install needs are asked for up front, in order:
+    // notifications (download progress, Android 13+; optional, denial only
+    // hides the progress notification) and then the system "install unknown
+    // apps" grant for this app. Download/install only start once the install
+    // grant is in place; returning from the settings page re-checks and
+    // continues automatically.
+    val installPermissionSettings = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val ready = pendingReadyInstall
+        val release = pendingInstallRelease
+        pendingReadyInstall = null
+        pendingInstallRelease = null
+        when {
+            updateManager.canInstallPackages() -> {
+                installPermissionExplained = false
+                when {
+                    ready != null -> {
+                        updateState = ready
+                        runCatching { updateManager.openInstaller(ready.apkUri) }
+                            .onFailure {
+                                updateState = ready.copy(
+                                    message = "The installer could not open this APK. Open it from Downloads.",
+                                )
+                            }
+                    }
+                    release != null -> downloadUpdate(release)
+                }
+            }
+            ready != null -> updateState = ready.copy(
+                message = "Install permission was not granted, so the update was not installed.",
+            )
+            release != null -> updateState = UpdateUiState.Error(
+                "Install permission was not granted, so the update was not downloaded.",
+                release,
+            )
+        }
+    }
+    fun requestInstallPermission(release: AppRelease?, ready: UpdateUiState.Ready?) {
+        pendingInstallRelease = release
+        pendingReadyInstall = ready
+        updateDialogVisible = true
+        if (!installPermissionExplained) {
+            // Explain first in the app's own language; the next tap opens the
+            // Android settings page for this app's install permission.
+            installPermissionExplained = true
+            updateState = if (ready != null) {
+                ready.copy(message = "Allow installs from this app; the installer will open when you return.")
+            } else {
+                UpdateUiState.Error(
+                    "Allow installs from this app; the installer will open when you return.",
+                    release,
+                )
+            }
+        } else {
+            runCatching { installPermissionSettings.launch(updateManager.installPermissionSettingsIntent()) }
+                .onFailure {
+                    updateState = UpdateUiState.Error(
+                        "Android installer is unavailable",
+                        release ?: ready?.release,
+                    )
+                }
+        }
+    }
+    fun beginUpdateAfterPermissions(release: AppRelease) {
+        if (updateManager.canInstallPackages()) {
+            installPermissionExplained = false
+            downloadUpdate(release)
+        } else {
+            requestInstallPermission(release, null)
+        }
+    }
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
         val release = awaitingDownloadPermission
         awaitingDownloadPermission = null
-        if (release != null) {
-            if (granted) downloadUpdate(release)
-            else updateState = UpdateUiState.Error("Allow storage access to save the APK in Downloads.", release)
-        }
+        // Denied notifications never block the update; progress stays in-app.
+        if (release != null) beginUpdateAfterPermissions(release)
     }
     val beginUpdate: (AppRelease) -> Unit = { release ->
         if (awaitingDownloadPermission == null && updateState !is UpdateUiState.Downloading) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
                 awaitingDownloadPermission = release
                 updateDialogVisible = true
-                downloadPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                downloadUpdate(release)
+                beginUpdateAfterPermissions(release)
             }
         }
     }
@@ -655,10 +730,15 @@ fun MainScreen(
                     state = updateState,
                     onUpdate = beginUpdate,
                     onInstall = { ready ->
-                        runCatching { updateManager.openInstaller(ready.apkUri) }
-                            .onFailure {
-                                updateState = ready.copy(message = "The installer could not open this APK. Open it from Downloads.")
-                            }
+                        if (updateManager.canInstallPackages()) {
+                            installPermissionExplained = false
+                            runCatching { updateManager.openInstaller(ready.apkUri) }
+                                .onFailure {
+                                    updateState = ready.copy(message = "The installer could not open this APK. Open it from Downloads.")
+                                }
+                        } else {
+                            requestInstallPermission(null, ready)
+                        }
                     },
                     onDismiss = { updateDialogVisible = false },
                 )

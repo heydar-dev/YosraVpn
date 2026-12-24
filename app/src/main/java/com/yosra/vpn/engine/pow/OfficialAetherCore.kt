@@ -125,6 +125,8 @@ class OfficialAetherCore(
     @Volatile private var cachedCurrentStartedAtMs: Long = 0L
     @Volatile private var cachedAnsweringAttempt: Boolean = false
     @Volatile private var scanStartedAtMs: Long = 0L
+    @Volatile private var lastAcceptedAtMs: Long = 0L
+    @Volatile private var noUsableScanCount: Int = 0
     // Core said the host has no IPv6 route during this attempt:
     // awaitReady fails at once so start() can restart on IPv4
     // instead of riding the core's 2s rescanning loop (run-110
@@ -365,9 +367,26 @@ class OfficialAetherCore(
                     false,
                 )
             }
-            val attempts = carrierAttempts(effectiveSettings)
             var lastFailure: Failure? = null
-            var quickReconnectForAttempt = quickReconnect
+            // Cached ring family: the core verifies its remembered
+            // gateways even when they are IPv4 and this scan is
+            // IPv6-only (24 Dec log: ~10s of IPv4 cache checks on
+            // every IPv6 attempt). The app cannot see the ring, so
+            // an IPv6-only scan skips the cached phase entirely;
+            // the IPv4 fallback below re-enables it, where the
+            // remembered IPv4 gateways match the scan family.
+            var quickReconnectForAttempt = quickReconnect &&
+                !(effectiveIp == "v6" && peerGateway == null)
+            if (quickReconnect && !quickReconnectForAttempt) {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Saved gateways skipped: cached ring does not match " +
+                        "the IPv6 scan family",
+                )
+            }
+            var ipv6FallbackUsed = false
+            familyLoop@ while (true) {
+            val attempts = carrierAttempts(effectiveSettings)
             var cachedRestartUsed = false
             var ipv6RestartUsed = false
             var cachedWasTried = false
@@ -393,7 +412,7 @@ class OfficialAetherCore(
                         // no tunnel yet, the coordinator pins pool
                         // members from here. Stop the core cleanly
                         // before returning the pool.
-                        val pool = scanPoolSnapshot()
+                        val pool = capBalancedPool(scanPoolSnapshot())
                         val wasCached = cachedWasTried || cachedTryingAttempt
                         stopProcessLocked()
                         AppLogRepository.info(
@@ -524,7 +543,39 @@ class OfficialAetherCore(
                 }
                 }
             }
+            if (shouldFallbackToIpv4(
+                    ipFlag(effectiveSettings, protocol),
+                    peerGateway == null,
+                    ipv6FallbackUsed,
+                ) && !stopping.get()
+            ) {
+                // IPv6 route exists on paper but no IPv6 gateway
+                // answered on either carrier (24 Dec Wi-Fi log:
+                // H3 and H2 IPv6 scans empty, repeatedly). Fall
+                // back to an IPv4 scan in this same attempt; the
+                // stored IPv6 choice is kept for networks where
+                // IPv6 gateways answer. Cached IPv4 gateways match
+                // again, so quick-reconnect is restored.
+                ipv6FallbackUsed = true
+                effectiveSettings = effectiveSettings.copy(
+                    masqueIpVersion = "v4",
+                ).validated()
+                quickReconnectForAttempt = quickReconnect
+                cachedRestartUsed = false
+                cachedWasTried = false
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "IPv6 scan found no usable gateway; falling back " +
+                        "to IPv4 scan in this attempt (stored choice kept)",
+                )
+                onStep(
+                    "IPv6 scan found no gateway; scanning with IPv4",
+                    false,
+                )
+                continue@familyLoop
+            }
             throw lastFailure ?: Failure(FailureKind.TIMEOUT, "WARP did not come up")
+            }
         }
     }
 
@@ -596,6 +647,8 @@ class OfficialAetherCore(
         cachedCurrentStartedAtMs = 0L
         cachedAnsweringAttempt = false
         scanStartedAtMs = 0L
+        lastAcceptedAtMs = 0L
+        noUsableScanCount = 0
         noIpv6RouteSeen = false
         activeIpFamily = ipFlag(settings, protocol)
         val builder = ProcessBuilder(arguments)
@@ -665,6 +718,9 @@ class OfficialAetherCore(
         exitLocationOf(message)?.let { exitLocation = it }
         if (isErrorLine(message)) lastErrorLine = message.take(300)
         if (isNoIpv6RouteLine(message)) noIpv6RouteSeen = true
+        if ("no usable" in message.lowercase() && "gateway found" in message.lowercase()) {
+            noUsableScanCount++
+        }
         val step = stepForLogLine(message)
         if (step != null && step.text != lastStep) {
             lastStep = step.text
@@ -724,6 +780,9 @@ class OfficialAetherCore(
             ?: return
         synchronized(scanPool) {
             val known = scanPool[candidate.gateway]
+            if (known == null && candidate.gateway !in scanPool) {
+                lastAcceptedAtMs = SystemClock.elapsedRealtime()
+            }
             scanPool[candidate.gateway] = when {
                 known == null -> candidate.rttMs
                 candidate.rttMs == null -> known
@@ -869,6 +928,18 @@ class OfficialAetherCore(
                         "did not answer in ${DATA_PROOF_TIMEOUT_MS / 1000}s",
                 )
             }
+            if (activeIpFamily == "v6" && noUsableScanCount >= 2 &&
+                synchronized(scanPool) { scanPool.isEmpty() }
+            ) {
+                // Two full IPv6 scan cycles found nothing: fail
+                // this carrier now so Auto tries the other carrier
+                // and then the IPv4 fallback, instead of riding
+                // the core's rescanning loop to the budget end.
+                throw Failure(
+                    FailureKind.NO_DATA,
+                    "$attemptLabel IPv6 scan found no usable gateway",
+                )
+            }
             if (balancedPoolScan && scanStartedAttempt) {
                 // App-layer balanced: stop the thorough core scan
                 // once the pool is big enough or the scan window
@@ -878,12 +949,24 @@ class OfficialAetherCore(
                 val poolSize = synchronized(scanPool) { scanPool.size }
                 val scanElapsedMs =
                     SystemClock.elapsedRealtime() - scanStartedAtMs
-                if (poolSize >= BALANCED_POOL_TARGET) {
-                    return "$poolSize accepted"
+                val idleMs = if (lastAcceptedAtMs > 0L) {
+                    SystemClock.elapsedRealtime() - lastAcceptedAtMs
+                } else {
+                    0L
                 }
-                if (poolSize > 0 && scanElapsedMs >= BALANCED_POOL_SCAN_MS) {
-                    return "${BALANCED_POOL_SCAN_MS / 1000}s scan window, " +
-                        "$poolSize accepted"
+                balancedPoolStopReason(poolSize, scanElapsedMs, idleMs)
+                    ?.let { return it }
+                if (poolSize == 0 && scanElapsedMs >= BALANCED_POOL_EMPTY_MS) {
+                    // Empty pool: do not ride the thorough core
+                    // scan's internal rescans to a 120s budget
+                    // (recovery log: repeated 120s cycles finding
+                    // nothing). Fail this carrier so Auto falls
+                    // back and recovery cycles stay bounded.
+                    throw Failure(
+                        FailureKind.NO_DATA,
+                        "$attemptLabel balanced pool scan found no " +
+                            "gateway in ${BALANCED_POOL_EMPTY_MS / 1000}s",
+                    )
                 }
             }
             if (socksGreetingAnswers(minOf(PROBE_TIMEOUT_MS, remainingMs).toInt())) {
@@ -1083,6 +1166,69 @@ class OfficialAetherCore(
         const val BALANCED_POOL_TARGET = 10
         /** Balanced pool scan window before stopping with the pool so far. */
         const val BALANCED_POOL_SCAN_MS = 45_000L
+        /** Idle stop: enough pool and no new accepted for this long. */
+        const val BALANCED_POOL_IDLE_MIN = 5
+        const val BALANCED_POOL_IDLE_MS = 10_000L
+        /** Empty-pool cap: fail the carrier instead of scanning on. */
+        const val BALANCED_POOL_EMPTY_MS = 60_000L
+
+        /**
+         * Balanced pool stop decision (pure): target reached, scan
+         * window passed with a non-empty pool, or idle — at least
+         * [BALANCED_POOL_IDLE_MIN] accepted and no new accepted
+         * for [BALANCED_POOL_IDLE_MS] (mobile log: 9 accepted in
+         * ~12s, then the full 45s window waited out). Null keeps
+         * scanning.
+         */
+        fun balancedPoolStopReason(
+            poolSize: Int,
+            scanElapsedMs: Long,
+            idleMs: Long,
+        ): String? = when {
+            poolSize >= BALANCED_POOL_TARGET ->
+                "$BALANCED_POOL_TARGET accepted"
+            poolSize >= BALANCED_POOL_IDLE_MIN &&
+                idleMs >= BALANCED_POOL_IDLE_MS ->
+                "no new gateway for ${BALANCED_POOL_IDLE_MS / 1000}s, " +
+                    "$poolSize accepted"
+            poolSize > 0 && scanElapsedMs >= BALANCED_POOL_SCAN_MS ->
+                "${BALANCED_POOL_SCAN_MS / 1000}s scan window, " +
+                    "$poolSize accepted"
+            else -> null
+        }
+
+        /**
+         * Cap a balanced pool to the best [BALANCED_POOL_TARGET]
+         * by RTT (batch arrivals overshot to 21/12/14 accepted
+         * before the stop check ran). Input is RTT-sorted.
+         */
+        fun capBalancedPool(
+            pool: List<ScanCandidate>,
+        ): List<ScanCandidate> = pool.take(BALANCED_POOL_TARGET)
+
+        /** Address family of a gateway ip:port ("v6" contains colons in host). */
+        fun gatewayFamily(gateway: String): String {
+            val value = gateway.trim().removePrefix("[")
+            val host = value.substringBefore("]").let {
+                if (":" in it && it.count { c -> c == ':' } > 1) {
+                    it
+                } else {
+                    it.substringBeforeLast(':')
+                }
+            }
+            return if (host.count { it == ':' } >= 2) "v6" else "v4"
+        }
+
+        /** Cached gateway usable for this scan family? "both" takes either. */
+        fun cachedMatchesFamily(gateway: String, family: String): Boolean =
+            family == "both" || gatewayFamily(gateway) == family
+
+        /** IPv6 scan found nothing: one IPv4 fallback in the same attempt. */
+        fun shouldFallbackToIpv4(
+            effectiveFamily: String,
+            noPeerPin: Boolean,
+            fallbackUsed: Boolean,
+        ): Boolean = effectiveFamily == "v6" && noPeerPin && !fallbackUsed
         const val READY_POLL_MS = 500L
         const val PROBE_TIMEOUT_MS = 1_000L
         const val DATA_PROBE_TIMEOUT_MS = 2_500L

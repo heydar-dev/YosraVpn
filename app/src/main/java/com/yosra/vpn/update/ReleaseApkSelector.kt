@@ -5,6 +5,8 @@ import java.util.zip.ZipFile
 internal data class ReleaseApkAsset(
     val name: String,
     val url: String,
+    val sizeBytes: Long = 0L,
+    val sha256: String? = null,
 )
 
 internal const val APK_VARIANT_ARM64 = "arm64-v8a"
@@ -87,6 +89,7 @@ internal fun selectReleaseApk(
             if (score > 0) asset to score else null
         }.maxWithOrNull(
             compareBy<Pair<ReleaseApkAsset, Int>> { it.second }
+                .thenBy { parseBuildRun(it.first.name) ?: 0 }
                 .thenBy { it.first.name },
         )
         if (best != null) return best.first

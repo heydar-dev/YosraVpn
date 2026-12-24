@@ -1042,13 +1042,20 @@ class PowConnectionCoordinator(
                 base
             }
         }
+        // Distinct-gateway attempt cap. Best speed measures pool
+        // members until one passes or the pool is exhausted (up
+        // to the 10-gateway pool; the old cap of 3 failed with 7
+        // pool members unmeasured in the 24 Dec log). Turbo gets
+        // 6 distinct gateways within its rescan cycles. Recovery
+        // (silent) uses the same caps as a manual connect — it
+        // used to get 2 and never connect. Rechecks of previously
+        // rejected gateways do not burn this distinct budget.
         val maxAttempts = when {
-            // Off with the balanced pool may walk pool members on
-            // TLS failure; plain Off stays a single attempt.
             !ranking && !balancedPool -> 1
             !bestMode -> FAST_RANK_MAX_CANDIDATES
-            silent -> 2
-            else -> 3
+            currentSettings.scanMode == PowCoreConfig.SCAN_TURBO ->
+                BEST_TURBO_MAX_DISTINCT
+            else -> OfficialAetherCore.BALANCED_POOL_TARGET
         }
         var attemptPlan = originalPlan
         var attemptsUsed = 0
@@ -1077,6 +1084,12 @@ class PowConnectionCoordinator(
         // try. A rescan cycle returning only these (failed again)
         // escalates to the one bigger-pool scan instead of cycling.
         val recheckedGateways = mutableSetOf<String>()
+        var rechecksUsed = 0
+        // Previously rejected gateways deferred behind distinct
+        // candidates; rechecked only when no distinct candidate
+        // or scan remains (distinct-first, Heydar 24 Dec log:
+        // the same gateway burned attempt 3/3 and disconnected).
+        val deferredRechecks = ArrayDeque<BestGateway>()
         val turboScan = bestMode &&
             currentSettings.scanMode == PowCoreConfig.SCAN_TURBO
         val gateFailNote = if (bestMode) {
@@ -1087,6 +1100,13 @@ class PowConnectionCoordinator(
 
         fun poolHasNext(): Boolean =
             pool.any { it.gateway !in triedGateways } ||
+                (deferredRechecks.isNotEmpty() &&
+                    rechecksUsed < MAX_GATEWAY_RECHECKS) ||
+                pool.any {
+                    it.gateway in triedGateways &&
+                        it.gateway !in recheckedGateways &&
+                        rechecksUsed < MAX_GATEWAY_RECHECKS
+                } ||
                 ((bestMode || balancedPool) && !poolBuilt && !scanAfterCacheUsed) ||
                 (turboScan && !balancedEscalationUsed &&
                     (turboRescanCycles < MAX_TURBO_RESCAN_CYCLES ||
@@ -1100,18 +1120,19 @@ class PowConnectionCoordinator(
          * Null when the pool is exhausted or the cap is hit.
          */
         fun nextBestPlan(ready: OfficialAetherCore.Ready): OuterAttemptPlan? {
-            if (attemptsUsed >= maxAttempts) return null
-            while (pool.isNotEmpty()) {
-                val candidate = pool.removeFirst()
-                // Within one pool pass the same candidate is not
-                // measured twice back-to-back; a later scan that
-                // returns it again makes it eligible (its tried
-                // mark is cleared when that scan's pool is built).
-                if (candidate.gateway == null ||
-                    candidate.gateway in triedGateways
-                ) {
-                    continue
+            // Distinct-first: an untried pool member always goes
+            // before any previously rejected gateway. Rejected
+            // pool members stay queued as deferred rechecks.
+            val distinct = if (attemptsUsed < maxAttempts) {
+                pool.firstOrNull {
+                    it.gateway != null && it.gateway !in triedGateways
                 }
+            } else {
+                null
+            }
+            if (distinct != null) {
+                pool.remove(distinct)
+                val candidate = distinct
                 AppLogRepository.info(
                     LogSource.POW,
                     "Gateway speed gate: next candidate ${candidate.gateway} " +
@@ -1125,7 +1146,7 @@ class PowConnectionCoordinator(
                 }
                 return gatewayPinPlan(candidate)
             }
-            if ((bestMode || balancedPool) && !poolBuilt && !scanAfterCacheUsed) {
+            if (attemptsUsed < maxAttempts && (bestMode || balancedPool) && !poolBuilt && !scanAfterCacheUsed) {
                 scanAfterCacheUsed = true
                 AppLogRepository.info(
                     LogSource.POW,
@@ -1158,7 +1179,7 @@ class PowConnectionCoordinator(
                     )
                 }
             }
-            if (turboScan && !balancedEscalationUsed &&
+            if (attemptsUsed < maxAttempts && turboScan && !balancedEscalationUsed &&
                 (turboRescanNoFresh ||
                     turboRescanCycles >= MAX_TURBO_RESCAN_CYCLES)
             ) {
@@ -1191,7 +1212,7 @@ class PowConnectionCoordinator(
                     budgetMs = BALANCED_POOL_SCAN_BUDGET_MS,
                 )
             }
-            if (turboScan && !balancedEscalationUsed &&
+            if (attemptsUsed < maxAttempts && turboScan && !balancedEscalationUsed &&
                 turboRescanCycles < MAX_TURBO_RESCAN_CYCLES
             ) {
                 // Turbo exception: small pool, so scan again.
@@ -1222,6 +1243,27 @@ class PowConnectionCoordinator(
                         scanPlan.settings,
                     ),
                 )
+            }
+            // No distinct candidate and no scan left: now a
+            // previously rejected gateway may be rechecked (it
+            // may answer now), bounded and never counted against
+            // the distinct-attempt budget.
+            if (rechecksUsed < MAX_GATEWAY_RECHECKS) {
+                val deferred = deferredRechecks.removeFirstOrNull()
+                    ?: pool.firstOrNull {
+                        it.gateway != null &&
+                            it.gateway in triedGateways &&
+                            it.gateway !in recheckedGateways
+                    }?.also { pool.remove(it) }
+                if (deferred?.gateway != null) {
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Gateway gate: no distinct candidate left; " +
+                            "rechecking previously rejected " +
+                            "gateway=${deferred.gateway}",
+                    )
+                    return gatewayPinPlan(deferred)
+                }
             }
             return null
         }
@@ -1345,12 +1387,12 @@ class PowConnectionCoordinator(
                     compareBy { it.rttMs ?: Long.MAX_VALUE },
                 )
                 ordered.forEach { candidate ->
-                    // A later scan returned a previously rejected
-                    // gateway again: eligible for a fresh check.
-                    if (candidate.gateway in rejectedReasons) {
-                        triedGateways -= candidate.gateway
+                    // Distinct-first: a previously rejected pool
+                    // member keeps its tried mark and is deferred
+                    // behind untried candidates.
+                    if (pool.none { it.gateway == candidate.gateway }) {
+                        pool.addLast(BestGateway(candidate.gateway, ready.carrier, 0))
                     }
-                    pool.addLast(BestGateway(candidate.gateway, ready.carrier, 0))
                 }
                 AppLogRepository.info(
                     LogSource.POW,
@@ -1398,15 +1440,11 @@ class PowConnectionCoordinator(
                     )
                 ordered.forEach { candidate ->
                     if (candidate.gateway != ready.gateway) {
-                        // A later scan returned a previously
-                        // rejected gateway again: eligible for a
-                        // fresh check from the pool.
-                        if (candidate.gateway in rejectedReasons) {
-                            triedGateways -= candidate.gateway
+                        if (pool.none { it.gateway == candidate.gateway }) {
+                            pool.addLast(
+                                BestGateway(candidate.gateway, ready.carrier, 0),
+                            )
                         }
-                        pool.addLast(
-                            BestGateway(candidate.gateway, ready.carrier, 0),
-                        )
                     }
                 }
                 AppLogRepository.info(
@@ -1475,7 +1513,70 @@ class PowConnectionCoordinator(
                 }
                 continue
             }
-            attemptsUsed++
+            // Already rechecked once and rejected again: never
+            // measure it a third time in this try. Distinct pool
+            // members still go first; otherwise fail clearly.
+            if (bestMode && ready.gateway != null &&
+                ready.gateway in rejectedReasons &&
+                ready.gateway in recheckedGateways
+            ) {
+                if (!stopOuterLeg() || stopRequested.get()) return null
+                val distinctPlan = if (
+                    pool.any { it.gateway !in triedGateways }
+                ) {
+                    nextBestPlan(ready)
+                } else {
+                    null
+                }
+                if (distinctPlan != null) {
+                    attemptPlan = distinctPlan
+                    continue
+                }
+                outerGateFailed = true
+                if (!silent) PowStatusStore.note(gateFailNote, true)
+                return null
+            }
+            // Distinct-first deferral: a scan returned a gateway
+            // already rejected in this try while distinct
+            // candidates or scans remain. Do not burn an attempt
+            // re-measuring it now (24 Dec log: same gateway was
+            // attempt 1 and attempt 3, then disconnect); queue it
+            // as a deferred recheck and find a distinct gateway.
+            if (bestMode && ready.gateway != null &&
+                ready.gateway in rejectedReasons &&
+                ready.gateway !in recheckedGateways &&
+                attemptsUsed < maxAttempts &&
+                (pool.any { it.gateway !in triedGateways } ||
+                    (turboScan && !balancedEscalationUsed))
+            ) {
+                if (deferredRechecks.none { it.gateway == ready.gateway }) {
+                    deferredRechecks.addLast(
+                        BestGateway(ready.gateway, ready.carrier, 0),
+                    )
+                }
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Gateway gate: previously rejected " +
+                        "gateway=${ready.gateway} returned again; " +
+                        "deferred behind distinct candidates",
+                )
+                if (!stopOuterLeg() || stopRequested.get()) return null
+                val distinctPlan = nextBestPlan(ready)
+                if (distinctPlan != null) {
+                    attemptPlan = distinctPlan
+                    continue
+                }
+                // Nothing distinct after all: fall through and
+                // recheck it now.
+                deferredRechecks.removeAll { it.gateway == ready.gateway }
+            }
+            val isRecheck = ready.gateway != null &&
+                ready.gateway in rejectedReasons
+            if (isRecheck) {
+                rechecksUsed++
+            } else {
+                attemptsUsed++
+            }
             ready.gateway?.let { triedGateways += it }
             if (ready.gateway != null &&
                 ready.gateway in rejectedReasons
@@ -1491,8 +1592,9 @@ class PowConnectionCoordinator(
                     "Gateway gate: previously rejected " +
                         "gateway=${ready.gateway} (reason=$reason) " +
                         "returned by a later scan; verifying again " +
-                        "(attempt $attemptsUsed/$maxAttempts)",
-                )
+                        "(recheck $rechecksUsed/$MAX_GATEWAY_RECHECKS, " +
+                            "distinct attempts $attemptsUsed/$maxAttempts)",
+                    )
                 if (!silent) {
                     PowStatusStore.note(
                         "Previously rejected gateway rechecked " +
@@ -1531,7 +1633,7 @@ class PowConnectionCoordinator(
                     )
                 }
                 if (!stopOuterLeg() || stopRequested.get()) return null
-                if (!ranking || attemptsUsed >= maxAttempts) {
+                if (!ranking || (attemptsUsed >= maxAttempts && !poolHasNext())) {
                     outerGateFailed = ranking
                     if (!silent) {
                         PowStatusStore.note(
@@ -1598,7 +1700,11 @@ class PowConnectionCoordinator(
             val decision = PowGatewaySpeedProbe.decide(
                 result = result,
                 minKbps = currentSettings.gatewaySpeedMinKbps,
-                attemptsUsed = attemptsUsed,
+                attemptsUsed = if (poolHasNext()) {
+                    minOf(attemptsUsed, maxAttempts - 1)
+                } else {
+                    attemptsUsed
+                },
                 maxAttempts = maxAttempts,
                 poolHasNext = poolHasNext(),
             )
@@ -3466,7 +3572,19 @@ class PowConnectionCoordinator(
             } else {
                 null
             }
-            val outer = raiseOuterLeg(silent = true, plan = effectivePlan)
+            // Recovery shows the same live steps and uses the
+            // same scan mode, ranking, pool and distinct-first
+            // gate as a manual connect. It used to run silent
+            // with a 2-attempt cap and 120s thorough cycles, and
+            // never reconnected (Heydar, 24 Dec).
+            AppLogRepository.info(
+                LogSource.POW,
+                "Reconnect: scan=${currentSettings.scanMode} " +
+                    "ranking=${currentSettings.gatewaySpeedRankingMode} " +
+                    "carrier=${currentSettings.carrierChoice}",
+            )
+            PowStatusStore.note("Reconnecting: scanning for a gateway")
+            val outer = raiseOuterLeg(silent = false, plan = effectivePlan)
             if (outer == null) {
                 AppLogRepository.warning(LogSource.POW, "Could not raise a fresh WARP hop")
                 return false
@@ -3540,10 +3658,14 @@ class PowConnectionCoordinator(
         // Balanced pool scan budget: the scan stops at 10 accepted
         // or ~45s with a non-empty pool; this caps the empty-pool
         // case so it cannot hang like a full thorough scan.
-        private const val BALANCED_POOL_SCAN_BUDGET_MS = 120_000L
+        private const val BALANCED_POOL_SCAN_BUDGET_MS = 75_000L
         // Turbo Best-speed rescans: bounded cycles so repeated
         // rejected gateways cannot loop forever.
         private const val MAX_TURBO_RESCAN_CYCLES = 5
+        // Best-speed turbo: distinct gateways tried before giving
+        // up (rechecks of rejected gateways are separate, below).
+        private const val BEST_TURBO_MAX_DISTINCT = 6
+        private const val MAX_GATEWAY_RECHECKS = 3
         // Fast mode: background candidate search on a second core.
         // Balanced-style pool scan (stops at 10 accepted or ~45s);
         // this budget only caps the empty-pool/provisioning case.
