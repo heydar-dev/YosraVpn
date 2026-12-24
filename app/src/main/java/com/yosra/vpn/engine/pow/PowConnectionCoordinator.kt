@@ -1635,7 +1635,7 @@ class PowConnectionCoordinator(
                 }
                 if (!silent) {
                     PowStatusStore.note(
-                        "Carrier TLS handshake failed ${ready.gateway.orEmpty()}; " +
+                        "Gateway rejected (TLS/zero data) ${ready.gateway.orEmpty()}; " +
                             if (bestMode && turboScan) {
                                 "scanning again (turbo)"
                             } else if (bestMode || balancedPool) {

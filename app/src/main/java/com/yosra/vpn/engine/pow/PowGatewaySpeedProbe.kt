@@ -147,11 +147,20 @@ internal object PowGatewaySpeedProbe {
      */
     suspend fun verifyTls(port: Int): String = withContext(Dispatchers.IO) {
         runCatching {
+            // Real data proof, not headers alone (Heydar 25 Dec):
+            // a zero-speed gateway answered TLS/200 headers, Fast
+            // committed it, and Psiphon burned every method on a
+            // dead carrier. Require actual body bytes, no stall.
             val result = measureOnce(
-                port, Endpoint(ENDPOINT.host, "/__down?bytes=1"),
-                download = false, budgetMs = TLS_VERIFY_BUDGET_MS,
+                port, Endpoint(ENDPOINT.host, "/__down?bytes=32768"),
+                download = true, budgetMs = TLS_VERIFY_BUDGET_MS,
             )
-            if (result.valid) "" else result.reason
+            if (result.valid && result.bytes > 0L && !result.stalled) {
+                ""
+            } else {
+                "zero-data gateway: bytes=${result.bytes} " +
+                    "stalled=${result.stalled} ${result.reason}"
+            }
         }.getOrElse { error ->
             "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
                 (error.message?.let { " $it" } ?: "")
