@@ -1720,13 +1720,11 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             text.startsWith("Turbo scan again") -> PowStepCopy(
                 "Turbo scan again: previous gateway did not pass",
             )
-            text.startsWith("Previously rejected gateway skipped") -> PowStepCopy(
-                "Previously rejected gateway skipped; not measured again",
-                text.removePrefix("Previously rejected gateway skipped ").trim(),
-            )
-            text.startsWith("Previously speed-rejected gateway re-measured") -> PowStepCopy(
-                "Previously speed-rejected gateway returned; measuring again",
-                text.removePrefix("Previously speed-rejected gateway re-measured ").trim(),
+            text.startsWith("Previously rejected gateway rechecked") -> PowStepCopy(
+                "Previously rejected gateway returned; checking again (" +
+                    text.substringAfterLast("(").removeSuffix(")") + ")",
+                text.removePrefix("Previously rejected gateway rechecked ")
+                    .substringBefore(" (").trim(),
             )
             text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
                 "Balanced pool scan: stopping after 6 accepted or 30s",
@@ -1980,13 +1978,17 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Turbo scan again") -> PowStepCopy(
             "اسکن سریع دوباره: گیت‌وی قبلی به حد نصاب نرسید",
         )
-        text.startsWith("Previously rejected gateway skipped") -> PowStepCopy(
-            "گیت‌وی قبلاً ردشده کنار گذاشته شد؛ دوباره سنجیده نمی‌شود",
-            text.removePrefix("Previously rejected gateway skipped ").trim(),
-        )
-        text.startsWith("Previously speed-rejected gateway re-measured") -> PowStepCopy(
-            "گیت‌وی ردشده به‌خاطر سرعت برگشت؛ دوباره سنجیده می‌شود",
-            text.removePrefix("Previously speed-rejected gateway re-measured ").trim(),
+        text.startsWith("Previously rejected gateway rechecked") -> PowStepCopy(
+            "گیت‌وی قبلاً ردشده برگشت؛ دوباره بررسی می‌شود (" + when (
+                text.substringAfterLast("(").removeSuffix(")")
+            ) {
+                "speed" -> "سرعت کم"
+                "tls" -> "هندشیک TLS"
+                "dead" -> "پاسخ نداده بود"
+                else -> "سنجش نامعتبر"
+            } + ")",
+            text.removePrefix("Previously rejected gateway rechecked ")
+                .substringBefore(" (").trim(),
         )
         text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
             "اسکن متعادل با مخزن بزرگ‌تر: توقف بعد از ۶ قبول‌شده یا ۳۰ ثانیه",

@@ -988,16 +988,16 @@ class PowConnectionCoordinator(
      *   never starts unmeasured or below the minimum. Turbo is the
      *   exception (Heydar): its pool is small, so when no pool
      *   candidate remains it scans again, within the same attempt
-     *   cap and a bounded rescan-cycle cap. Gateways rejected in
-     *   this connection try for TLS failure, a dead cache, or an
-     *   invalid/stalled measurement are never measured again: the
-     *   core has no exclude option, so the app skips a returned
-     *   rejected address without measuring it. A gateway rejected
-     *   only for a valid speed below the minimum stays eligible
-     *   (Heydar): if a later scan in this try returns it again,
-     *   TLS and speed are measured from scratch, because its speed
-     *   may be better by then. Re-measurement counts toward the
-     *   same attempt/cycle caps, so nothing loops forever.
+     *   cap and a bounded rescan-cycle cap. Every gateway rejected
+     *   in this connection try — slow speed, TLS failure, invalid/
+     *   stalled measurement, dead cached — stays eligible
+     *   (Heydar): if a later scan in this try returns it again, it
+     *   is verified from scratch, because it may answer now. No
+     *   same-attempt permanent rejected set skips a gateway a fresh
+     *   scan returned; only the existing attempt/cycle caps bound
+     *   rechecks, each recheck counts toward them, and a cycle
+     *   returning only gateways already rechecked and failed again
+     *   escalates once to the bigger pool instead of cycling.
      *   An invalid
      *   measurement retries the same gateway up to
      *   [GATEWAY_SPEED_MEASURE_TRIES] times before rejecting it.
@@ -1066,17 +1066,17 @@ class PowConnectionCoordinator(
         var turboRescanNoFresh = false
         var balancedEscalationUsed = false
         val triedGateways = mutableSetOf<String>()
-        // Hard-rejected in THIS connection try only (TLS failure /
-        // invalid or stalled measurement / dead cached / pin that
-        // never came up), exact ip:port. Never measured again here;
-        // a fresh user connect starts clean.
-        val rejectedGateways = mutableSetOf<String>()
-        // Rejected only for a valid speed below the minimum: not
-        // hard-rejected. If a later scan in this try returns one
-        // again it is TLS-verified and speed-measured from scratch
-        // (its speed may have improved); that re-measurement counts
-        // toward the same attempt cap.
-        val speedRejectedGateways = mutableSetOf<String>()
+        // Rejected in THIS connection try, exact ip:port -> reason
+        // (speed / tls / invalid / dead). NOT a permanent skip set
+        // (Heydar): if a later scan returns one again it is
+        // verified from scratch — it may answer now — and the
+        // recheck counts toward the same attempt cap. A fresh user
+        // connect starts clean.
+        val rejectedReasons = mutableMapOf<String, String>()
+        // Gateways already rechecked once after a rejection in this
+        // try. A rescan cycle returning only these (failed again)
+        // escalates to the one bigger-pool scan instead of cycling.
+        val recheckedGateways = mutableSetOf<String>()
         val turboScan = bestMode &&
             currentSettings.scanMode == PowCoreConfig.SCAN_TURBO
         val gateFailNote = if (bestMode) {
@@ -1086,9 +1086,7 @@ class PowConnectionCoordinator(
         }
 
         fun poolHasNext(): Boolean =
-            pool.any {
-                it.gateway !in triedGateways && it.gateway !in rejectedGateways
-            } ||
+            pool.any { it.gateway !in triedGateways } ||
                 ((bestMode || balancedPool) && !poolBuilt && !scanAfterCacheUsed) ||
                 (turboScan && !balancedEscalationUsed &&
                     (turboRescanCycles < MAX_TURBO_RESCAN_CYCLES ||
@@ -1105,29 +1103,13 @@ class PowConnectionCoordinator(
             if (attemptsUsed >= maxAttempts) return null
             while (pool.isNotEmpty()) {
                 val candidate = pool.removeFirst()
+                // Within one pool pass the same candidate is not
+                // measured twice back-to-back; a later scan that
+                // returns it again makes it eligible (its tried
+                // mark is cleared when that scan's pool is built).
                 if (candidate.gateway == null ||
-                    candidate.gateway in triedGateways ||
-                    candidate.gateway in rejectedGateways
+                    candidate.gateway in triedGateways
                 ) {
-                    if (candidate.gateway != null &&
-                        candidate.gateway in rejectedGateways
-                    ) {
-                        AppLogRepository.info(
-                            LogSource.POW,
-                            "Gateway speed gate: pool candidate " +
-                                "${candidate.gateway} was already rejected " +
-                                "in this try; skipped without measuring",
-                        )
-                        if (!silent) {
-                            PowStatusStore.scan(
-                                "Scan ${candidate.gateway} rejected", "rejected",
-                            )
-                            PowStatusStore.note(
-                                "Previously rejected gateway skipped ${candidate.gateway}",
-                                true,
-                            )
-                        }
-                    }
                     continue
                 }
                 AppLogRepository.info(
@@ -1181,18 +1163,19 @@ class PowConnectionCoordinator(
                     turboRescanCycles >= MAX_TURBO_RESCAN_CYCLES)
             ) {
                 // The turbo rescan returned only gateways already
-                // rejected in this try (or its cycles are spent):
-                // repeating it would rediscover the same addresses
-                // every ~20s. One bigger-pool scan instead, then
-                // only that pool; rejected gateways in it are
-                // skipped unmeasured like everywhere else.
+                // rechecked in this try and failed again (or its
+                // cycles are spent): repeating it would rediscover
+                // the same addresses every ~20s. One bigger-pool
+                // scan instead, then only that pool; previously
+                // rejected gateways in it are rechecked like
+                // everywhere else.
                 balancedEscalationUsed = true
                 AppLogRepository.info(
                     LogSource.POW,
                     "Gateway speed gate: turbo scan returned only " +
                         "rejected gateways; one bigger-pool scan " +
                         "(balanced pool, attempt ${attemptsUsed + 1}/$maxAttempts, " +
-                        "rejected=${rejectedGateways.joinToString(",")})",
+                        "rejected=${rejectedReasons.keys.joinToString(",")})",
                 )
                 if (!silent) {
                     PowStatusStore.note(
@@ -1211,18 +1194,18 @@ class PowConnectionCoordinator(
             if (turboScan && !balancedEscalationUsed &&
                 turboRescanCycles < MAX_TURBO_RESCAN_CYCLES
             ) {
-                // Turbo exception: small pool, so scan again for a
-                // fresh candidate. Bounded cycles; rejected
-                // gateways returned again are skipped unmeasured,
-                // and a rescan with no fresh candidate escalates
-                // to the bigger pool above instead of repeating.
+                // Turbo exception: small pool, so scan again.
+                // Bounded cycles; previously rejected gateways
+                // returned again are rechecked from scratch, and a
+                // cycle returning only already-rechecked failures
+                // escalates to the bigger pool above.
                 turboRescanCycles++
                 AppLogRepository.info(
                     LogSource.POW,
                     "Gateway speed gate: turbo scan again " +
                         "(cycle $turboRescanCycles/$MAX_TURBO_RESCAN_CYCLES, " +
                         "attempt ${attemptsUsed + 1}/$maxAttempts, " +
-                        "rejected=${rejectedGateways.joinToString(",")})",
+                        "rejected=${rejectedReasons.keys.joinToString(",")})",
                 )
                 if (!silent) {
                     PowStatusStore.note(
@@ -1258,7 +1241,7 @@ class PowConnectionCoordinator(
                     val pinnedGateway = attemptPlan.peerGateway
                     if (pinnedGateway != null) {
                         triedGateways += pinnedGateway
-                        rejectedGateways += pinnedGateway
+                        rejectedReasons[pinnedGateway] = "dead"
                     }
                     AppLogRepository.warning(
                         LogSource.POW,
@@ -1345,9 +1328,12 @@ class PowConnectionCoordinator(
                 )
                 continue
             }
-            // Dead cached gateways from this attempt join the
-            // rejected set for the rest of this connection try.
-            rejectedGateways += ready.rejectedGateways
+            // Dead cached gateways from this attempt are recorded
+            // with their reason; a later scan returning one again
+            // rechecks it from scratch like any other rejection.
+            ready.rejectedGateways.forEach { gateway ->
+                rejectedReasons[gateway] = "dead"
+            }
             if (ready.poolOnly) {
                 // Balanced pool scan stopped early: no tunnel yet.
                 // The pool is every accepted gateway, best RTT
@@ -1359,9 +1345,9 @@ class PowConnectionCoordinator(
                     compareBy { it.rttMs ?: Long.MAX_VALUE },
                 )
                 ordered.forEach { candidate ->
-                    // A later scan returned a speed-rejected gateway
-                    // again: eligible for a fresh TLS + speed check.
-                    if (candidate.gateway in speedRejectedGateways) {
+                    // A later scan returned a previously rejected
+                    // gateway again: eligible for a fresh check.
+                    if (candidate.gateway in rejectedReasons) {
                         triedGateways -= candidate.gateway
                     }
                     pool.addLast(BestGateway(candidate.gateway, ready.carrier, 0))
@@ -1412,10 +1398,10 @@ class PowConnectionCoordinator(
                     )
                 ordered.forEach { candidate ->
                     if (candidate.gateway != ready.gateway) {
-                        // A later scan returned a speed-rejected
-                        // gateway again: eligible for a fresh
-                        // TLS + speed check from the pool.
-                        if (candidate.gateway in speedRejectedGateways) {
+                        // A later scan returned a previously
+                        // rejected gateway again: eligible for a
+                        // fresh check from the pool.
+                        if (candidate.gateway in rejectedReasons) {
                             triedGateways -= candidate.gateway
                         }
                         pool.addLast(
@@ -1438,54 +1424,40 @@ class PowConnectionCoordinator(
                     )
                 }
             }
-            if (ready.gateway != null && ready.gateway in rejectedGateways) {
-                // The scan returned a gateway already rejected in
-                // this try (core has no exclude): skip it without
-                // measuring; it does not count toward the cap.
-                // Next pool candidate, or a turbo rescan, follows.
-                AppLogRepository.warning(
+            if (ready.gateway != null &&
+                ready.gateway in rejectedReasons &&
+                ready.gateway in recheckedGateways &&
+                !balancedEscalationUsed &&
+                attemptsUsed < maxAttempts &&
+                pool.none { it.gateway !in recheckedGateways } &&
+                ready.scanCandidates.none {
+                    it.gateway !in recheckedGateways
+                }
+            ) {
+                // This cycle returned only gateways already
+                // rechecked in this try and failed again: do not
+                // cycle on them forever. One bigger-pool scan for
+                // other candidates; previously rejected gateways
+                // in that pool are still rechecked, not skipped.
+                // A FIRST return of a rejected gateway never lands
+                // here — it is rechecked below.
+                turboRescanNoFresh = true
+                AppLogRepository.info(
                     LogSource.POW,
-                    "Gateway speed gate: scan returned previously " +
-                        "rejected gateway=${ready.gateway}; skipped " +
-                        "without measuring (attempts=$attemptsUsed/$maxAttempts)",
+                    "Gateway gate: scan returned only already-rechecked " +
+                        "gateways; one bigger-pool scan " +
+                        "(rejected=${rejectedReasons.keys.joinToString(",")})",
                 )
-                PowStatusStore.scan("Scan ${ready.gateway} rejected", "rejected")
                 if (!silent) {
                     PowStatusStore.note(
-                        "Previously rejected gateway skipped ${ready.gateway}",
-                        true,
+                        "Bigger-pool scan: fast scan returned only rejected gateways",
                     )
                 }
-                // No fresh candidate anywhere in this scan: the
-                // next step is the one bigger-pool scan, never
-                // another identical turbo rescan.
-                val freshLeft = pool.any {
-                    it.gateway !in triedGateways &&
-                        it.gateway !in rejectedGateways
-                } || ready.scanCandidates.any {
-                    it.gateway != ready.gateway &&
-                        it.gateway !in triedGateways &&
-                        it.gateway !in rejectedGateways
-                }
-                if (!freshLeft) turboRescanNoFresh = true
                 if (!stopOuterLeg() || stopRequested.get()) return null
                 attemptPlan = (if (bestMode || balancedPool) {
                     nextBestPlan(ready)
-                } else if (turboRescanNoFresh && !balancedEscalationUsed &&
-                    attemptsUsed < maxAttempts
-                ) {
+                } else {
                     balancedEscalationUsed = true
-                    AppLogRepository.info(
-                        LogSource.POW,
-                        "Gateway gate: scan returned only rejected " +
-                            "gateways; one bigger-pool scan " +
-                            "(rejected=${rejectedGateways.joinToString(",")})",
-                    )
-                    if (!silent) {
-                        PowStatusStore.note(
-                            "Bigger-pool scan: fast scan returned only rejected gateways",
-                        )
-                    }
                     gatewayRescanPlan(
                         ready,
                         budgetMs = 0L,
@@ -1494,26 +1466,10 @@ class PowConnectionCoordinator(
                         balancedPoolScan = true,
                         budgetMs = BALANCED_POOL_SCAN_BUDGET_MS,
                     )
-                } else if (!turboRescanNoFresh &&
-                    turboRescanCycles < MAX_TURBO_RESCAN_CYCLES
-                ) {
-                    turboRescanCycles++
-                    gatewayRescanPlan(ready, FAST_RANK_SCAN_BUDGET_MS)
-                } else {
-                    null
                 }) ?: run {
                     outerGateFailed = true
-                    AppLogRepository.warning(
-                        LogSource.POW,
-                        "Gateway speed gate: no fresh candidate left " +
-                            "(rejected=${rejectedGateways.joinToString(",")}); " +
-                            "connection not started",
-                    )
                     if (!silent) {
-                        PowStatusStore.note(
-                            gateFailNote,
-                            true,
-                        )
+                        PowStatusStore.note(gateFailNote, true)
                     }
                     return null
                 }
@@ -1522,22 +1478,25 @@ class PowConnectionCoordinator(
             attemptsUsed++
             ready.gateway?.let { triedGateways += it }
             if (ready.gateway != null &&
-                ready.gateway in speedRejectedGateways
+                ready.gateway in rejectedReasons
             ) {
-                // Returned by a later scan after a below-minimum
-                // speed rejection: measure again from scratch; the
-                // speed may be better now. Counts as this attempt.
-                speedRejectedGateways -= ready.gateway
+                // Returned by a later scan after an earlier
+                // rejection (any reason): verify again from
+                // scratch; it may answer now. Counts as this
+                // attempt, so rechecks stay bounded by the caps.
+                val reason = rejectedReasons.remove(ready.gateway)
+                recheckedGateways += ready.gateway
                 AppLogRepository.info(
                     LogSource.POW,
-                    "Gateway speed gate: previously speed-rejected " +
-                        "gateway=${ready.gateway} returned by a later " +
-                        "scan; TLS and speed measured again " +
+                    "Gateway gate: previously rejected " +
+                        "gateway=${ready.gateway} (reason=$reason) " +
+                        "returned by a later scan; verifying again " +
                         "(attempt $attemptsUsed/$maxAttempts)",
                 )
                 if (!silent) {
                     PowStatusStore.note(
-                        "Previously speed-rejected gateway re-measured ${ready.gateway}",
+                        "Previously rejected gateway rechecked " +
+                            "${ready.gateway} ($reason)",
                     )
                 }
             }
@@ -1555,7 +1514,7 @@ class PowConnectionCoordinator(
                         "reason=$tlsFailure; gateway rejected, no speed check",
                 )
                 if (ready.gateway != null) {
-                    rejectedGateways += ready.gateway
+                    rejectedReasons[ready.gateway] = "tls"
                     PowStatusStore.scan("Scan ${ready.gateway} rejected", "rejected")
                 }
                 if (!silent) {
@@ -1661,14 +1620,12 @@ class PowConnectionCoordinator(
                 }
                 PowGatewaySpeedProbe.Decision.NEXT_FROM_POOL -> {
                     if (ready.gateway != null) {
-                        // Valid but below the minimum: stays eligible
-                        // if a later scan returns it. Invalid/stalled
-                        // stays hard-rejected for this try.
-                        if (result.valid && !result.stalled) {
-                            speedRejectedGateways += ready.gateway
-                        } else {
-                            rejectedGateways += ready.gateway
-                        }
+                        rejectedReasons[ready.gateway] =
+                            if (result.valid && !result.stalled) {
+                                "speed"
+                            } else {
+                                "invalid"
+                            }
                         PowStatusStore.scan(
                             if (result.valid) {
                                 "Scan ${ready.gateway} rejected ${formatMbps(result.kbps)} MB/s"
@@ -1713,11 +1670,12 @@ class PowConnectionCoordinator(
                 }
                 PowGatewaySpeedProbe.Decision.REJECT -> {
                     if (ready.gateway != null) {
-                        if (result.valid && !result.stalled) {
-                            speedRejectedGateways += ready.gateway
-                        } else {
-                            rejectedGateways += ready.gateway
-                        }
+                        rejectedReasons[ready.gateway] =
+                            if (result.valid && !result.stalled) {
+                                "speed"
+                            } else {
+                                "invalid"
+                            }
                         PowStatusStore.scan(
                             if (result.valid) {
                                 "Scan ${ready.gateway} rejected ${formatMbps(result.kbps)} MB/s"
@@ -2168,7 +2126,7 @@ class PowConnectionCoordinator(
             // scratch (the speed may have improved). The candidate
             // cap still bounds the search; TLS/invalid/stalled and
             // the live gateway stay excluded here.
-            val speedRejectedCandidates = mutableSetOf<String>()
+            val rejectedCandidateReasons = mutableMapOf<String, String>()
             var candidatesMeasured = 0
             var poolScans = 0
             while (candidatesMeasured < FAST_RANK_MAX_CANDIDATES &&
@@ -2230,7 +2188,7 @@ class PowConnectionCoordinator(
                     .filter { gateway ->
                         gateway != currentGateway &&
                             (gateway !in triedGateways ||
-                                gateway in speedRejectedCandidates)
+                                gateway in rejectedCandidateReasons)
                     }
                 AppLogRepository.info(
                     LogSource.POW,
@@ -2250,16 +2208,16 @@ class PowConnectionCoordinator(
                     ) {
                         return
                     }
-                    if (gateway in speedRejectedCandidates) {
-                        speedRejectedCandidates -= gateway
+                    if (gateway in rejectedCandidateReasons) {
+                        val reason = rejectedCandidateReasons.remove(gateway)
                         AppLogRepository.info(
                             LogSource.POW,
                             "Fast ranking candidate gateway=$gateway was " +
-                                "previously speed-rejected and returned by " +
-                                "a later scan; TLS and speed measured again",
+                                "previously rejected (reason=$reason) and " +
+                                "returned by a later scan; verifying again",
                         )
                         PowStatusStore.note(
-                            "Previously speed-rejected gateway re-measured $gateway",
+                            "Previously rejected gateway rechecked $gateway ($reason)",
                         )
                     }
                     triedGateways += gateway
@@ -2280,6 +2238,7 @@ class PowConnectionCoordinator(
                             "Fast ranking candidate gateway=$gateway did " +
                                 "not come up: ${failure.message}",
                         )
+                        rejectedCandidateReasons[gateway] = "dead"
                         PowStatusStore.scan("Scan $gateway rejected", "rejected")
                         continue
                     }
@@ -2295,6 +2254,7 @@ class PowConnectionCoordinator(
                                     "verification failed reason=$tlsFailure; " +
                                     "candidate rejected",
                             )
+                            rejectedCandidateReasons[gateway] = "tls"
                             PowStatusStore.scan("Scan $gateway rejected", "rejected")
                             continue
                         }
@@ -2316,16 +2276,15 @@ class PowConnectionCoordinator(
                                 current, candidate, minKbps,
                             )
                         ) {
-                            // Valid but below the minimum: eligible
-                            // again if a later background scan
-                            // returns it. Anything else
-                            // (invalid/stalled, or passing but not
-                            // clearly faster) stays tried this round.
-                            if (candidate.valid && !candidate.stalled &&
-                                candidate.kbps < minKbps
-                            ) {
-                                speedRejectedCandidates += gateway
-                            }
+                            // Any rejection reason stays eligible if a
+                            // later background scan returns it again;
+                            // the candidate cap bounds rechecks.
+                            rejectedCandidateReasons[gateway] =
+                                if (candidate.valid && !candidate.stalled) {
+                                    "speed"
+                                } else {
+                                    "invalid"
+                                }
                             PowStatusStore.scan("Scan $gateway rejected", "rejected")
                             continue
                         }

@@ -62,7 +62,7 @@ data class PowEngineSettings(
     /** TUN TCP buffer in KiB; low default, user-raisable for high-RTT paths. */
     val tunTcpBufferKb: Int = TUN_TCP_BUFFER_DEFAULT_KB,
     /**
-     * Gateway speed ranking mode (Heydar), Best speed by default;
+     * Gateway speed ranking mode (Heydar), Fast by default since 24 Dec 2026;
      * the scan mode default is turbo/fast. [GATEWAY_SPEED_FAST]
      * connects right away after TLS verification, with NO speed
      * check before connecting, then measures the current gateway
@@ -78,7 +78,7 @@ data class PowEngineSettings(
      * the app layer in every mode, and the chosen scan mode runs
      * exactly as chosen — fast stays fast.
      */
-    val gatewaySpeedRankingMode: String = GATEWAY_SPEED_BEST,
+    val gatewaySpeedRankingMode: String = GATEWAY_SPEED_FAST,
     /** Minimum acceptable gateway speed in KB/s (600 = 0.6 MB/s, the default); field name kept short. */
     val gatewaySpeedMinKbps: Int = GATEWAY_SPEED_MIN_DEFAULT_KBPS,
     /**
@@ -272,7 +272,7 @@ data class PowEngineSettings(
             masqueH2Sni = normalizeMasqueH2Sni(masqueH2Sni) ?: MASQUE_SNI_AUTO,
             tunTcpBufferKb = tunTcpBufferKb.coerceIn(TUN_TCP_BUFFER_MIN_KB, TUN_TCP_BUFFER_MAX_KB),
             gatewaySpeedRankingMode = gatewaySpeedRankingMode.trim().lowercase()
-                .let { if (it in GATEWAY_SPEED_MODES) it else GATEWAY_SPEED_BEST },
+                .let { if (it in GATEWAY_SPEED_MODES) it else GATEWAY_SPEED_FAST },
             gatewaySpeedMinKbps = gatewaySpeedMinKbps.coerceIn(
                 GATEWAY_SPEED_MIN_KBPS, GATEWAY_SPEED_MAX_KBPS,
             ),

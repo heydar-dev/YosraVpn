@@ -111,23 +111,23 @@ class PowGatewaySpeedProbeTest {
     }
 
     @Test
-    fun settingsDefaultsAreBestRankingTurboScanWithThreshold() {
+    fun settingsDefaultsAreFastRankingTurboScanWithThreshold() {
         val validated = PowEngineSettings().validated()
-        assertEquals(PowEngineSettings.GATEWAY_SPEED_BEST, validated.gatewaySpeedRankingMode)
+        assertEquals(PowEngineSettings.GATEWAY_SPEED_FAST, validated.gatewaySpeedRankingMode)
         assertEquals(PowCoreConfig.SCAN_TURBO, validated.scanMode)
         assertEquals(600, validated.gatewaySpeedMinKbps)
         assertEquals(1280, validated.tunMtu)
         assertEquals(256, validated.tunTcpBufferKb)
         assertEquals(
-            PowEngineSettings.GATEWAY_SPEED_BEST,
+            PowEngineSettings.GATEWAY_SPEED_FAST,
             PowEngineSettings(gatewaySpeedRankingMode = "nope").validated().gatewaySpeedRankingMode,
         )
-        // Fast ranking and Off stay selectable; balanced/thorough
+        // Best ranking and Off stay selectable; balanced/thorough
         // scan stay selectable.
         assertEquals(
-            PowEngineSettings.GATEWAY_SPEED_FAST,
+            PowEngineSettings.GATEWAY_SPEED_BEST,
             PowEngineSettings(
-                gatewaySpeedRankingMode = PowEngineSettings.GATEWAY_SPEED_FAST,
+                gatewaySpeedRankingMode = PowEngineSettings.GATEWAY_SPEED_BEST,
             ).validated().gatewaySpeedRankingMode,
         )
         assertEquals(

@@ -95,7 +95,7 @@ class PowEngineStore private constructor(context: Context) {
                 .putBoolean(KEY_CHAIN_PSIPHON, !legacyGoolOn)
                 .putString(KEY_SCAN_MODE, PowCoreConfig.SCAN_BALANCED)
                 .putInt(KEY_TUN_TCP_BUFFER_KB, 256)
-                .putString(KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_BEST)
+                .putString(KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_FAST)
                 .putInt(KEY_GATEWAY_SPEED_MIN_KBPS, 600)
                 .putString(
                     KEY_GOOL_EXIT,
@@ -109,13 +109,26 @@ class PowEngineStore private constructor(context: Context) {
         if (!prefs.getBoolean(KEY_TURBO_SCAN_DEFAULT_MIGRATION, false)) {
             // One-time (23 Dec 2026, Heydar): the scan mode default
             // is turbo/fast on existing installs too. Gateway speed
-            // ranking stays Best speed (0.6 MB/s minimum) — only the
-            // scan mode moves. The flag is set in the same edit, so
+            // ranking is untouched here — only the scan mode moves. The flag is set in the same edit, so
             // a later manual scan-mode choice is kept and never
             // overridden by an update again.
             prefs.edit()
                 .putBoolean(KEY_TURBO_SCAN_DEFAULT_MIGRATION, true)
                 .putString(KEY_SCAN_MODE, PowCoreConfig.SCAN_TURBO)
+                .apply()
+        }
+        if (!prefs.getBoolean(KEY_FAST_RANKING_DEFAULT_MIGRATION, false)) {
+            // One-time (24 Dec 2026, Heydar): the ranking default
+            // is Fast on existing installs too, not only fresh
+            // ones. The minimum speed value is unchanged. The flag
+            // is set in the same edit, so a later manual ranking
+            // choice is kept and never overridden again.
+            prefs.edit()
+                .putBoolean(KEY_FAST_RANKING_DEFAULT_MIGRATION, true)
+                .putString(
+                    KEY_GATEWAY_SPEED_RANKING,
+                    PowEngineSettings.GATEWAY_SPEED_FAST,
+                )
                 .apply()
         }
         // The real-verification toggle is gone: TLS + real-data
@@ -377,7 +390,7 @@ class PowEngineStore private constructor(context: Context) {
         // Missing key stays on the low default buffer.
         tunTcpBufferKb = prefs.getInt(KEY_TUN_TCP_BUFFER_KB, PowEngineSettings.TUN_TCP_BUFFER_DEFAULT_KB),
         gatewaySpeedRankingMode = prefs.getString(
-            KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_BEST,
+            KEY_GATEWAY_SPEED_RANKING, PowEngineSettings.GATEWAY_SPEED_FAST,
         ).orEmpty(),
         gatewaySpeedMinKbps = prefs.getInt(
             KEY_GATEWAY_SPEED_MIN_KBPS, PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
@@ -474,6 +487,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_CARRIER_REAL_VERIFY = "adv_carrier_real_verify"
         private const val KEY_DEFAULTS_V2_MIGRATION = "defaults_v2_20261223"
         private const val KEY_TURBO_SCAN_DEFAULT_MIGRATION = "turbo_scan_default_20261223"
+        private const val KEY_FAST_RANKING_DEFAULT_MIGRATION = "fast_ranking_default_20261224"
         private const val KEY_GOOL_CARRIER_MIGRATION = "gool_carrier_v1"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"

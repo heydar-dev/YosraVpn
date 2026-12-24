@@ -171,7 +171,7 @@ internal object ConciseStepCopy {
         text.startsWith("Carrier TLS handshake not verified") -> false
         text.startsWith("Gateway slow") -> false
         text.startsWith("Gateway speed check failed") -> false
-        text.startsWith("Previously rejected gateway skipped") -> false
+        text.startsWith("Previously rejected gateway rechecked") -> true
         text.startsWith("No gateway passed the speed check") -> false
         else -> null
     }
