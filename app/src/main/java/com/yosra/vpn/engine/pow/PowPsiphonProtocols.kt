@@ -172,35 +172,29 @@ internal object PowPsiphonProtocols {
     )
 
     /**
-     * Strategy order for this leg. Direct Psiphon keeps the original order
-     * (fronted meek first). Behind WARP the light TLS-OSSH/OSSH/SSH/SS set goes
-     * first with a shorter timeout, and fronted meek is the fallback.
+     * Method speed order, fastest to slowest (Heydar 25 Dec):
+     * F (TLS-OSSH/OSSH/SSH) -> S (Shadowsocks) -> A (Fronted Meek
+     * via CDN) -> U (Unfronted Meek). Auto attempts strictly in
+     * this order; a manual choice goes first, then the remaining
+     * methods in this order when fallback is on. Remembered
+     * winner/RTT never reorders Auto ahead of a faster method.
      */
-    fun ladder(direct: Boolean): List<PowPsiphonStrategy> {
-        if (direct) return LADDER
-        val light = LADDER.first { it.name == "F" }.copy(timeoutSeconds = CHAINED_LIGHT_TIMEOUT_SECONDS)
-        val heavy = LADDER.first { it.name == "A" }
-        return listOf(light, heavy)
-    }
+    val SPEED_ORDER = listOf("F", "S", "A", "U")
 
-    private val masqueH2Auto = listOf(
-        PowPsiphonStrategy(
-            name = "native",
-            label = "Psiphon protocol selection",
-            timeoutSeconds = 180,
-            preferredProtocols = emptyList(),
-        ) { config ->
-            config.put("ConnectionWorkerPoolSize", 12)
-        },
-    )
-
-    /** Every manual method, in the order fallbacks are tried after the chosen one. */
+    /** Every manual method. */
     val MANUAL_METHODS = listOf("A", "F", "U", "S")
 
-    private fun manualStrategy(direct: Boolean, selection: String, manual: Boolean): PowPsiphonStrategy {
-        val existing = ladder(direct)
+    private fun baseStrategy(direct: Boolean, selection: String, manual: Boolean): PowPsiphonStrategy {
         return when (selection) {
-            "A", "F" -> existing.first { it.name == selection }.copy(manual = manual)
+            "A", "F" -> {
+                val base = LADDER.first { it.name == selection }
+                val timed = if (selection == "F" && !direct) {
+                    base.copy(timeoutSeconds = CHAINED_LIGHT_TIMEOUT_SECONDS)
+                } else {
+                    base
+                }
+                timed.copy(manual = manual)
+            }
             else -> {
                 val protocols = if (selection == "U") {
                     listOf("UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH", "UNFRONTED-MEEK-SESSION-TICKET-OSSH")
@@ -215,15 +209,27 @@ internal object PowPsiphonProtocols {
         }
     }
 
+    /** Auto ladder: strictly fastest to slowest. */
+    fun ladder(direct: Boolean): List<PowPsiphonStrategy> =
+        SPEED_ORDER.map { baseStrategy(direct, it, manual = false) }
+
+    private val masqueH2Auto = listOf(
+        PowPsiphonStrategy(
+            name = "native",
+            label = "Psiphon protocol selection",
+            timeoutSeconds = 180,
+            preferredProtocols = emptyList(),
+        ) { config ->
+            config.put("ConnectionWorkerPoolSize", 12)
+        },
+    )
+
     /**
-     * [fallback] applies only to a manual method: with it on (the default),
-     * the chosen method is tried first and the remaining methods follow if
-     * it fails; with it off, only the chosen method is tried. Only the
-     * chosen method keeps `manual = true` (DisableTactics hard boundary);
-     * fallback attempts let tactics widen their protocol limits.
-     * Auto always tries the next method on failure, so [fallback] is
-     * ignored there. Auto behind MASQUE H2 keeps the long native window
-     * first, then the fronted (A) and light (F) methods.
+     * [fallback] applies only to a manual method: the chosen method
+     * first, then the remaining methods fastest-to-slowest; off
+     * means only the chosen method. Auto always tries the next
+     * method on failure, strictly fastest-to-slowest (behind MASQUE
+     * H2 the native window first, then F -> S -> A -> U).
      */
     fun selectedLadder(
         direct: Boolean,
@@ -231,21 +237,14 @@ internal object PowPsiphonProtocols {
         masqueH2: Boolean = false,
         fallback: Boolean = true,
     ): List<PowPsiphonStrategy> {
-        // Tunnel-core filters out protocols that it cannot dial through SOCKS.
-        // Keep one establish window so it can advance through its candidates.
         if (!direct && masqueH2 && selection == "auto") {
-            val existing = ladder(direct)
-            // Fast method before the slow fronted fallback.
-            return masqueH2Auto + listOf(
-                existing.first { it.name == "F" },
-                existing.first { it.name == "A" },
-            )
+            return masqueH2Auto + ladder(direct)
         }
         if (selection !in MANUAL_METHODS) return ladder(direct)
-        val chosen = manualStrategy(direct, selection, manual = true)
+        val chosen = baseStrategy(direct, selection, manual = true)
         if (!fallback) return listOf(chosen)
-        val rest = MANUAL_METHODS.filter { it != selection }
-            .map { manualStrategy(direct, it, manual = false) }
+        val rest = SPEED_ORDER.filter { it != selection }
+            .map { baseStrategy(direct, it, manual = false) }
         return listOf(chosen) + rest
     }
 

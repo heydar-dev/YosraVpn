@@ -2973,11 +2973,9 @@ class PowConnectionCoordinator(
     /** Remembered winner for this network, or the lower-RTT strategy when both were measured. */
     private fun rememberedLadderStart(): Int {
         if (currentSettings.psiphonStrategy != "auto") return 0
-        // Auto behind WARP always tries the fast method F first
-        // (Heydar 25 Dec): a remembered slow-method winner must not
-        // skip the untried fast method. F failing falls through to
-        // the slow fallback in the same ladder.
-        if (!directPsiphon && !usesMasqueH2()) return 0
+        // Auto attempts strictly fastest-to-slowest F -> S -> A -> U
+        // (Heydar 25 Dec): remembered winner/RTT never reorders it.
+        return 0
         // Auto behind MASQUE H2 always starts with the native window; the
         // remembered F/A index must not skip it for a fallback method.
         if (usesMasqueH2()) return 0

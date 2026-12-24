@@ -45,7 +45,7 @@ class PowPsiphonProtocolsTest {
 
     @Test
     fun manualGermanyAlsoKeepsTheFallbackStrategyLimits() {
-        val fallback = PowPsiphonProtocols.ladder(direct = false)[1]
+        val fallback = PowPsiphonProtocols.ladder(direct = false).first { it.name == "A" }
         val germany = config(fallback, country = "DE")
         assertEquals(PowPsiphonProtocols.FRONTED.filter(PowPsiphonProtocols.CHAINABLE::contains),
             protocols(germany, "LimitTunnelProtocols"))
@@ -217,10 +217,10 @@ class PowPsiphonProtocolsTest {
         // Chosen first (manual hard boundary), then A/F/U/S remainder in
         // that order, without the manual flag.
         val expected = mapOf(
-            "A" to listOf("A", "F", "U", "S"),
-            "F" to listOf("F", "A", "U", "S"),
-            "U" to listOf("U", "A", "F", "S"),
-            "S" to listOf("S", "A", "F", "U"),
+            "A" to listOf("A", "F", "S", "U"),
+            "F" to listOf("F", "S", "A", "U"),
+            "U" to listOf("U", "F", "S", "A"),
+            "S" to listOf("S", "F", "A", "U"),
         )
         for ((method, names) in expected) {
             for (direct in listOf(false, true)) {
@@ -245,13 +245,13 @@ class PowPsiphonProtocolsTest {
         assertEquals(35, afterA[1].timeoutSeconds)
     }
 
-    @Test fun h2AutoFallsBackToAAndFAfterNativeWindow() {
+    @Test fun h2AutoFallsBackFastestToSlowestAfterNativeWindow() {
         val ladder = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true)
-        assertEquals(listOf("native", "A", "F"), ladder.map { it.name })
-        assertEquals(listOf(180, 40, 35), ladder.map { it.timeoutSeconds })
+        assertEquals(listOf("native", "F", "S", "A", "U"), ladder.map { it.name })
+        assertEquals(listOf(180, 35, 40, 40, 40), ladder.map { it.timeoutSeconds })
         // Auto always falls back; the fallback switch is manual-only.
         assertEquals(
-            listOf("native", "A", "F"),
+            listOf("native", "F", "S", "A", "U"),
             PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true, fallback = false)
                 .map { it.name },
         )
