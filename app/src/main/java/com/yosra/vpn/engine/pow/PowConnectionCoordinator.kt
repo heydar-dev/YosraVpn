@@ -2212,7 +2212,6 @@ class PowConnectionCoordinator(
                         true,
                     )
                     runCatching { candidateCore?.signalStop() }
-        runCatching { museXrayExit.signalStop() }
                     return@launch
                 }
             }
@@ -2418,6 +2417,8 @@ class PowConnectionCoordinator(
                         runCatching { candidateCore?.stop() }
                         switchToFasterGateway(
                             session, gateway, ready.carrier, candidate.kbps,
+                            previousGateway = currentGateway,
+                            previousCarrier = currentCarrier,
                         )
                         return
                     } finally {
@@ -2456,12 +2457,25 @@ class PowConnectionCoordinator(
         gateway: String,
         carrier: String,
         kbps: Int,
+        previousGateway: String?,
+        previousCarrier: String,
     ) {
         if (!fastRankSessionLive(session) || retuning.get()) return
+        // Make-before-break limit (audited 25 Dec): the candidate
+        // gateway was already verified on the second core (TLS +
+        // measured speed) before anything live is dropped, but the
+        // Psiphon exit is a single service process bound to the
+        // main core SOCKS, so a second verified Psiphon exit cannot
+        // be prepared in parallel. Fastest safe path: bounded
+        // pinned retune, then bounded rollback pinned to the
+        // previous gateway, then a normal rebuild — never left
+        // disconnected without a restore path running.
         AppLogRepository.info(
             LogSource.POW,
             "Fast ranking: switching to faster gateway=$gateway carrier=$carrier " +
-                "measured ${formatMbps(kbps)} MB/s (brief reconnect)",
+                "measured ${formatMbps(kbps)} MB/s (bounded " +
+                "${FAST_RANK_SWITCH_BUDGET_MS / 1000}s, rollback to " +
+                "previous gateway=${previousGateway ?: "unknown"})",
         )
         PowStatusStore.note(
             "Fast ranking: switching to a faster carrier (${formatMbps(kbps)} MB/s)",
@@ -2471,33 +2485,79 @@ class PowConnectionCoordinator(
             if (!fastRankSessionLive(session)) {
                 false
             } else {
-                retuneLocked(
-                    "fast-ranking-switch",
-                    outerPlan = gatewayPinPlan(BestGateway(gateway, carrier, kbps)),
-                )
+                withTimeoutOrNull(FAST_RANK_SWITCH_BUDGET_MS) {
+                    retuneLocked(
+                        "fast-ranking-switch",
+                        outerPlan = gatewayPinPlan(BestGateway(gateway, carrier, kbps)),
+                    )
+                } ?: false
             }
         }
         if (stopRequested.get() || session != sessionGeneration.get()) return
         if (switched) {
             fastRankSwitches.incrementAndGet()
+            PowStatusStore.note("Fast ranking: switched to the faster carrier")
             publishConnected()
             return
         }
+        // Rollback: pin the previous gateway that was carrying the
+        // live tunnel minutes ago, bounded the same way.
+        PowStatusStore.note(
+            "Fast ranking: switch did not connect in time; rolling back " +
+                "to the previous gateway",
+            true,
+        )
         AppLogRepository.warning(
             LogSource.POW,
-            "Fast ranking switch pin failed; rebuilding the connection normally",
+            "Fast ranking switch failed/timed out; rolling back to " +
+                "previous gateway=${previousGateway ?: "unknown"}",
+        )
+        val rolledBack = retuneMutex.withLock {
+            if (stopRequested.get() || session != sessionGeneration.get()) {
+                false
+            } else if (previousGateway != null) {
+                withTimeoutOrNull(FAST_RANK_SWITCH_BUDGET_MS) {
+                    retuneLocked(
+                        "fast-ranking-rollback",
+                        outerPlan = gatewayPinPlan(
+                            BestGateway(previousGateway, previousCarrier, 0),
+                        ),
+                    )
+                } ?: false
+            } else {
+                false
+            }
+        }
+        if (stopRequested.get() || session != sessionGeneration.get()) return
+        if (rolledBack) {
+            PowStatusStore.note(
+                "Fast ranking: back on the previous gateway; connection restored",
+            )
+            publishConnected()
+            return
+        }
+        PowStatusStore.note(
+            "Fast ranking: rollback pin failed; rebuilding the connection normally",
+            true,
         )
         val rebuilt = retuneMutex.withLock {
             if (stopRequested.get() || session != sessionGeneration.get()) {
                 false
             } else {
-                retuneLocked("fast-ranking-switch-fallback")
+                withTimeoutOrNull(FAST_RANK_REBUILD_BUDGET_MS) {
+                    retuneLocked("fast-ranking-switch-fallback")
+                } ?: false
             }
         }
         if (stopRequested.get() || session != sessionGeneration.get()) return
         if (rebuilt) {
             publishConnected()
         } else {
+            PowStatusStore.note(
+                "Fast ranking: switch and rollback failed; automatic " +
+                    "reconnect is running",
+                true,
+            )
             beginNetworkRestore("fast ranking switch failed")
         }
     }
@@ -3928,6 +3988,11 @@ class PowConnectionCoordinator(
         private const val FAST_RANK_MAX_CANDIDATES = 3
         private const val FAST_RANK_MAX_SWITCHES = 1
         private const val FAST_RANK_START_DELAY_MS = 5_000L
+        // Bounded Fast switch/rollback: a pinned retune that has
+        // not connected in this window is abandoned for rollback
+        // instead of hanging disconnected (Heydar 25 Dec).
+        private const val FAST_RANK_SWITCH_BUDGET_MS = 75_000L
+        private const val FAST_RANK_REBUILD_BUDGET_MS = 120_000L
     }
 }
 
