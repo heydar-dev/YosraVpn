@@ -1704,7 +1704,7 @@ class YosraVpnService : VpnService() {
             .addAddress(settings.tunAddress, 32)
             .apply { routeAroundPrivateLan(settings.tunRoute) }
             .addDnsServer(dns)
-            .apply { if (settings.ipv4Only || torRelay) allowFamily(OsConstants.AF_INET) }
+            .apply { if (settings.ipv4Only || torRelay) blockIpv6Leak() }
         AppRoutingPreferences.applyTo(builder, this)
         return attachPacketFilter(builder.establish(), settings.tunMtu)
     }
@@ -1728,9 +1728,24 @@ class YosraVpnService : VpnService() {
             .addAddress(address.ipAddress, address.prefixLength)
             .routeAroundPrivateLan("0.0.0.0/0")
             .addDnsServer(address.router)
-            .allowFamily(OsConstants.AF_INET)
+            .blockIpv6Leak()
         AppRoutingPreferences.applyTo(builder, this)
         return attachPacketFilter(builder.establish(), tunMtu)
+    }
+
+    /**
+     * Fail-closed IPv6: allowFamily(AF_INET) alone left IPv6 traffic
+     * outside the VPN on the phone network (an Iranian IPv6 address
+     * could escape while the IPv4 exit was foreign). Route all IPv6
+     * into the TUN instead; the IPv4-only relay drops it, so apps
+     * fall back to IPv4 through the tunnel and nothing leaks.
+     */
+    private fun Builder.blockIpv6Leak(): Builder {
+        allowFamily(OsConstants.AF_INET)
+        allowFamily(OsConstants.AF_INET6)
+        addAddress("fd00:796f:7372:61::1", 128)
+        addRoute("::", 0)
+        return this
     }
 
     private fun Builder.routeAroundPrivateLan(configured: String): Builder {
@@ -2294,7 +2309,7 @@ class YosraVpnService : VpnService() {
                 .addAddress("10.255.255.1", 32)
                 .apply { routeAroundPrivateLan("0.0.0.0/0") }
                 .addDnsServer("192.0.2.1")
-                .allowFamily(OsConstants.AF_INET)
+                .blockIpv6Leak()
                 .addDisallowedApplication(packageName)
             val next = builder.establish() ?: return@runCatching false
             val previous = killSwitchFd

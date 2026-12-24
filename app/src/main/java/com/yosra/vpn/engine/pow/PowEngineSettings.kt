@@ -113,6 +113,15 @@ data class PowEngineSettings(
      * HTTP/3 only; inactive with a Psiphon exit or the gool carrier.
      */
     val handshakeExitMode: String = HANDSHAKE_OFF,
+    /**
+     * «دسترسی به میوس» (Muse access): after the Psiphon exit
+     * connects, probe Muse through the exit and, only on a clear
+     * country/waitlist block, restart the Psiphon exit to land on a
+     * different server (bounded, WARP carrier kept, strict exit
+     * country never changed). Off by default: it can add several
+     * Psiphon restarts to a connect. See PowMuseAccess.
+     */
+    val museAccess: Boolean = false,
 ) {
     /** True only when gool will actually run: the gool carrier is chosen. */
     val goolActive: Boolean

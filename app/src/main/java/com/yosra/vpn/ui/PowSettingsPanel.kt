@@ -461,6 +461,20 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                         accent = accent,
                         onClick = onOpenCountries,
                     )
+                    PowRowDivider()
+                    PowSwitchRow(
+                        icon = Icons.Outlined.Public,
+                        title = homeText("Muse access", "دسترسی به میوس"),
+                        subtitle = homeText(
+                            "Checks Muse through the Psiphon exit and switches " +
+                                "server until Muse accepts it (country stays as chosen)",
+                            "میوس را از خروجی سایفون چک می‌کند و سرور را عوض می‌کند " +
+                                "تا میوس قبولش کند (کشور همان انتخابی می‌ماند)",
+                        ),
+                        checked = settings.museAccess,
+                        accent = accent,
+                        onCheckedChange = { store.save(settings.copy(museAccess = it)) },
+                    )
                 }
             }
             PowAdvancedCard(store = store, settings = settings, scans = scans, accent = accent)
