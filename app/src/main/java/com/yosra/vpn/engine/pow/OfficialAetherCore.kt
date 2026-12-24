@@ -422,6 +422,11 @@ class OfficialAetherCore(
                     false,
                 )
             }
+            onStep(
+                "Carrier attempt cap ${attemptTimeoutMs / 1000}s " +
+                    "(scan ${validated.scanMode}); fallback after the cap",
+                false,
+            )
             var lastFailure: Failure? = null
             // Cached ring family: the core verifies its remembered
             // gateways even when they are IPv4 and this scan is

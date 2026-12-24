@@ -92,10 +92,16 @@ object PowCoreConfig {
         recovery: Boolean = false,
     ): Long {
         if (retune && !recovery) return 14_000L
+        // Attempt caps (Heydar 25 Dec): turbo core deadline is
+        // 45s + data proof, balanced pool stops at 45s/idle +
+        // proof; thorough is the user's explicit full scan.
+        // Logs show turbo success ~30s and balanced ~45s, so
+        // these caps keep legitimate slow-network success while
+        // H3->H2 fallback is not delayed for minutes.
         return when (normalizeScanMode(scanMode)) {
-            SCAN_TURBO -> 150_000L
+            SCAN_TURBO -> 60_000L
             SCAN_THOROUGH -> 300_000L
-            else -> 210_000L
+            else -> 75_000L
         }
     }
 
