@@ -742,8 +742,8 @@ private fun PowAdvancedCard(
                             PowEngineSettings.OPENER_AUTO,
                             homeText("Auto", "خودکار"),
                             homeText(
-                                "Tries with STUN and without it during the search; keeps what answers.",
-                                "در جستجو هم با STUN و هم بدون آن امتحان می‌کند؛ هرکدام جواب داد همان می‌ماند.",
+                                "Fallback ladder: pure STUN first, then core auto, then off; steps show which connected.",
+                                "نردبان جایگزین: اول STUN خالص، بعد خودکار هسته، بعد خاموش؛ استپ نشان می‌دهد کدام وصل شد.",
                             ),
                             icon = Icons.Outlined.Radar,
                         ),

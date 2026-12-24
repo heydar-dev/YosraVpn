@@ -293,7 +293,62 @@ class OfficialAetherCore(
      * Real verification is the app layer's TLS check (plus the
      * speed gate in Best speed), so no scan mode is overridden.
      */
+    /**
+     * Opener ladder for Auto (Heydar 25 Dec, MCI evidence): the
+     * core's own `--opener auto` tries stun+quic-v2 first and
+     * quic-v2-only as alternate — pure STUN is never tried, and on
+     * Hamrah Aval that never connects while Always STUN works.
+     * App-level Auto is a real fallback ladder instead: pure STUN
+     * first, then core auto, then off, each bounded by the attempt
+     * budget and shown in steps. Always/manual modes pass through
+     * unchanged (Always means always, no no-STUN fallback).
+     */
     suspend fun start(
+        settings: PowEngineSettings,
+        attemptTimeoutMs: Long = defaultAttemptTimeoutMs(settings),
+        quickReconnect: Boolean = true,
+        peerGateway: String? = null,
+        handshakeViaUrl: String? = null,
+        balancedPoolScan: Boolean = false,
+    ): Ready {
+        val validated = settings.validated()
+        if (validated.masqueOpenerMode != PowEngineSettings.OPENER_AUTO ||
+            validated.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H2
+        ) {
+            return startInternal(
+                settings, attemptTimeoutMs, quickReconnect,
+                peerGateway, handshakeViaUrl, balancedPoolScan,
+            )
+        }
+        var lastFailure: Failure? = null
+        for (opener in listOf(
+            PowEngineSettings.OPENER_STUN,
+            PowEngineSettings.OPENER_AUTO,
+            PowEngineSettings.OPENER_OFF,
+        )) {
+            onStep("STUN opener auto: trying $opener", false)
+            AppLogRepository.info(
+                LogSource.POW,
+                "STUN opener auto ladder: attempt opener=$opener",
+            )
+            try {
+                return startInternal(
+                    validated.copy(masqueOpenerMode = opener),
+                    attemptTimeoutMs, quickReconnect,
+                    peerGateway, handshakeViaUrl, balancedPoolScan,
+                )
+            } catch (failure: Failure) {
+                lastFailure = failure
+                onStep(
+                    "STUN opener $opener did not connect; trying next opener",
+                    true,
+                )
+            }
+        }
+        throw lastFailure ?: Failure(FailureKind.NO_DATA, "STUN opener auto failed")
+    }
+
+    private suspend fun startInternal(
         settings: PowEngineSettings,
         attemptTimeoutMs: Long = defaultAttemptTimeoutMs(settings),
         quickReconnect: Boolean = true,
