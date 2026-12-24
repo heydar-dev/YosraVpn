@@ -12,6 +12,9 @@ import java.io.File
  */
 object PowCoreConfig {
     const val SOCKS_PORT = 1819
+
+    /** Sentinel: no per-carrier attempt time cap. */
+    const val NO_ATTEMPT_CAP_MS = 24L * 60 * 60 * 1000
     const val TUN_SOCKS_PORT = 1818
 
     /** Official Aether core SOCKS; Psiphon, WARP-only and Xray chained entry ride it. */
@@ -91,18 +94,15 @@ object PowCoreConfig {
         scanMode: String = SCAN_TURBO,
         recovery: Boolean = false,
     ): Long {
-        if (retune && !recovery) return 14_000L
-        // Attempt caps (Heydar 25 Dec): turbo core deadline is
-        // 45s + data proof, balanced pool stops at 45s/idle +
-        // proof; thorough is the user's explicit full scan.
-        // Logs show turbo success ~30s and balanced ~45s, so
-        // these caps keep legitimate slow-network success while
-        // H3->H2 fallback is not delayed for minutes.
-        return when (normalizeScanMode(scanMode)) {
-            SCAN_TURBO -> 60_000L
-            SCAN_THOROUGH -> 300_000L
-            else -> 75_000L
-        }
+        // No app-imposed per-carrier attempt cap (Heydar 25 Dec:
+        // «سقف زمانی مهم نیست اصلا برش دار»). An attempt runs
+        // until it succeeds or naturally fails (scan empty, gate
+        // fail, core exit), then Auto tries H2. Only bounded
+        // sub-checks remain: cached-gateway budget, 8s data
+        // proof, balanced-pool stop, and the core's own scan
+        // deadlines. This sentinel only keeps deadline arithmetic
+        // finite; it never cuts a real attempt.
+        return NO_ATTEMPT_CAP_MS
     }
 
     // Legacy recipe ids. Removed carriers stay listed only so a stored

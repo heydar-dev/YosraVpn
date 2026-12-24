@@ -2829,9 +2829,11 @@ class PowConnectionCoordinator(
     private suspend fun connectPsiphonThroughLadder(keepExit: Boolean = false, retune: Boolean = false): Boolean {
         val usesMasque = !directPsiphon && lastOuterProtocol == "masque"
         if (retune && !usesMasque) return runPsiphonLadder(usesMasque, keepExit, retune)
-        val retuneMs = INNER_RETUNE_TIMEOUT_MS
-        val totalMs = if (retune) retuneMs * 2 + MASQUE_PATH_RECOVERY_MS else INNER_CONNECT_TIMEOUT_MS
-        return withTimeoutOrNull(totalMs) { runPsiphonLadder(usesMasque, keepExit, retune) } ?: false
+        // Exhaustive ladder, no total time cap (Heydar 25 Dec):
+        // every Psiphon method is tried once per cycle before
+        // failure; only per-method establish timeouts bound a
+        // single dead method.
+        return runPsiphonLadder(usesMasque, keepExit, retune)
     }
 
     /**
@@ -3171,6 +3173,12 @@ class PowConnectionCoordinator(
             }
             error("Could not connect on this carrier. Try Wi-Fi or another SIM.")
         }
+        val failed = ladder[ladderIndex]
+        PowStatusStore.note(
+            "Psiphon method ${failed.name} (${failed.label}) did not connect; " +
+                "trying the next method",
+            true,
+        )
         ladderIndex = (ladderIndex + 1) % ladder.size
         val next = ladder[ladderIndex]
         AppLogRepository.info(LogSource.POW, "Trying strategy ${next.name} (${next.label})")

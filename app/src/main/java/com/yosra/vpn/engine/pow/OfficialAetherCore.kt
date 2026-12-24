@@ -422,11 +422,6 @@ class OfficialAetherCore(
                     false,
                 )
             }
-            onStep(
-                "Carrier attempt cap ${attemptTimeoutMs / 1000}s " +
-                    "(scan ${validated.scanMode}); fallback after the cap",
-                false,
-            )
             var lastFailure: Failure? = null
             // Cached ring family: the core verifies its remembered
             // gateways even when they are IPv4 and this scan is
@@ -1438,13 +1433,10 @@ class OfficialAetherCore(
             // Budget follows the scan that actually runs, so the app
             // never cuts a scan before the core's own deadline
             // (thorough 300s in the official core).
-            return when (effectiveScanMode(validated)) {
-                PowCoreConfig.SCAN_THOROUGH -> 300_000L
-                else -> PowCoreConfig.outerBudgetMs(
-                    protocol = protocolFor(validated).coreName,
-                    scanMode = validated.scanMode,
-                )
-            }
+            return PowCoreConfig.outerBudgetMs(
+                protocol = protocolFor(validated).coreName,
+                scanMode = validated.scanMode,
+            )
         }
 
         /**
