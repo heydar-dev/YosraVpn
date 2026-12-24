@@ -77,7 +77,7 @@ class PowMuseAccessTest {
 
     @Test
     fun `xray rotation bound is finite`() {
-        assertEquals(10, PowMuseAccess.MAX_XRAY_ATTEMPTS)
+        assertEquals(30, PowMuseAccess.MAX_XRAY_ATTEMPTS)
         assertFalse(
             PowMuseAccess.shouldRotate(
                 PowMuseAccess.Verdict.BLOCKED,

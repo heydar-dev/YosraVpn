@@ -2825,7 +2825,7 @@ class PowConnectionCoordinator(
             try {
                 discardPsiphonClient()
                 delay(600)
-                val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress) { msg, warn ->
+                val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress, socksPort) { msg, warn ->
                     PowStatusStore.note(msg, warn)
                 }
                 if (winner == null) {
@@ -2843,7 +2843,7 @@ class PowConnectionCoordinator(
                 PowSocksConnectOnly.setFailFast(false)
             }
         }
-        val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress) { msg, warn ->
+        val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress, socksPort) { msg, warn ->
             PowStatusStore.note(msg, warn)
         } ?: return false
         // Switch relay to the verified Xray exit, drop old splices

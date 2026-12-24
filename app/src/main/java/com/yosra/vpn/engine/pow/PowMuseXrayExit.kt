@@ -51,6 +51,7 @@ internal class PowMuseXrayExit(context: Context) {
         val uri: String,
         val catalogCountry: String,
         val delayMs: Long,
+        val knownExitIp: String = "",
         val profile: ProxyProfile,
         val edge: MciEdge,
         val identity: com.yosra.vpn.profiles.RuntimeProxyIdentity,
@@ -66,9 +67,36 @@ internal class PowMuseXrayExit(context: Context) {
         strictCountry: String?,
         exitPort: Int,
         exitAddress: String,
+        currentExitSocksPort: Int,
         note: (String, Boolean) -> Unit,
     ): Winner? {
-        val candidates = candidates(strictCountry)
+        var candidates = candidates(strictCountry)
+        // Pre-filter: known exit IPs already flagged proxy/hosting
+        // are dropped before connecting (Heydar 25 Dec: a single
+        // Xray US exit was still blocked — datacenter IP). Unknown
+        // reputation stays; the live probe still decides.
+        val known = candidates.filter { it.knownExitIp.isNotBlank() }
+        if (known.isNotEmpty()) {
+            val flagged = coroutineScope {
+                known.map { c ->
+                    async {
+                        c to PowMuseAccess.reputationOfIp(
+                            currentExitSocksPort, c.knownExitIp,
+                        )
+                    }
+                }.awaitAll()
+            }.filter { (_, probe) ->
+                probe.proxyFlag == true || probe.hostingFlag == true
+            }.map { it.first.uri }.toHashSet()
+            if (flagged.isNotEmpty()) {
+                note(
+                    "Muse access: ${flagged.size} Xray exits pre-filtered " +
+                        "as flagged proxy/hosting IPs",
+                    true,
+                )
+                candidates = candidates.filter { it.uri !in flagged }
+            }
+        }
         if (candidates.isEmpty()) {
             note(
                 "Muse access: no cached Xray configs for a Muse country; " +
@@ -213,6 +241,7 @@ internal class PowMuseXrayExit(context: Context) {
         val seenNode = HashSet<String>()
         val perCountry = HashMap<String, Int>()
         val picked = mutableListOf<Triple<String, String, Long>>()
+        val knownExitIps = HashMap<String, String>()
         for (entry in verified) {
             if (picked.size >= PowMuseAccess.MAX_XRAY_ATTEMPTS) break
             if (entry.exitIp.isNotBlank() && !seenIp.add(entry.exitIp)) continue
@@ -222,6 +251,7 @@ internal class PowMuseXrayExit(context: Context) {
             if (strictCountry == null && count >= PER_COUNTRY_CAP) continue
             perCountry[entry.countryCode] = count + 1
             picked += Triple(entry.uri, entry.countryCode, entry.delayMs)
+            knownExitIps[entry.uri] = entry.exitIp
         }
         if (picked.size < PowMuseAccess.MAX_XRAY_ATTEMPTS) {
             val known = picked.map { it.first }.toHashSet()
@@ -238,7 +268,9 @@ internal class PowMuseXrayExit(context: Context) {
                 picked += Triple(uri, country, Long.MAX_VALUE)
             }
         }
-        return picked.mapNotNull { (uri, country, delay) -> prepare(store, uri, country, delay) }
+        return picked.mapNotNull { (uri, country, delay) ->
+            prepare(store, uri, country, delay, knownExitIps[uri].orEmpty())
+        }
     }
 
     private fun prepare(
@@ -246,6 +278,7 @@ internal class PowMuseXrayExit(context: Context) {
         uri: String,
         country: String,
         delayMs: Long,
+        knownExitIp: String = "",
     ): Candidate? {
         // ECH domain-form needs a key; only a cached key may be used,
         // never a fresh lookup on the phone network.
@@ -272,12 +305,13 @@ internal class PowMuseXrayExit(context: Context) {
             profile = profile,
             edge = MciEdge(direct.address, direct.port, "auto", 1),
             identity = direct.identity,
+            knownExitIp = knownExitIp,
         )
     }
 
     private companion object {
         const val BATCH_SIZE = 5
-        const val PER_COUNTRY_CAP = 2
+        const val PER_COUNTRY_CAP = 4
         const val BATCH_BUDGET_MS = 45_000L
     }
 }

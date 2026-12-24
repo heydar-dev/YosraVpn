@@ -36,7 +36,7 @@ internal object PowMuseAccess {
     const val MAX_ATTEMPTS = 4
 
     /** Xray chained-exit configs probed after Psiphon, bounded. */
-    const val MAX_XRAY_ATTEMPTS = 10
+    const val MAX_XRAY_ATTEMPTS = 30
 
     private const val PROBE_TIMEOUT_MS = 8_000
     private const val MAX_BODY_BYTES = 96 * 1024
@@ -210,12 +210,31 @@ internal object PowMuseAccess {
      * cleartext policy untouched and the request carries no
      * credentials, only the exit IP the server already sees.
      */
-    private fun fetchReputation(socksPort: Int): Reputation? {
+    /**
+     * Reputation of a known candidate exit IP, queried through the
+     * current exit so the phone network never sees it. Lets the
+     * Xray hunt pre-filter flagged exits before connecting.
+     */
+    suspend fun reputationOfIp(socksPort: Int, ip: String): ProbeResult =
+        withContext(Dispatchers.IO) {
+            val rep = runCatching { fetchReputation(socksPort, ip) }.getOrNull()
+            val verdict = classifyReputation(
+                rep?.countryCode.orEmpty(), rep?.proxy, rep?.hosting,
+            )
+            ProbeResult(
+                verdict, 0, rep?.countryCode.orEmpty(),
+                "candidate exit reputation proxy=${rep?.proxy} hosting=${rep?.hosting}",
+                exitIp = ip, proxyFlag = rep?.proxy,
+                hostingFlag = rep?.hosting, mobileFlag = rep?.mobile,
+            )
+        }
+
+    private fun fetchReputation(socksPort: Int, ip: String = ""): Reputation? {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
         Socket(proxy).use { socket ->
             socket.soTimeout = PROBE_TIMEOUT_MS
             socket.connect(InetSocketAddress.createUnresolved("ip-api.com", 80), PROBE_TIMEOUT_MS)
-            val request = "GET /json/?fields=status,countryCode,proxy,hosting,mobile,query " +
+            val request = "GET /json/$ip?fields=status,countryCode,proxy,hosting,mobile,query " +
                 "HTTP/1.1\r\nHost: ip-api.com\r\nAccept: application/json\r\n" +
                 "Connection: close\r\n\r\n"
             socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
