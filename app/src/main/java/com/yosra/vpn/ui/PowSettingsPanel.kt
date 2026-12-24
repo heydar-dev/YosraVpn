@@ -734,13 +734,13 @@ private fun PowAdvancedCard(
                     enabled = !psiphonOnly && !carrierH2,
                     sheetTitle = homeText("STUN opener (MASQUE HTTP/3)", "بازکنندهٔ STUN روی MASQUE HTTP/3"),
                     subtitle = homeText(
-                        "Opens the UDP path before connecting; no effect on download speed",
-                        "قبل از اتصال مسیر UDP را باز می‌کند؛ روی سرعت دانلود اثری ندارد",
+                        "Opens the UDP path before connecting; affects HTTP/3 attempts only",
+                        "قبل از اتصال مسیر UDP را باز می‌کند؛ فقط روی HTTP/3 اثر دارد",
                     ),
                     choices = listOf(
                         PowMenuChoice(
                             PowEngineSettings.OPENER_AUTO,
-                            homeText("Auto (recommended)", "خودکار (پیشنهادی)"),
+                            homeText("Auto", "خودکار"),
                             homeText(
                                 "Tries with STUN and without it during the search; keeps what answers.",
                                 "در جستجو هم با STUN و هم بدون آن امتحان می‌کند؛ هرکدام جواب داد همان می‌ماند.",
@@ -749,7 +749,7 @@ private fun PowAdvancedCard(
                         ),
                         PowMenuChoice(
                             PowEngineSettings.OPENER_STUN,
-                            homeText("Always STUN", "همیشه STUN"),
+                            homeText("Always STUN (default)", "همیشه STUN (پیش‌فرض)"),
                             homeText(
                                 "Only a STUN request opens the path, like a call starting.",
                                 "فقط درخواست STUN مسیر را باز می‌کند، مثل شروع یک تماس.",

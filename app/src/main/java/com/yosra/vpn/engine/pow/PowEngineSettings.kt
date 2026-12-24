@@ -83,12 +83,13 @@ data class PowEngineSettings(
     val gatewaySpeedMinKbps: Int = GATEWAY_SPEED_MIN_DEFAULT_KBPS,
     /**
      * Official core `--opener` for the MASQUE HTTP/3 dial: [OPENER_AUTO]
-     * (default; the core tries STUN+QUIC-v2 and no-STUN in the scan),
+     * (the core tries STUN+QUIC-v2 and no-STUN in the scan),
      * [OPENER_STUN] (STUN only), [OPENER_QUIC_V2] (QUIC-v2 only, no STUN)
-     * or [OPENER_OFF] (neither). It only opens the UDP path before the
+     * or [OPENER_OFF] (neither). Default [OPENER_STUN] (Heydar 25 Dec);
+     * only affects H3 attempts. It only opens the UDP path before the
      * handshake; it does not change download speed after connecting.
      */
-    val masqueOpenerMode: String = OPENER_AUTO,
+    val masqueOpenerMode: String = OPENER_STUN,
     /**
      * Gool exit country, used only when the carrier choice is gool
      * (official core gool: a WireGuard WARP tunnel inside the MASQUE
@@ -300,7 +301,7 @@ data class PowEngineSettings(
                 GATEWAY_SPEED_MIN_KBPS, GATEWAY_SPEED_MAX_KBPS,
             ),
             masqueOpenerMode = masqueOpenerMode.trim().lowercase()
-                .let { if (it in OPENER_MODES) it else OPENER_AUTO },
+                .let { if (it in OPENER_MODES) it else OPENER_STUN },
             // Country only now; legacy "off"/unknown lands on auto
             // country (activity is decided by the carrier choice).
             goolExitMode = goolExitMode.trim().lowercase()

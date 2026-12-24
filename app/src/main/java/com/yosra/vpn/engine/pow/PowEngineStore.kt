@@ -131,6 +131,22 @@ class PowEngineStore private constructor(context: Context) {
                 )
                 .apply()
         }
+        if (!prefs.getBoolean(KEY_DEFAULTS_20261225_MIGRATION, false)) {
+            // One-time (25 Dec 2026, Heydar): defaults on existing
+            // installs too — ranking Fast, STUN opener Always STUN
+            // (H3 attempts only), carrier Auto, scan Fast/turbo.
+            // Flag in the same edit: later manual choices persist.
+            prefs.edit()
+                .putBoolean(KEY_DEFAULTS_20261225_MIGRATION, true)
+                .putString(
+                    KEY_GATEWAY_SPEED_RANKING,
+                    PowEngineSettings.GATEWAY_SPEED_FAST,
+                )
+                .putString(KEY_MASQUE_OPENER, PowEngineSettings.OPENER_STUN)
+                .putString(KEY_CARRIER_CHOICE, PowCoreConfig.CHOICE_AUTO)
+                .putString(KEY_SCAN_MODE, PowCoreConfig.SCAN_TURBO)
+                .apply()
+        }
         // The real-verification toggle is gone: TLS + real-data
         // verification always runs at the app layer and the chosen
         // scan mode is never overridden, so the stored key is dead.
@@ -411,8 +427,8 @@ class PowEngineStore private constructor(context: Context) {
      */
     private fun readOpenerMode(): String = when (val raw = prefs.all[KEY_MASQUE_OPENER]) {
         is String -> raw
-        is Boolean -> if (raw) PowEngineSettings.OPENER_STUN else PowEngineSettings.OPENER_AUTO
-        else -> PowEngineSettings.OPENER_AUTO
+        is Boolean -> PowEngineSettings.OPENER_STUN
+        else -> PowEngineSettings.OPENER_STUN
     }
 
     private fun readLastConnect(): PowLastConnect {
@@ -491,6 +507,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_DEFAULTS_V2_MIGRATION = "defaults_v2_20261223"
         private const val KEY_TURBO_SCAN_DEFAULT_MIGRATION = "turbo_scan_default_20261223"
         private const val KEY_FAST_RANKING_DEFAULT_MIGRATION = "fast_ranking_default_20261224"
+        private const val KEY_DEFAULTS_20261225_MIGRATION = "defaults_20261225"
         private const val KEY_GOOL_CARRIER_MIGRATION = "gool_carrier_v1"
         private const val KEY_LAST_PROTOCOL = "last_connect_protocol"
         private const val KEY_LAST_TRANSPORT = "last_connect_transport"
