@@ -156,6 +156,11 @@ class PowConnectionCoordinator(
      * nor its own session watch (watchdog / network restore).
      */
     @Volatile private var chainEntryMode = false
+    @Volatile private var museAcceptedExitIp = ""
+    @Volatile private var museAcceptedExitCountry = ""
+    @Volatile private var xrayExitActive = false
+    @Volatile private var xrayExitCountry = ""
+    private val museXrayExit by lazy { PowMuseXrayExit(appContext) }
     /** User picked 'Psiphon only': no EoW core/WARP leg at all, for connect and every retune. */
     @Volatile private var psiphonOnly = false
     @Volatile private var innerReady = false
@@ -216,7 +221,8 @@ class PowConnectionCoordinator(
     fun isHealthyPath(): Boolean =
         !stopRequested.get() &&
             innerReady &&
-            (warpOnly || psiphonTunnelCount.get() > 0) &&
+            (warpOnly || psiphonTunnelCount.get() > 0 ||
+                (xrayExitActive && museXrayExit.isRunning())) &&
             (proxyMode || PowTun2Socks.isRunning) &&
             (directPsiphon || (aetherCore.isRunning() && aetherCore.isReady()))
 
@@ -605,6 +611,7 @@ class PowConnectionCoordinator(
         retuneSignal?.cancel()
         runCatching { aetherCore.signalStop() }
         runCatching { candidateCore?.signalStop() }
+        runCatching { museXrayExit.signalStop() }
     }
 
     fun notifyPathLost(reason: String) {
@@ -909,6 +916,7 @@ class PowConnectionCoordinator(
         AppLogRepository.info(LogSource.POW, "Inner-only rebuild ($reason)")
         innerReady = false
         return try {
+            stopXrayExit()
             discardPsiphonClient()
             if (stopRequested.get()) return false
             delay(400)
@@ -2126,6 +2134,7 @@ class PowConnectionCoordinator(
             chainEntryMode -> "Xray chain entry"
             psiphonOnly || directPsiphon -> "no WARP leg"
             currentSettings.handshakeActive -> "handshake helper active"
+            xrayExitActive -> "Muse Xray exit active"
             !outerCommitted || !aetherCore.isReady() -> "outer leg not ready"
             else -> null
         }
@@ -2203,6 +2212,7 @@ class PowConnectionCoordinator(
                         true,
                     )
                     runCatching { candidateCore?.signalStop() }
+        runCatching { museXrayExit.signalStop() }
                     return@launch
                 }
             }
@@ -2687,14 +2697,21 @@ class PowConnectionCoordinator(
                 LogSource.POW,
                 "Muse access probe attempt=$attempt/${PowMuseAccess.MAX_ATTEMPTS} " +
                     "verdict=${probe.verdict} http=${probe.httpStatus} " +
-                    "exitCountry=${probe.exitCountry.ifBlank { "unknown" }}: ${probe.reason}",
+                    "exitCountry=${probe.exitCountry.ifBlank { "unknown" }} " +
+                    "proxy=${probe.proxyFlag} hosting=${probe.hostingFlag} " +
+                    "mobile=${probe.mobileFlag}: ${probe.reason}",
             )
             when (probe.verdict) {
                 PowMuseAccess.Verdict.ACCEPTED -> {
+                    // Cache the accepted exit identity for this
+                    // session so recovery can recognise it.
+                    museAcceptedExitIp = probe.exitIp
+                    museAcceptedExitCountry = probe.exitCountry
                     PowStatusStore.note(
-                        "Muse access: Muse accepted this exit" +
+                        "Muse access: exit IP reputation is clean" +
                             if (probe.exitCountry.isNotBlank()) {
-                                " (exit country ${probe.exitCountry})"
+                                " (exit country ${probe.exitCountry}, " +
+                                    "not proxy/hosting)"
                             } else {
                                 ""
                             },
@@ -2704,23 +2721,22 @@ class PowConnectionCoordinator(
                 PowMuseAccess.Verdict.NETWORK_ERROR -> {
                     // Not proof of a block: keep this server, never loop.
                     PowStatusStore.note(
-                        "Muse access: Muse check did not answer clearly; " +
+                        "Muse access: exit IP reputation could not be " +
+                            "verified (muse.ai answering is not proof); " +
                             "keeping this exit without rotating",
                     )
                     return true
                 }
                 PowMuseAccess.Verdict.BLOCKED -> {
                     if (!PowMuseAccess.shouldRotate(probe.verdict, attempt)) {
+                        // Psiphon pool is limited and may be entirely
+                        // flagged: move to the larger Xray pool.
+                        if (tryMuseXrayExit(strictCountry)) return true
                         PowStatusStore.note(
-                            "Muse access: Muse still blocked after " +
-                                "${PowMuseAccess.MAX_ATTEMPTS} Psiphon servers; " +
-                                "staying connected — try the Xray chained exit",
-                            true,
-                        )
-                        AppLogRepository.warning(
-                            LogSource.POW,
                             "Muse access: still blocked after " +
-                                "${PowMuseAccess.MAX_ATTEMPTS} servers; staying on the last exit",
+                                "${PowMuseAccess.MAX_ATTEMPTS} Psiphon servers " +
+                                "and the Xray hunt; staying connected on Psiphon",
+                            true,
                         )
                         return true
                     }
@@ -2740,7 +2756,8 @@ class PowConnectionCoordinator(
                     }
                     attempt += 1
                     PowStatusStore.note(
-                        "Muse access: Muse blocked this server; trying another " +
+                        "Muse access: exit IP is flagged proxy/hosting or " +
+                            "blocked; trying another " +
                             "Psiphon server ($attempt of ${PowMuseAccess.MAX_ATTEMPTS})" +
                             if (strictCountry != null) {
                                 " in the same country $strictCountry"
@@ -2777,6 +2794,82 @@ class PowConnectionCoordinator(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Xray chained-exit hunt behind WARP. Psiphon stays alive and
+     * carrying traffic while candidates are probed; only a winner
+     * verified clean on its final port takes over, fail-closed.
+     * Proxy mode: Psiphon owns the user port, so it is discarded
+     * first and rebuilt if the winner restart fails.
+     */
+    private suspend fun tryMuseXrayExit(strictCountry: String?): Boolean {
+        if (directPsiphon || psiphonOnly || warpOnly || chainEntryMode ||
+            stopRequested.get() || !aetherCore.isRunning() || !aetherCore.isReady()
+        ) {
+            return false
+        }
+        val exitPort = if (proxyMode) socksPort else PowCoreConfig.XRAY_EXIT_SOCKS_PORT
+        val exitAddress = if (proxyMode) {
+            runCatching {
+                com.yosra.vpn.settings.AdvancedSettingsStore(appContext)
+                    .snapshot().socksAddress
+            }.getOrDefault("127.0.0.1")
+        } else {
+            "127.0.0.1"
+        }
+        if (proxyMode) {
+            // Free the user port for the winner; closed = fail-closed.
+            PowSocksConnectOnly.setFailFast(true)
+            try {
+                discardPsiphonClient()
+                delay(600)
+                val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress) { msg, warn ->
+                    PowStatusStore.note(msg, warn)
+                }
+                if (winner == null) {
+                    // Return to Psiphon directly, no re-hunt.
+                    val keep = strictCountry != null
+                    return connectPsiphonThroughLadder(keep, retune = true)
+                }
+                xrayExitActive = true
+                xrayExitCountry = winner.exitCountry
+                museAcceptedExitIp = winner.exitIp
+                museAcceptedExitCountry = winner.exitCountry
+                PowLiveExit.publish(exitPort, false)
+                return true
+            } finally {
+                PowSocksConnectOnly.setFailFast(false)
+            }
+        }
+        val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress) { msg, warn ->
+            PowStatusStore.note(msg, warn)
+        } ?: return false
+        // Switch relay to the verified Xray exit, drop old splices
+        // so apps reconnect through it, then discard Psiphon.
+        socksPort = exitPort
+        PowSocksConnectOnly.setUpstreamPort(exitPort)
+        PowSocksConnectOnly.setSecondaryPort(0)
+        PowSocksConnectOnly.dropRelays()
+        xrayExitActive = true
+        xrayExitCountry = winner.exitCountry
+        museAcceptedExitIp = winner.exitIp
+        museAcceptedExitCountry = winner.exitCountry
+        PowLiveExit.publish(exitPort, false)
+        discardPsiphonClient()
+        return true
+    }
+
+    private suspend fun stopXrayExit() {
+        if (!xrayExitActive && !runCatching { museXrayExit.isRunning() }.getOrDefault(false)) return
+        xrayExitActive = false
+        xrayExitCountry = ""
+        runCatching { museXrayExit.stop() }
+        if (!proxyMode) {
+            socksPort = SOCKS_PORT
+            PowSocksConnectOnly.setUpstreamPort(SOCKS_PORT)
+            PowLiveExit.publish(SOCKS_PORT, false)
         }
     }
 
@@ -3073,6 +3166,7 @@ class PowConnectionCoordinator(
         innerCallbacksArmed.set(false)
         PowSocksConnectOnly.setFailFast(false)
         withContext(Dispatchers.IO + NonCancellable) {
+            stopXrayExit()
             runCatching { sidecar.stop() }
             discardPsiphonClient()
             PowTun2Socks.stop()
@@ -3342,6 +3436,7 @@ class PowConnectionCoordinator(
         if (stopRequested.get() || !innerReady) return false
         if (!proxyMode && !PowTun2Socks.isRunning) return false
         if (directPsiphon) return true
+        if (xrayExitActive && !museXrayExit.isRunning()) return false
         return aetherCore.isRunning()
     }
 
@@ -3695,6 +3790,7 @@ class PowConnectionCoordinator(
         )
         innerReady = false
         return try {
+            stopXrayExit()
             discardPsiphonClient()
             delay(350)
             if (stopRequested.get()) return false

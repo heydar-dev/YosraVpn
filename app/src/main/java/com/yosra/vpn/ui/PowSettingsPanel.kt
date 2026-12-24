@@ -473,10 +473,12 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                         icon = Icons.Outlined.Public,
                         title = homeText("Muse access", "دسترسی به میوس"),
                         subtitle = homeText(
-                            "Checks Muse through the Psiphon exit and switches " +
-                                "server until Muse accepts it (country stays as chosen)",
-                            "میوس را از خروجی سایفون چک می‌کند و سرور را عوض می‌کند " +
-                                "تا میوس قبولش کند (کشور همان انتخابی می‌ماند)",
+                            "Checks the exit IP reputation (ip-api.com, through " +
+                                "the tunnel) and switches Psiphon server, then Xray " +
+                                "exit, until the IP is clean (country stays as chosen)",
+                            "اعتبار آی‌پی خروجی را از داخل تونل چک می‌کند (ip-api.com) " +
+                                "و سرور سایفون و بعد خروجی Xray را عوض می‌کند تا آی‌پی " +
+                                "تمیز شود (کشور همان انتخابی می‌ماند)",
                         ),
                         checked = settings.museAccess,
                         accent = accent,

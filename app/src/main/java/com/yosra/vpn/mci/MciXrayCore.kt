@@ -53,6 +53,7 @@ class MciXrayCore(
         routes: List<MciXrayBatchRoute>,
         profile: ProxyProfile,
         logLevel: String = "warning",
+        domesticDirectEnabled: Boolean? = null,
     ): XrayStartupTiming = lifecycleMutex.withLock {
         stopLocked()
         require(routes.isNotEmpty()) { "Batch route list is empty" }
@@ -61,7 +62,14 @@ class MciXrayCore(
             configName = "xray-route-batch-${routes.first().settings.socksPort}-${routes.size}.json",
             configText = MciXrayConfigBuilder.buildBatch(routes, profile, logLevel),
             listeners = routes.map { it.settings.socksAddress to it.settings.socksPort },
+            domesticDirectEnabled = domesticDirectEnabled,
         )
+    }
+
+    /** Non-blocking stop for signal paths: destroy the process only. */
+    fun signalStop() {
+        runCatching { process?.destroy() }
+        process = null
     }
 
     private suspend fun startLocked(
@@ -69,6 +77,7 @@ class MciXrayCore(
         configName: String,
         configText: String,
         listeners: List<Pair<String, Int>>,
+        domesticDirectEnabled: Boolean? = null,
     ): XrayStartupTiming {
         AppLogRepository.info(LogSource.XRAY, "Starting core for $label")
         val binary = File(context.applicationInfo.nativeLibraryDir, "libxray.so")
@@ -80,7 +89,10 @@ class MciXrayCore(
         }
 
         DomesticDirect.ensure(context)
-        DomesticDirect.applyEnabled(com.yosra.vpn.settings.NetworkGuardStore.get(context).snapshot().iranDirect)
+        DomesticDirect.applyEnabled(
+            domesticDirectEnabled
+                ?: com.yosra.vpn.settings.NetworkGuardStore.get(context).snapshot().iranDirect,
+        )
         val configStarted = SystemClock.elapsedRealtime()
         val config = File(context.filesDir, configName).apply {
             writeText(configText, Charsets.UTF_8)

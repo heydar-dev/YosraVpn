@@ -2,7 +2,9 @@ package com.yosra.vpn.engine.pow
 
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.Socket
 import java.net.URL
+import org.json.JSONObject
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
@@ -28,8 +30,13 @@ import kotlinx.coroutines.withContext
  * the exit — the steps say so honestly instead of looping forever.
  */
 internal object PowMuseAccess {
-    /** Total Psiphon servers probed per connect, first one included. */
-    const val MAX_ATTEMPTS = 8
+    /** Psiphon servers probed per connect (first included). Heydar
+     * 25 Dec: Psiphon pool is limited and may be entirely flagged
+     * by Muse, so cap low and move to the larger Xray pool sooner. */
+    const val MAX_ATTEMPTS = 4
+
+    /** Xray chained-exit configs probed after Psiphon, bounded. */
+    const val MAX_XRAY_ATTEMPTS = 10
 
     private const val PROBE_TIMEOUT_MS = 8_000
     private const val MAX_BODY_BYTES = 96 * 1024
@@ -39,9 +46,15 @@ internal object PowMuseAccess {
     data class ProbeResult(
         val verdict: Verdict,
         val httpStatus: Int,
-        /** Measured exit country from the trace probe, "" if unknown. */
+        /** Measured exit country, "" if unknown. */
         val exitCountry: String,
         val reason: String,
+        /** Exit IP the outside world sees, "" if unmeasured. */
+        val exitIp: String = "",
+        /** Reputation flags; null = reputation source did not answer. */
+        val proxyFlag: Boolean? = null,
+        val hostingFlag: Boolean? = null,
+        val mobileFlag: Boolean? = null,
     )
 
     /**
@@ -78,17 +91,42 @@ internal object PowMuseAccess {
     fun isSupportedCountry(code: String): Boolean =
         code.trim().uppercase(Locale.US) in SUPPORTED_COUNTRIES
 
-    /** Pure classification, unit-tested. [exitCountry] "" = unmeasured. */
-    fun classify(httpStatus: Int, body: String, exitCountry: String): Verdict {
+    /**
+     * Pure classification, unit-tested. Run-121 evidence (Heydar,
+     * 25 Dec): muse.ai homepage answered HTTP 200 through a Psiphon
+     * US exit while Muse still showed its lock screen inside, so a
+     * 200 alone is NEVER acceptance any more. Acceptance requires a
+     * Muse launch country AND a clean exit-IP reputation
+     * (not flagged proxy/VPN, not hosting/datacenter). A flagged
+     * reputation rotates; unknown reputation is unverified, not a
+     * pass and not proof of a block.
+     */
+    fun classify(
+        httpStatus: Int,
+        body: String,
+        exitCountry: String,
+        proxyFlag: Boolean? = null,
+        hostingFlag: Boolean? = null,
+    ): Verdict {
         val text = body.lowercase(Locale.US)
         if (BLOCK_MARKERS.any { it in text }) return Verdict.BLOCKED
         val country = exitCountry.trim().uppercase(Locale.US)
         if (country.length == 2 && !isSupportedCountry(country)) return Verdict.BLOCKED
-        if (httpStatus in 200..399) return Verdict.ACCEPTED
-        // 403/429/5xx without a clear marker is not proof of a geo
-        // block; rotating on it would loop on ordinary failures.
+        if (proxyFlag == true || hostingFlag == true) return Verdict.BLOCKED
+        if (country.length == 2 && proxyFlag == false && hostingFlag == false) {
+            return Verdict.ACCEPTED
+        }
+        // Homepage 200 with unknown reputation/country proves
+        // nothing about the logged-in lock screen.
         return Verdict.NETWORK_ERROR
     }
+
+    /** Reputation-only verdict for an exit, unit-tested. */
+    fun classifyReputation(
+        exitCountry: String,
+        proxyFlag: Boolean?,
+        hostingFlag: Boolean?,
+    ): Verdict = classify(0, "", exitCountry, proxyFlag, hostingFlag)
 
     /** Rotation is bounded and only a clear block rotates. */
     fun shouldRotate(verdict: Verdict, attempt: Int, maxAttempts: Int = MAX_ATTEMPTS): Boolean =
@@ -112,28 +150,100 @@ internal object PowMuseAccess {
      * the exit; nothing is resolved or sent on the phone network.
      */
     suspend fun probe(socksPort: Int): ProbeResult = withContext(Dispatchers.IO) {
-        val exitCountry = runCatching { fetchTraceCountry(socksPort) }.getOrDefault("")
+        // Reputation first: it is the signal that decides rotation.
+        // ip-api.com free endpoint (no key; HTTP only on the free
+        // tier) is queried THROUGH the exit SOCKS, so it sees and
+        // judges the exit IP itself; nothing is sent on the phone
+        // network. The settings subtitle discloses this check.
+        val reputation = runCatching { fetchReputation(socksPort) }.getOrNull()
+        val exitCountry = reputation?.countryCode?.takeIf { it.length == 2 }
+            ?: runCatching { fetchTraceCountry(socksPort) }.getOrDefault("")
         val muse = runCatching { fetchMuse(socksPort) }
-        val (status, body) = muse.getOrElse {
-            // The exit answered the trace but Muse did not answer at
-            // all: a network error, not proof of a block.
-            return@withContext ProbeResult(
-                Verdict.NETWORK_ERROR, 0, exitCountry,
-                "muse.ai did not answer through the exit",
-            )
+        val (status, body) = muse.getOrElse { 0 to "" }
+        val verdict = classify(
+            status, body, exitCountry,
+            reputation?.proxy, reputation?.hosting,
+        )
+        val flags = buildString {
+            append("proxy=").append(reputation?.proxy?.toString() ?: "unknown")
+            append(" hosting=").append(reputation?.hosting?.toString() ?: "unknown")
+            append(" mobile=").append(reputation?.mobile?.toString() ?: "unknown")
         }
-        val verdict = classify(status, body, exitCountry)
         val reason = when (verdict) {
-            Verdict.ACCEPTED -> "muse.ai answered HTTP $status" +
-                if (exitCountry.isNotBlank()) ", exit country $exitCountry" else ""
+            Verdict.ACCEPTED ->
+                "exit country $exitCountry, clean IP reputation ($flags); " +
+                    "muse.ai HTTP $status alone is not the acceptance"
             Verdict.BLOCKED -> when {
                 exitCountry.isNotBlank() && !isSupportedCountry(exitCountry) ->
-                    "exit country $exitCountry is not a Muse launch country"
+                    "exit country $exitCountry is not a Muse launch country ($flags)"
+                reputation?.proxy == true || reputation?.hosting == true ->
+                    "exit IP flagged as proxy/hosting ($flags), country " +
+                        exitCountry.ifBlank { "unknown" } +
+                        "; Muse lock screen expected despite muse.ai HTTP $status"
                 else -> "muse.ai returned its country/waitlist block (HTTP $status)"
             }
-            Verdict.NETWORK_ERROR -> "muse.ai HTTP $status without a clear block marker"
+            Verdict.NETWORK_ERROR ->
+                "exit reputation unverified ($flags, country " +
+                    exitCountry.ifBlank { "unknown" } +
+                    "); muse.ai HTTP $status does not prove access"
         }
-        ProbeResult(verdict, status, exitCountry, reason)
+        ProbeResult(
+            verdict, status, exitCountry, reason,
+            exitIp = reputation?.query.orEmpty(),
+            proxyFlag = reputation?.proxy,
+            hostingFlag = reputation?.hosting,
+            mobileFlag = reputation?.mobile,
+        )
+    }
+
+    private data class Reputation(
+        val query: String,
+        val countryCode: String,
+        val proxy: Boolean?,
+        val hosting: Boolean?,
+        val mobile: Boolean?,
+    )
+
+    /**
+     * Plain HTTP/1.1 to ip-api.com through the exit SOCKS socket.
+     * The free tier has no HTTPS; a raw socket keeps the app's
+     * cleartext policy untouched and the request carries no
+     * credentials, only the exit IP the server already sees.
+     */
+    private fun fetchReputation(socksPort: Int): Reputation? {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        Socket(proxy).use { socket ->
+            socket.soTimeout = PROBE_TIMEOUT_MS
+            socket.connect(InetSocketAddress.createUnresolved("ip-api.com", 80), PROBE_TIMEOUT_MS)
+            val request = "GET /json/?fields=status,countryCode,proxy,hosting,mobile,query " +
+                "HTTP/1.1\r\nHost: ip-api.com\r\nAccept: application/json\r\n" +
+                "Connection: close\r\n\r\n"
+            socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
+            socket.getOutputStream().flush()
+            val buffer = ByteArray(MAX_BODY_BYTES)
+            var total = 0
+            val input = socket.getInputStream()
+            while (total < buffer.size) {
+                val read = input.read(buffer, total, buffer.size - total)
+                if (read <= 0) break
+                total += read
+            }
+            val raw = String(buffer, 0, total, Charsets.UTF_8)
+            val jsonText = raw.substringAfter("\r\n\r\n", "")
+            if (jsonText.isBlank()) return null
+            val json = JSONObject(jsonText)
+            if (json.optString("status") != "success") return null
+            fun flag(name: String): Boolean? =
+                if (json.has(name) && !json.isNull(name)) json.optBoolean(name) else null
+            return Reputation(
+                query = json.optString("query"),
+                countryCode = json.optString("countryCode")
+                    .trim().uppercase(Locale.US),
+                proxy = flag("proxy"),
+                hosting = flag("hosting"),
+                mobile = flag("mobile"),
+            )
+        }
     }
 
     private fun openThroughExit(socksPort: Int, url: String): HttpsURLConnection {

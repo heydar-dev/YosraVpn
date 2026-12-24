@@ -17,6 +17,9 @@ object PowCoreConfig {
     /** Official Aether core SOCKS; Psiphon, WARP-only and Xray chained entry ride it. */
     const val CHAIN_SOCKS_PORT = 1820
 
+    /** Muse-access Xray chained-exit SOCKS (TUN mode). */
+    const val XRAY_EXIT_SOCKS_PORT = 1821
+
     // Psiphon tunnel 2 ("two tunnels at once").
     const val SIDECAR_SOCKS_PORT = 1823
 

@@ -35,19 +35,55 @@ class PowMuseAccessTest {
     }
 
     @Test
-    fun `supported country without markers is accepted`() {
+    fun `homepage 200 alone is never acceptance`() {
+        // Run-121 device evidence: muse.ai 200, lock screen inside.
         assertEquals(
-            PowMuseAccess.Verdict.ACCEPTED,
+            PowMuseAccess.Verdict.NETWORK_ERROR,
             PowMuseAccess.classify(200, "<html>muse</html>", "US"),
         )
         assertEquals(
-            PowMuseAccess.Verdict.ACCEPTED,
-            PowMuseAccess.classify(302, "", "DE"),
+            PowMuseAccess.Verdict.NETWORK_ERROR,
+            PowMuseAccess.classify(200, "<html>muse</html>", ""),
         )
-        // Unmeasured country + clean page: conservative accept, no loop.
+    }
+
+    @Test
+    fun `clean reputation in launch country is accepted`() {
         assertEquals(
             PowMuseAccess.Verdict.ACCEPTED,
-            PowMuseAccess.classify(200, "<html>muse</html>", ""),
+            PowMuseAccess.classify(200, "<html>muse</html>", "US", false, false),
+        )
+        assertEquals(
+            PowMuseAccess.Verdict.ACCEPTED,
+            PowMuseAccess.classifyReputation("DE", false, false),
+        )
+    }
+
+    @Test
+    fun `flagged proxy or hosting reputation rotates`() {
+        assertEquals(
+            PowMuseAccess.Verdict.BLOCKED,
+            PowMuseAccess.classify(200, "<html>muse</html>", "US", true, false),
+        )
+        assertEquals(
+            PowMuseAccess.Verdict.BLOCKED,
+            PowMuseAccess.classify(200, "<html>muse</html>", "US", false, true),
+        )
+        assertEquals(
+            PowMuseAccess.Verdict.BLOCKED,
+            PowMuseAccess.classifyReputation("GB", true, true),
+        )
+    }
+
+    @Test
+    fun `xray rotation bound is finite`() {
+        assertEquals(10, PowMuseAccess.MAX_XRAY_ATTEMPTS)
+        assertFalse(
+            PowMuseAccess.shouldRotate(
+                PowMuseAccess.Verdict.BLOCKED,
+                PowMuseAccess.MAX_XRAY_ATTEMPTS,
+                PowMuseAccess.MAX_XRAY_ATTEMPTS,
+            ),
         )
     }
 
