@@ -235,9 +235,10 @@ internal object PowPsiphonProtocols {
         // Keep one establish window so it can advance through its candidates.
         if (!direct && masqueH2 && selection == "auto") {
             val existing = ladder(direct)
+            // Fast method before the slow fronted fallback.
             return masqueH2Auto + listOf(
-                existing.first { it.name == "A" },
                 existing.first { it.name == "F" },
+                existing.first { it.name == "A" },
             )
         }
         if (selection !in MANUAL_METHODS) return ladder(direct)

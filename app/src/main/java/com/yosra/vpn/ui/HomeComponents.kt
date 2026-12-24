@@ -2174,6 +2174,11 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         text.startsWith("Muse access: replacement") -> PowStepCopy(
             "دسترسی به میوس: سرور جایگزین سایفون به‌موقع وصل نشد",
         )
+        text.startsWith("Psiphon method") -> PowStepCopy(
+            "سایفون با روش " + text.removePrefix("Psiphon method ").substringBefore(" ") +
+                " وصل شد" +
+                if ("slower method" in text) " (روش کندتر؛ روش سریع وصل نشد)" else "",
+        )
         text.startsWith("Official Aether core failed") ->
             PowStepCopy("هستهٔ رسمی Aether اجرا نشد")
         else -> PowStepCopy(PowStatusCopy.errorHint(true, text) ?: "مرحلهٔ اتصال")

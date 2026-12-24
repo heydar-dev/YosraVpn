@@ -2973,6 +2973,11 @@ class PowConnectionCoordinator(
     /** Remembered winner for this network, or the lower-RTT strategy when both were measured. */
     private fun rememberedLadderStart(): Int {
         if (currentSettings.psiphonStrategy != "auto") return 0
+        // Auto behind WARP always tries the fast method F first
+        // (Heydar 25 Dec): a remembered slow-method winner must not
+        // skip the untried fast method. F failing falls through to
+        // the slow fallback in the same ladder.
+        if (!directPsiphon && !usesMasqueH2()) return 0
         // Auto behind MASQUE H2 always starts with the native window; the
         // remembered F/A index must not skip it for a fallback method.
         if (usesMasqueH2()) return 0
@@ -3144,6 +3149,26 @@ class PowConnectionCoordinator(
         innerReady = true
         connectedSignal?.complete(Unit)
         retuneSignal?.complete(Unit)
+        runCatching {
+            val won = activeLadder().getOrNull(winnerIndex())
+            if (won != null && won.name != "native") {
+                val slow = won.name in setOf("A", "U")
+                PowStatusStore.note(
+                    "Psiphon method ${won.name} connected" +
+                        if (slow && currentSettings.psiphonStrategy == "auto") {
+                            " (slower method; the fast method did not connect)"
+                        } else {
+                            ""
+                        },
+                    slow && currentSettings.psiphonStrategy == "auto",
+                )
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Psiphon connected via method ${won.name} (${won.label})" +
+                        if (slow) " — slower method" else " — fast method",
+                )
+            }
+        }
         AppLogRepository.success(
             LogSource.POW,
             if (directPsiphon) "Psiphon connected" else "Psiphon connected through WARP",
