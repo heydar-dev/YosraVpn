@@ -348,6 +348,11 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             ), icon = Icons.Outlined.Route,
         ),
     )
+    // Setting conflicts (Heydar 25 Dec): incompatible rows are
+    // disabled with a same-language reason instead of silently
+    // doing nothing. Psiphon-only never starts the WARP carrier,
+    // so carrier/scan rows cannot take effect there.
+    val psiphonOnly = settings.exitMode == PowEngineSettings.EXIT_PSIPHON
     val usesCleanH2 = settings.carrierChoice in setOf(
         PowCoreConfig.CHOICE_AUTO,
         PowCoreConfig.CHOICE_MASQUE_H2,
@@ -381,6 +386,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                 PowPickerRow(
                     icon = Icons.Outlined.Route,
                     label = homeText("Carrier type", "نوع حامل"),
+                    enabled = !psiphonOnly,
                     sheetTitle = homeText("Carrier type", "نوع حامل"),
                     choices = carriers,
                     selectedId = settings.carrierChoice,
@@ -423,6 +429,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                 PowPickerRow(
                     icon = Icons.Outlined.Radar,
                     label = homeText("Search mode", "حالت جستجو"),
+                    enabled = !psiphonOnly,
                     sheetTitle = homeText("Search mode", "حالت جستجو"),
                     choices = scans,
                     selectedId = settings.scanMode,
@@ -475,6 +482,22 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                         accent = accent,
                         onCheckedChange = { store.save(settings.copy(museAccess = it)) },
                     )
+                } else {
+                    // Gool/WARP-only has no Psiphon exit to rotate:
+                    // shown disabled with the reason, never silent.
+                    PowRowDivider()
+                    PowSwitchRow(
+                        icon = Icons.Outlined.Public,
+                        title = homeText("Muse access", "دسترسی به میوس"),
+                        subtitle = homeText(
+                            "Needs a Psiphon exit; gool/WARP-only cannot rotate servers",
+                            "به خروجی سایفون نیاز دارد؛ گول و WARP تنها سرور عوض نمی‌کنند",
+                        ),
+                        checked = false,
+                        accent = accent,
+                        onCheckedChange = {},
+                        enabled = false,
+                    )
                 }
             }
             PowAdvancedCard(store = store, settings = settings, scans = scans, accent = accent)
@@ -491,6 +514,10 @@ private fun PowAdvancedCard(
     accent: Color,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val psiphonOnly = settings.exitMode == PowEngineSettings.EXIT_PSIPHON
+    val warpOnly = settings.exitMode == PowEngineSettings.EXIT_WARP
+    val carrierH3 = settings.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H3
+    val carrierH2 = settings.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H2
     val chevron by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(260),
@@ -626,6 +653,7 @@ private fun PowAdvancedCard(
                 PowPickerRow(
                     icon = Icons.Outlined.NetworkCheck,
                     label = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
+                    enabled = !psiphonOnly,
                     sheetTitle = homeText("Gateway speed ranking", "رتبه‌بندی سرعت گیت‌وی"),
                     subtitle = homeText(
                         "Fast connects first and searches after; Best speed checks before connecting",
@@ -669,6 +697,7 @@ private fun PowAdvancedCard(
                     PowPickerRow(
                         icon = Icons.Outlined.Speed,
                         label = homeText("Minimum gateway speed", "حداقل سرعت گیت‌وی"),
+                    enabled = !psiphonOnly,
                         sheetTitle = homeText("Minimum gateway speed", "حداقل سرعت گیت‌وی"),
                         subtitle = homeText(
                             "Slower than this counts as a slow gateway",
@@ -700,6 +729,7 @@ private fun PowAdvancedCard(
                 PowPickerRow(
                     icon = Icons.Outlined.Radar,
                     label = homeText("STUN opener", "بازکنندهٔ STUN"),
+                    enabled = !psiphonOnly && !carrierH2,
                     sheetTitle = homeText("STUN opener (MASQUE HTTP/3)", "بازکنندهٔ STUN روی MASQUE HTTP/3"),
                     subtitle = homeText(
                         "Opens the UDP path before connecting; no effect on download speed",
@@ -747,14 +777,16 @@ private fun PowAdvancedCard(
                     accent = accent,
                     onSelect = { store.save(settings.copy(masqueOpenerMode = it)) },
                 )
-                // Handshake exit moves a QUIC connection, so it only
-                // exists on MASQUE HTTP/3: shown only when HTTP/3 is the
-                // chosen carrier, hidden on Auto and HTTP/2.
-                if (settings.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H3) {
+                // Handshake exit moves a QUIC connection: MASQUE
+                // HTTP/3 + WARP-only only. Shown disabled with the
+                // reason on gool/Auto/HTTP/2/Psiphon exit instead of
+                // hidden or silently inactive (Heydar 25 Dec).
+                run {
                     PowRowDivider()
                     PowPickerRow(
                         icon = Icons.Outlined.Explore,
                         label = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
+                        enabled = carrierH3 && warpOnly,
                         sheetTitle = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
                         subtitle = homeText(
                             "WARP-only and MASQUE HTTP/3 carrier only; slower start, then direct at full speed. Inactive with a Psiphon exit.",
@@ -864,6 +896,7 @@ private fun PowAdvancedCard(
             PowPickerRow(
                 icon = Icons.Outlined.Route,
                 label = homeText("Psiphon connection strategy", "روش اتصال سایفون"),
+                enabled = !warpOnly,
                 sheetTitle = homeText("Psiphon connection strategy", "روش اتصال سایفون"),
                 subtitle = homeText("Choose how the inner tunnel connects. Applies next connection.", "روش برقراری تونل داخلی سایفون را انتخاب کنید. از اتصال بعدی اعمال می‌شود."),
                 choices = listOf(
@@ -898,6 +931,7 @@ private fun PowAdvancedCard(
             PowPickerRow(
                 icon = Icons.Outlined.Shield,
                 label = homeText("HTTP/2 obfuscation", "مبهم‌سازی HTTP/2"),
+                enabled = !carrierH3 && !psiphonOnly,
                 sheetTitle = homeText("Obfuscation on MASQUE HTTP/2", "مبهم‌سازی روی MASQUE HTTP/2"),
                 choices = obfuscations,
                 selectedId = settings.h2Obfuscation,
@@ -908,6 +942,7 @@ private fun PowAdvancedCard(
             PowPickerRow(
                 icon = Icons.Outlined.Shield,
                 label = homeText("H2 fragment", "H2 fragment"),
+                enabled = !carrierH3 && !psiphonOnly,
                 sheetTitle = homeText("H2 fragment (MASQUE HTTP/2)", "H2 fragment (MASQUE HTTP/2)"),
                 choices = fragments,
                 selectedId = settings.h2FragmentMode,
@@ -928,6 +963,7 @@ private fun PowAdvancedCard(
             PowPickerRow(
                 icon = Icons.Outlined.Fingerprint,
                 label = homeText("Connection fingerprint", "فینگرپرینت اتصال"),
+                enabled = !carrierH3 && !psiphonOnly,
                 subtitle = homeText("If it won't connect, try another one", "اگه وصل نشدی، یکی دیگه رو امتحان کن"),
                 sheetTitle = homeText("Connection fingerprint", "فینگرپرینت اتصال"),
                 choices = fingerprints,
@@ -939,6 +975,7 @@ private fun PowAdvancedCard(
             PowPickerRow(
                 icon = Icons.Outlined.Public,
                 label = homeText("IP address type", "نوع آدرس IP"),
+                    enabled = !psiphonOnly,
                 subtitle = homeText("If it won't connect, try IPv6", "اگه وصل نشدی، IPv6 رو امتحان کن"),
                 sheetTitle = homeText("IP address type", "نوع آدرس IP"),
                 choices = ipVersions,
@@ -954,9 +991,10 @@ private fun PowAdvancedCard(
                     "Faster; each site keeps one tunnel",
                     "سریع‌تر؛ هر سایت از یک تونل ثابت",
                 ),
-                checked = settings.psiphonTunnelPool,
+                checked = settings.psiphonTunnelPool && !settings.museAccess,
                 accent = accent,
                 onCheckedChange = { store.save(settings.copy(psiphonTunnelPool = it)) },
+                enabled = !warpOnly && !settings.museAccess,
             )
             PowRowDivider()
             PowSwitchRow(
@@ -1156,12 +1194,19 @@ internal fun PowSwitchRow(
     checked: Boolean,
     accent: Color,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .alpha(if (enabled) 1f else 0.45f)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1192,6 +1237,7 @@ internal fun PowSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = null,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedTrackColor = accent,
                 checkedThumbColor = Color.White,
@@ -1255,6 +1301,7 @@ internal fun PowPickerRow(
     tileTint: Color = accent,
     subtitle: String? = null,
     unlistedTitle: String? = null,
+    enabled: Boolean = true,
 ) {
     var open by remember { mutableStateOf(false) }
     val selected = choices.firstOrNull { it.id == selectedId }
@@ -1264,7 +1311,8 @@ internal fun PowPickerRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .clickable { open = true }
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled) { open = true }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

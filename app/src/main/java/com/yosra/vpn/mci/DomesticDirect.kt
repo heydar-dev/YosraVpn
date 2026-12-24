@@ -32,9 +32,16 @@ object DomesticDirect {
         enabled = value
     }
 
+    /** Never-direct: Muse/Meta must always leave via the exit. */
+    private val NEVER_DIRECT = listOf(
+        "muse.ai", "meta.ai", "meta.com", "facebook.com",
+        "instagram.com", "fbcdn.net", "whatsapp.net",
+    )
+
     fun isDomesticHost(host: String): Boolean {
         val name = host.trim().trimEnd('.').lowercase()
         if (name.length <= 3) return false
+        if (NEVER_DIRECT.any { name == it || name.endsWith(".$it") }) return false
         // Manual whitelist always bypasses the tunnel (independent of Iran-direct toggle).
         if (isWhitelisted(name)) return true
         if (!enabled) return false

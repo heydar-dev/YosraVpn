@@ -3095,7 +3095,8 @@ class PowConnectionCoordinator(
     }
 
     private fun sidecarWanted(): Boolean =
-        currentSettings.psiphonTunnelPool && !proxyMode && !warpOnly && !stopRequested.get()
+        currentSettings.psiphonTunnelPool && !currentSettings.museAccess &&
+            !proxyMode && !warpOnly && !stopRequested.get()
 
     /** Tunnel 2 follows tunnel 1: started (or re-routed) each time tunnel 1 connects. */
     private fun maybeStartSidecar() {

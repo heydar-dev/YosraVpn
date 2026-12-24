@@ -500,7 +500,7 @@ class YosraVpnService : VpnService() {
             .addDisallowedApplication(packageName)
             .apply {
                 setUnderlyingNetworks(arrayOf(underlyingNetwork))
-                if (settings.ipv4Only) allowFamily(OsConstants.AF_INET)
+                if (settings.ipv4Only) blockIpv6Leak()
             }
             .establish()
     }

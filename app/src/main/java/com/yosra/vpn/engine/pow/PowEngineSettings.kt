@@ -162,8 +162,22 @@ data class PowEngineSettings(
     fun withRequestedExitCountry(code: String): PowEngineSettings =
         if (exitMode == EXIT_WARP) validated() else copy(exitCountryCode = code).validated()
 
-    fun validated(): PowEngineSettings = validatedRaw().let {
-        it.copy(chainPsiphon = it.exitMode == EXIT_CHAIN || it.exitMode == EXIT_PSIPHON)
+    fun validated(): PowEngineSettings = validatedRaw().let { raw ->
+        // Setting conflicts are normalised truthfully, never silently
+        // ignored at connect time (Heydar 25 Dec): handshake-via only
+        // exists on MASQUE HTTP/3 + WARP-only (gool is the foreign
+        // exit itself), Muse access only with a Psiphon exit, and
+        // the two-tunnel pool never runs with Muse access (the
+        // probe/rotation owns the single exit).
+        val handshakeOk = raw.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H3 &&
+            raw.exitMode == EXIT_WARP
+        val museOk = raw.exitMode != EXIT_WARP
+        raw.copy(
+            chainPsiphon = raw.exitMode == EXIT_CHAIN || raw.exitMode == EXIT_PSIPHON,
+            handshakeExitMode = if (handshakeOk) raw.handshakeExitMode else HANDSHAKE_OFF,
+            museAccess = raw.museAccess && museOk,
+            psiphonTunnelPool = raw.psiphonTunnelPool && !raw.museAccess,
+        )
     }
 
     private fun validatedRaw(): PowEngineSettings {
