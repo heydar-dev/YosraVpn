@@ -113,6 +113,11 @@ class PowConnectionCoordinator(
             core.onProcessDied = null
             candidateCore = core
         }
+    // Live Psiphon trouble during the Fast background search:
+    // port-forward failures count 1, an SSH keepalive timeout
+    // counts 3. The background search abandons itself at 3 so the
+    // candidate core stops competing with a struggling live path.
+    private val psiphonTroubleEvents = AtomicInteger(0)
     @Volatile private var fastRankJob: Job? = null
     private val fastRankRoundStarted = AtomicBoolean(false)
     private val fastRankSwitches = AtomicInteger(0)
@@ -984,9 +989,15 @@ class PowConnectionCoordinator(
      *   exception (Heydar): its pool is small, so when no pool
      *   candidate remains it scans again, within the same attempt
      *   cap and a bounded rescan-cycle cap. Gateways rejected in
-     *   this connection try (TLS, speed, dead cached) are never
-     *   measured again: the core has no exclude option, so the app
-     *   skips a returned rejected address without measuring it.
+     *   this connection try for TLS failure, a dead cache, or an
+     *   invalid/stalled measurement are never measured again: the
+     *   core has no exclude option, so the app skips a returned
+     *   rejected address without measuring it. A gateway rejected
+     *   only for a valid speed below the minimum stays eligible
+     *   (Heydar): if a later scan in this try returns it again,
+     *   TLS and speed are measured from scratch, because its speed
+     *   may be better by then. Re-measurement counts toward the
+     *   same attempt/cycle caps, so nothing loops forever.
      *   An invalid
      *   measurement retries the same gateway up to
      *   [GATEWAY_SPEED_MEASURE_TRIES] times before rejecting it.
@@ -1055,10 +1066,17 @@ class PowConnectionCoordinator(
         var turboRescanNoFresh = false
         var balancedEscalationUsed = false
         val triedGateways = mutableSetOf<String>()
-        // Rejected in THIS connection try only (TLS / speed / dead
-        // cached / pin that never came up), exact ip:port. Never
-        // measured again here; a fresh user connect starts clean.
+        // Hard-rejected in THIS connection try only (TLS failure /
+        // invalid or stalled measurement / dead cached / pin that
+        // never came up), exact ip:port. Never measured again here;
+        // a fresh user connect starts clean.
         val rejectedGateways = mutableSetOf<String>()
+        // Rejected only for a valid speed below the minimum: not
+        // hard-rejected. If a later scan in this try returns one
+        // again it is TLS-verified and speed-measured from scratch
+        // (its speed may have improved); that re-measurement counts
+        // toward the same attempt cap.
+        val speedRejectedGateways = mutableSetOf<String>()
         val turboScan = bestMode &&
             currentSettings.scanMode == PowCoreConfig.SCAN_TURBO
         val gateFailNote = if (bestMode) {
@@ -1341,6 +1359,11 @@ class PowConnectionCoordinator(
                     compareBy { it.rttMs ?: Long.MAX_VALUE },
                 )
                 ordered.forEach { candidate ->
+                    // A later scan returned a speed-rejected gateway
+                    // again: eligible for a fresh TLS + speed check.
+                    if (candidate.gateway in speedRejectedGateways) {
+                        triedGateways -= candidate.gateway
+                    }
                     pool.addLast(BestGateway(candidate.gateway, ready.carrier, 0))
                 }
                 AppLogRepository.info(
@@ -1389,6 +1412,12 @@ class PowConnectionCoordinator(
                     )
                 ordered.forEach { candidate ->
                     if (candidate.gateway != ready.gateway) {
+                        // A later scan returned a speed-rejected
+                        // gateway again: eligible for a fresh
+                        // TLS + speed check from the pool.
+                        if (candidate.gateway in speedRejectedGateways) {
+                            triedGateways -= candidate.gateway
+                        }
                         pool.addLast(
                             BestGateway(candidate.gateway, ready.carrier, 0),
                         )
@@ -1492,6 +1521,26 @@ class PowConnectionCoordinator(
             }
             attemptsUsed++
             ready.gateway?.let { triedGateways += it }
+            if (ready.gateway != null &&
+                ready.gateway in speedRejectedGateways
+            ) {
+                // Returned by a later scan after a below-minimum
+                // speed rejection: measure again from scratch; the
+                // speed may be better now. Counts as this attempt.
+                speedRejectedGateways -= ready.gateway
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Gateway speed gate: previously speed-rejected " +
+                        "gateway=${ready.gateway} returned by a later " +
+                        "scan; TLS and speed measured again " +
+                        "(attempt $attemptsUsed/$maxAttempts)",
+                )
+                if (!silent) {
+                    PowStatusStore.note(
+                        "Previously speed-rejected gateway re-measured ${ready.gateway}",
+                    )
+                }
+            }
             // Step 1: TLS handshake + real data, before speed/Psiphon.
             val tlsFailure = verifyTlsWithRetry(CHAIN_SOCKS_PORT, ready.gateway)
             if (stopRequested.get()) {
@@ -1612,7 +1661,14 @@ class PowConnectionCoordinator(
                 }
                 PowGatewaySpeedProbe.Decision.NEXT_FROM_POOL -> {
                     if (ready.gateway != null) {
-                        rejectedGateways += ready.gateway
+                        // Valid but below the minimum: stays eligible
+                        // if a later scan returns it. Invalid/stalled
+                        // stays hard-rejected for this try.
+                        if (result.valid && !result.stalled) {
+                            speedRejectedGateways += ready.gateway
+                        } else {
+                            rejectedGateways += ready.gateway
+                        }
                         PowStatusStore.scan(
                             if (result.valid) {
                                 "Scan ${ready.gateway} rejected ${formatMbps(result.kbps)} MB/s"
@@ -1657,7 +1713,11 @@ class PowConnectionCoordinator(
                 }
                 PowGatewaySpeedProbe.Decision.REJECT -> {
                     if (ready.gateway != null) {
-                        rejectedGateways += ready.gateway
+                        if (result.valid && !result.stalled) {
+                            speedRejectedGateways += ready.gateway
+                        } else {
+                            rejectedGateways += ready.gateway
+                        }
                         PowStatusStore.scan(
                             if (result.valid) {
                                 "Scan ${ready.gateway} rejected ${formatMbps(result.kbps)} MB/s"
@@ -1971,8 +2031,9 @@ class PowConnectionCoordinator(
      * Fast ranking, second half: the connection is already delivered
      * (no pre-connect speed check); now measure the current gateway
      * and search for a clearly faster carrier in the background.
-     * Candidates are scanned (thorough, [FAST_RANK_SCAN_BUDGET_MS]
-     * per candidate) and measured on a second core instance, so the
+     * Candidates come from a balanced-style pool scan (stopped at
+     * 6 accepted or ~30s) and are pinned/measured one by one on a
+     * second core instance with its own identity, so the
      * live connection keeps running untouched during the search.
      * At most [FAST_RANK_MAX_CANDIDATES] candidates are measured and
      * at most [FAST_RANK_MAX_SWITCHES] switch happens per session;
@@ -2046,126 +2107,260 @@ class PowConnectionCoordinator(
             carrierLabel = currentCarrier,
         )
         if (!fastRankSessionLive(session)) return
-        AppLogRepository.info(
-            LogSource.POW,
-            "Fast ranking: current gateway=$currentGateway carrier=$currentCarrier " +
-                "kbps=${current.kbps} valid=${current.valid} stalled=${current.stalled} " +
-                "minKbps=$minKbps; searching for a faster carrier in background " +
-                "(thorough scan up to ${FAST_RANK_SCAN_BUDGET_MS / 1000}s per candidate, " +
-                "at most $FAST_RANK_MAX_CANDIDATES candidates, second core on " +
-                "127.0.0.1:$CANDIDATE_SOCKS_PORT, live connection untouched)",
-        )
-        PowStatusStore.note(
-            if (current.valid) {
-                "Fast ranking: current gateway ${formatMbps(current.kbps)} MB/s; " +
-                    "searching for a faster carrier in background"
-            } else {
-                "Fast ranking: searching for a faster carrier in background"
-            },
-        )
-        val triedGateways = mutableSetOf<String>()
-        if (currentGateway != null) triedGateways += currentGateway
-        var candidatesMeasured = 0
-        while (candidatesMeasured < FAST_RANK_MAX_CANDIDATES) {
-            if (!fastRankSessionLive(session) || retuning.get()) return
-            // Thorough scan, carrier pinned to the one carrying the
-            // live leg (manual pin/gool kept exactly by the plan).
-            val plan = gatewayRescanPlan(
-                OfficialAetherCore.Ready(
-                    label = "MASQUE",
-                    carrier = aetherCore.activeCarrier,
-                    gateway = aetherCore.selectedGateway,
-                    exitLocation = null,
-                    elapsedMs = 0L,
-                ),
-                FAST_RANK_SCAN_BUDGET_MS,
-            )
-            val ready = try {
-                // No fresh provisioning stall before the scan: seed
-                // the candidate identity from the main leg when the
-                // candidate directory has none yet (cache state
-                // stays separate; live leg untouched).
-                candidateCore().seedIdentityFrom(
-                    OfficialAetherCore.WORK_DIR_NAME,
-                )
-                candidateCore().start(
-                    plan.settings,
-                    plan.budgetMs,
-                    quickReconnect = false,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: OfficialAetherCore.Failure) {
-                AppLogRepository.warning(
-                    LogSource.POW,
-                    "Fast ranking candidate scan failed: ${failure.message}",
-                )
-                candidatesMeasured++
-                continue
-            }
-            candidatesMeasured++
-            try {
-                if (!fastRankSessionLive(session)) return
-                val gateway = ready.gateway
-                if (gateway == null || gateway in triedGateways) {
-                    AppLogRepository.info(
-                        LogSource.POW,
-                        "Fast ranking candidate gateway=$gateway already current/tried; " +
-                            "not a switch candidate",
-                    )
-                    continue
-                }
-                triedGateways += gateway
-                val tlsFailure = verifyTlsWithRetry(CANDIDATE_SOCKS_PORT, gateway)
-                if (tlsFailure.isNotEmpty()) {
+        // Live-path trouble baseline: failures from here on count
+        // against the background search, which abandons itself
+        // rather than compete with a struggling live tunnel.
+        val troubleBaseline = psiphonTroubleEvents.get()
+        fun liveTrouble(): Boolean =
+            psiphonTroubleEvents.get() - troubleBaseline >=
+                FAST_RANK_TROUBLE_LIMIT
+        // Watchdog: if the live Psiphon tunnel shows port-forward
+        // failures / keepalive trouble mid-scan, stop the candidate
+        // core at once instead of letting its scan storm share the
+        // carrier with the live path (run-111 log).
+        val troubleWatchdog = sessionScope.launch {
+            while (true) {
+                delay(2_000L)
+                if (!fastRankSessionLive(session)) return@launch
+                if (liveTrouble()) {
                     AppLogRepository.warning(
                         LogSource.POW,
-                        "Fast ranking candidate gateway=$gateway TLS verification " +
-                            "failed reason=$tlsFailure; candidate rejected",
+                        "Fast ranking background search abandoned: live " +
+                            "Psiphon tunnel shows port-forward/keepalive " +
+                            "trouble; candidate core stopped so it does " +
+                            "not compete with the live connection",
                     )
-                    PowStatusStore.scan("Scan $gateway rejected", "rejected")
-                    continue
-                }
-                val candidate = measureGatewaySpeedGated(
-                    silent = true,
-                    port = CANDIDATE_SOCKS_PORT,
-                    gatewayLabel = gateway,
-                    carrierLabel = ready.carrier,
-                )
-                AppLogRepository.info(
-                    LogSource.POW,
-                    "Fast ranking candidate gateway=$gateway carrier=${ready.carrier} " +
-                        "kbps=${candidate.kbps} valid=${candidate.valid} " +
-                        "stalled=${candidate.stalled} currentKbps=${current.kbps} " +
-                        "minKbps=$minKbps",
-                )
-                if (!PowGatewaySpeedProbe.shouldSwitchFast(current, candidate, minKbps)) {
-                    PowStatusStore.scan("Scan $gateway rejected", "rejected")
-                    continue
-                }
-                PowStatusStore.scan("Scan $gateway accepted", "accepted")
-                if (fastRankSwitches.get() >= FAST_RANK_MAX_SWITCHES) return
-                // Clearly faster, really measured: one controlled
-                // switch. Stop the candidate core first so the main
-                // leg can pin the same gateway on its own port.
-                runCatching { candidateCore?.stop() }
-                switchToFasterGateway(session, gateway, ready.carrier, candidate.kbps)
-                return
-            } finally {
-                withContext(NonCancellable) {
-                    runCatching { candidateCore?.stop() }
+                    PowStatusStore.note(
+                        "Fast ranking: background search stopped; live connection is struggling",
+                        true,
+                    )
+                    runCatching { candidateCore?.signalStop() }
+                    return@launch
                 }
             }
         }
-        if (fastRankSessionLive(session)) {
+        try {
             AppLogRepository.info(
                 LogSource.POW,
-                "Fast ranking: no clearly faster carrier found in " +
-                    "$candidatesMeasured candidate(s); staying on gateway=$currentGateway",
+                "Fast ranking: current gateway=$currentGateway carrier=$currentCarrier " +
+                    "kbps=${current.kbps} valid=${current.valid} stalled=${current.stalled} " +
+                    "minKbps=$minKbps; searching for a faster carrier in background " +
+                    "(balanced pool scan stopping at " +
+                    "${OfficialAetherCore.BALANCED_POOL_TARGET} accepted or " +
+                    "${OfficialAetherCore.BALANCED_POOL_SCAN_MS / 1000}s, at most " +
+                    "$FAST_RANK_MAX_CANDIDATES candidates measured, own candidate " +
+                    "identity, second core on 127.0.0.1:$CANDIDATE_SOCKS_PORT, " +
+                    "live connection untouched)",
             )
             PowStatusStore.note(
-                "Fast ranking: no faster carrier found; staying on current connection",
+                if (current.valid) {
+                    "Fast ranking: current gateway ${formatMbps(current.kbps)} MB/s; " +
+                        "searching for a faster carrier in background"
+                } else {
+                    "Fast ranking: searching for a faster carrier in background"
+                },
             )
+            val triedGateways = mutableSetOf<String>()
+            if (currentGateway != null) triedGateways += currentGateway
+            // Candidates rejected only for a valid speed below the
+            // minimum stay eligible: if a later background scan
+            // returns one again, TLS and speed are measured from
+            // scratch (the speed may have improved). The candidate
+            // cap still bounds the search; TLS/invalid/stalled and
+            // the live gateway stay excluded here.
+            val speedRejectedCandidates = mutableSetOf<String>()
+            var candidatesMeasured = 0
+            var poolScans = 0
+            while (candidatesMeasured < FAST_RANK_MAX_CANDIDATES &&
+                poolScans < FAST_RANK_MAX_CANDIDATES
+            ) {
+                if (!fastRankSessionLive(session) || retuning.get() ||
+                    liveTrouble()
+                ) {
+                    return
+                }
+                poolScans++
+                // Balanced-style pool scan on the candidate core:
+                // thorough core scan stopped at 6 accepted or ~30s,
+                // never the full ~50s thorough walk per candidate.
+                // Carrier pinned to the one carrying the live leg
+                // (manual pin/gool kept exactly by the plan).
+                val plan = gatewayRescanPlan(
+                    OfficialAetherCore.Ready(
+                        label = "MASQUE",
+                        carrier = aetherCore.activeCarrier,
+                        gateway = aetherCore.selectedGateway,
+                        exitLocation = null,
+                        elapsedMs = 0L,
+                    ),
+                    FAST_RANK_SCAN_BUDGET_MS,
+                )
+                val poolReady = try {
+                    // Own identity only: a seeded copy of the live
+                    // leg's identity is removed so the candidate
+                    // provisions its own; provisioning failure ends
+                    // this search with a logged reason, never a
+                    // shared identity.
+                    candidateCore().discardSharedIdentityFrom(
+                        OfficialAetherCore.WORK_DIR_NAME,
+                    )
+                    candidateCore().start(
+                        plan.settings,
+                        plan.budgetMs,
+                        quickReconnect = false,
+                        balancedPoolScan = true,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: OfficialAetherCore.Failure) {
+                    if (liveTrouble()) return
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "Fast ranking candidate pool scan failed: ${failure.message}",
+                    )
+                    candidatesMeasured++
+                    continue
+                } finally {
+                    withContext(NonCancellable) {
+                        runCatching { candidateCore?.stop() }
+                    }
+                }
+                val pool = poolReady.scanCandidates
+                    .map { it.gateway }
+                    .filter { gateway ->
+                        gateway != currentGateway &&
+                            (gateway !in triedGateways ||
+                                gateway in speedRejectedCandidates)
+                    }
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Fast ranking candidate pool scan $poolScans: " +
+                        "${poolReady.scanCandidates.size} accepted, " +
+                        "${pool.size} eligible (live gateway excluded), " +
+                        "pool=${pool.joinToString(",")}",
+                )
+                if (pool.isEmpty()) {
+                    candidatesMeasured++
+                    continue
+                }
+                for (gateway in pool) {
+                    if (candidatesMeasured >= FAST_RANK_MAX_CANDIDATES) break
+                    if (!fastRankSessionLive(session) || retuning.get() ||
+                        liveTrouble()
+                    ) {
+                        return
+                    }
+                    if (gateway in speedRejectedCandidates) {
+                        speedRejectedCandidates -= gateway
+                        AppLogRepository.info(
+                            LogSource.POW,
+                            "Fast ranking candidate gateway=$gateway was " +
+                                "previously speed-rejected and returned by " +
+                                "a later scan; TLS and speed measured again",
+                        )
+                        PowStatusStore.note(
+                            "Previously speed-rejected gateway re-measured $gateway",
+                        )
+                    }
+                    triedGateways += gateway
+                    candidatesMeasured++
+                    val ready = try {
+                        candidateCore().start(
+                            plan.settings,
+                            GATEWAY_SPEED_PIN_BUDGET_MS,
+                            quickReconnect = true,
+                            peerGateway = gateway,
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: OfficialAetherCore.Failure) {
+                        if (liveTrouble()) return
+                        AppLogRepository.warning(
+                            LogSource.POW,
+                            "Fast ranking candidate gateway=$gateway did " +
+                                "not come up: ${failure.message}",
+                        )
+                        PowStatusStore.scan("Scan $gateway rejected", "rejected")
+                        continue
+                    }
+                    try {
+                        if (!fastRankSessionLive(session) || liveTrouble()) return
+                        val tlsFailure = verifyTlsWithRetry(
+                            CANDIDATE_SOCKS_PORT, gateway,
+                        )
+                        if (tlsFailure.isNotEmpty()) {
+                            AppLogRepository.warning(
+                                LogSource.POW,
+                                "Fast ranking candidate gateway=$gateway TLS " +
+                                    "verification failed reason=$tlsFailure; " +
+                                    "candidate rejected",
+                            )
+                            PowStatusStore.scan("Scan $gateway rejected", "rejected")
+                            continue
+                        }
+                        val candidate = measureGatewaySpeedGated(
+                            silent = true,
+                            port = CANDIDATE_SOCKS_PORT,
+                            gatewayLabel = gateway,
+                            carrierLabel = ready.carrier,
+                        )
+                        AppLogRepository.info(
+                            LogSource.POW,
+                            "Fast ranking candidate gateway=$gateway " +
+                                "carrier=${ready.carrier} kbps=${candidate.kbps} " +
+                                "valid=${candidate.valid} " +
+                                "stalled=${candidate.stalled} " +
+                                "currentKbps=${current.kbps} minKbps=$minKbps",
+                        )
+                        if (!PowGatewaySpeedProbe.shouldSwitchFast(
+                                current, candidate, minKbps,
+                            )
+                        ) {
+                            // Valid but below the minimum: eligible
+                            // again if a later background scan
+                            // returns it. Anything else
+                            // (invalid/stalled, or passing but not
+                            // clearly faster) stays tried this round.
+                            if (candidate.valid && !candidate.stalled &&
+                                candidate.kbps < minKbps
+                            ) {
+                                speedRejectedCandidates += gateway
+                            }
+                            PowStatusStore.scan("Scan $gateway rejected", "rejected")
+                            continue
+                        }
+                        PowStatusStore.scan("Scan $gateway accepted", "accepted")
+                        if (fastRankSwitches.get() >= FAST_RANK_MAX_SWITCHES) return
+                        if (liveTrouble()) return
+                        // Clearly faster, really measured: one
+                        // controlled switch. Stop the candidate core
+                        // first so the main leg can pin the same
+                        // gateway on its own port.
+                        runCatching { candidateCore?.stop() }
+                        switchToFasterGateway(
+                            session, gateway, ready.carrier, candidate.kbps,
+                        )
+                        return
+                    } finally {
+                        withContext(NonCancellable) {
+                            runCatching { candidateCore?.stop() }
+                        }
+                    }
+                }
+            }
+            if (fastRankSessionLive(session) && !liveTrouble()) {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Fast ranking: no clearly faster carrier found in " +
+                        "$candidatesMeasured candidate(s); staying on " +
+                        "gateway=$currentGateway",
+                )
+                PowStatusStore.note(
+                    "Fast ranking: no faster carrier found; staying on current connection",
+                )
+            }
+        } finally {
+            troubleWatchdog.cancel()
         }
     }
 
@@ -2829,6 +3024,12 @@ class PowConnectionCoordinator(
             // Hundreds of "updated server" lines flood the raw log
             // and carry server entries; count them silently instead
             // of logging each one.
+            if ("port forward failures" in text) {
+                psiphonTroubleEvents.incrementAndGet()
+            }
+            if ("sendSshKeepAlive" in text && "timed out" in text) {
+                psiphonTroubleEvents.addAndGet(3)
+            }
             if (text.contains("updated server")) return
             AppLogRepository.info(LogSource.POW, text.take(300))
             runCatching {
@@ -3385,11 +3586,15 @@ class PowConnectionCoordinator(
         // rejected gateways cannot loop forever.
         private const val MAX_TURBO_RESCAN_CYCLES = 5
         // Fast mode: background candidate search on a second core.
-        // Generous thorough-scan budget per candidate (Heydar: the
-        // scan limit must not be small), at most this many measured
-        // candidates and at most one switch per session.
+        // Balanced-style pool scan (stops at 6 accepted or ~30s);
+        // this budget only caps the empty-pool/provisioning case.
+        // At most this many measured candidates and at most one
+        // switch per session.
         private const val CANDIDATE_SOCKS_PORT = 1825
-        private const val FAST_RANK_SCAN_BUDGET_MS = 180_000L
+        private const val FAST_RANK_SCAN_BUDGET_MS = 90_000L
+        // Live Psiphon trouble that abandons the background search:
+        // 3 port-forward failures, or one keepalive timeout (=3).
+        private const val FAST_RANK_TROUBLE_LIMIT = 3
         private const val FAST_RANK_MAX_CANDIDATES = 3
         private const val FAST_RANK_MAX_SWITCHES = 1
         private const val FAST_RANK_START_DELAY_MS = 5_000L

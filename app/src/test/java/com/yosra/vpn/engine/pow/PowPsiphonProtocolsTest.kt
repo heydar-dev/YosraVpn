@@ -38,8 +38,8 @@ class PowPsiphonProtocolsTest {
             assertEquals(protocols(automatic, key), protocols(germany, key))
         }
         assertEquals(16, germany.getInt("InitialLimitTunnelProtocolsCandidateCount"))
-        assertEquals(25, germany.getInt("EstablishTunnelTimeoutSeconds"))
-        assertEquals(20, automatic.getInt("EstablishTunnelTimeoutSeconds"))
+        assertEquals(40, germany.getInt("EstablishTunnelTimeoutSeconds"))
+        assertEquals(35, automatic.getInt("EstablishTunnelTimeoutSeconds"))
         assertEquals(automatic.getString("UpstreamProxyURL"), germany.getString("UpstreamProxyURL"))
     }
 
@@ -61,7 +61,7 @@ class PowPsiphonProtocolsTest {
         val light = PowPsiphonProtocols.ladder(direct = false).first()
         val nearby = config(light, country = "DE", regionBias = true)
         assertEquals("DE", nearby.getString("EgressRegion"))
-        assertEquals(20, nearby.getInt("EstablishTunnelTimeoutSeconds"))
+        assertEquals(35, nearby.getInt("EstablishTunnelTimeoutSeconds"))
         assertEquals(PowPsiphonProtocols.FAST_DIRECT, protocols(nearby, "LimitTunnelProtocols"))
     }
 
@@ -199,7 +199,7 @@ class PowPsiphonProtocolsTest {
     @Test fun manualFUsesTheSameProtocolsAndTimeout() {
         val cfg = manual("F", 418)
         assertEquals(PowPsiphonProtocols.FAST_DIRECT, protocols(cfg, "LimitTunnelProtocols"))
-        assertEquals(20, cfg.getInt("EstablishTunnelTimeoutSeconds"))
+        assertEquals(35, cfg.getInt("EstablishTunnelTimeoutSeconds"))
     }
 
     @Test fun manualUnfrontedIncludesPassthroughSeeds() {
@@ -239,16 +239,16 @@ class PowPsiphonProtocolsTest {
                 PowPsiphonProtocols.selectedLadder(false, method, fallback = false).map { it.name },
             )
         }
-        // Chained F fallback keeps the light 20s window; A keeps 40s.
+        // Chained F fallback keeps the light 35s window (activation grace); A keeps 40s.
         val afterA = PowPsiphonProtocols.selectedLadder(false, "A")
         assertEquals(40, afterA[0].timeoutSeconds)
-        assertEquals(20, afterA[1].timeoutSeconds)
+        assertEquals(35, afterA[1].timeoutSeconds)
     }
 
     @Test fun h2AutoFallsBackToAAndFAfterNativeWindow() {
         val ladder = PowPsiphonProtocols.selectedLadder(false, "auto", masqueH2 = true)
         assertEquals(listOf("native", "A", "F"), ladder.map { it.name })
-        assertEquals(listOf(180, 40, 20), ladder.map { it.timeoutSeconds })
+        assertEquals(listOf(180, 40, 35), ladder.map { it.timeoutSeconds })
         // Auto always falls back; the fallback switch is manual-only.
         assertEquals(
             listOf("native", "A", "F"),

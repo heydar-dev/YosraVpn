@@ -116,6 +116,14 @@ class OfficialAetherCore(
     @Volatile private var scanStartedAttempt: Boolean = false
     @Volatile private var cachedTryingAttempt: Boolean = false
     @Volatile private var cachedTryingStartedAtMs: Long = 0L
+    // When the core started verifying the cached gateway it is on
+    // now (reset per cached gateway, so each gets a fair window),
+    // and whether a cached gateway already answered / the tunnel
+    // is validating — then the dead-cache budget must never kill
+    // it (run-111 log: cached gateway answered, connect-ip 200,
+    // and the 6s budget still restarted the core).
+    @Volatile private var cachedCurrentStartedAtMs: Long = 0L
+    @Volatile private var cachedAnsweringAttempt: Boolean = false
     @Volatile private var scanStartedAtMs: Long = 0L
     // Core said the host has no IPv6 route during this attempt:
     // awaitReady fails at once so start() can restart on IPv4
@@ -169,50 +177,48 @@ class OfficialAetherCore(
     fun lastLog(): String = lastLogLine
 
     /**
-     * Seed this instance's identity files from another instance's
-     * work directory when they are missing (Fast-ranking candidate
-     * core): provisioning a brand-new identity can stall on DNS for
-     * tens of seconds before the background scan even starts. Only
-     * the identity files are copied, once, when absent — the
-     * last-connection/cache state stays separate, so the candidate
-     * search never rewrites the live leg's saved gateway. An
-     * existing candidate identity is kept as its own.
+     * The Fast-ranking candidate core must run with its OWN WARP
+     * identity, never a copy of the live leg's: two cores sharing
+     * one device identity compete for the same Cloudflare session
+     * (run-111 log: both cores logged the same device id while the
+     * live Psiphon tunnel accumulated port-forward failures).
+     * Earlier builds seeded the candidate identity from the main
+     * leg; if this instance's identity file is still byte-identical
+     * to the source instance's, delete it so the core provisions
+     * its own on next start. A different existing identity is this
+     * instance's own and is kept. Provisioning happens inside the
+     * background candidate start, off the live path; if it cannot
+     * provision, that search fails with a logged reason instead of
+     * sharing the live identity.
      */
-    fun seedIdentityFrom(sourceWorkDirName: String): Boolean {
+    fun discardSharedIdentityFrom(sourceWorkDirName: String): Boolean {
         if (sourceWorkDirName == workDirName) return false
         val sourceDir = File(appContext.filesDir, sourceWorkDirName)
-        val targetDir = workDir().apply { mkdirs() }
-        var seeded = false
+        val targetDir = workDir()
+        var discarded = false
         for (name in listOf(MASQUE_CONFIG_FILE, GOOL_CONFIG_FILE)) {
             val source = File(sourceDir, name)
             val target = File(targetDir, name)
-            if (!source.isFile || source.length() == 0L || target.exists()) {
+            if (!source.isFile || !target.isFile ||
+                source.length() == 0L ||
+                source.length() != target.length()
+            ) {
                 continue
             }
-            val copied = runCatching {
-                val temp = File(targetDir, "$name.seed-tmp")
-                source.inputStream().use { input ->
-                    temp.outputStream().use { output -> input.copyTo(output) }
-                }
-                if (temp.length() == source.length() &&
-                    temp.renameTo(target)
-                ) {
-                    true
-                } else {
-                    temp.delete()
-                    false
-                }
+            val identical = runCatching {
+                source.readBytes().contentEquals(target.readBytes())
             }.getOrDefault(false)
-            if (copied) seeded = true
+            if (identical && target.delete()) discarded = true
         }
-        if (seeded) {
+        if (discarded) {
             AppLogRepository.info(
                 LogSource.POW,
-                "Seeded candidate WARP identity from the main leg " +
-                    "(no new provisioning; cache state stays separate)",
+                "Candidate core had a copy of the main leg WARP " +
+                    "identity; removed it so the candidate provisions " +
+                    "its own identity (live leg untouched)",
             )
         }
-        return seeded
+        return discarded
     }
 
     /** One gateway the scan accepted, with its probe RTT if logged. */
@@ -491,7 +497,7 @@ class OfficialAetherCore(
                         AppLogRepository.warning(
                             LogSource.POW,
                             "Cached gateways did not answer within " +
-                                "${CACHED_GATEWAY_BUDGET_MS / 1000}s; " +
+                                "${CACHED_GATEWAY_TOTAL_BUDGET_MS / 1000}s; " +
                                 "restarting $attemptLabel with a fresh scan " +
                                 "(no cached gateways)",
                         )
@@ -587,6 +593,8 @@ class OfficialAetherCore(
         scanStartedAttempt = false
         cachedTryingAttempt = false
         cachedTryingStartedAtMs = 0L
+        cachedCurrentStartedAtMs = 0L
+        cachedAnsweringAttempt = false
         scanStartedAtMs = 0L
         noIpv6RouteSeen = false
         activeIpFamily = ipFlag(settings, protocol)
@@ -679,10 +687,28 @@ class OfficialAetherCore(
             scanStartedAttempt = true
         }
         if (CACHED_GATEWAY_REGEX.containsMatchIn(message)) {
+            val nowMs = SystemClock.elapsedRealtime()
             if (!cachedTryingAttempt) {
-                cachedTryingStartedAtMs = SystemClock.elapsedRealtime()
+                cachedTryingStartedAtMs = nowMs
             }
+            // Each cached gateway gets its own fair window from
+            // when the core starts verifying it; the bounded total
+            // in awaitReady still caps the whole cached ring.
+            cachedCurrentStartedAtMs = nowMs
             cachedTryingAttempt = true
+        }
+        if (cachedTryingAttempt && isCachedAnsweringLine(message)) {
+            // The cached gateway answered / the tunnel is
+            // validating: the dead-cache budget is cancelled for
+            // this attempt and must never kill this gateway.
+            if (!cachedAnsweringAttempt) {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Cached gateway answered; dead-cache budget " +
+                        "cancelled for this attempt",
+                )
+            }
+            cachedAnsweringAttempt = true
         }
         CACHED_DEAD_REGEX.find(message)?.let { match ->
             synchronized(deadCachedGateways) {
@@ -791,19 +817,29 @@ class OfficialAetherCore(
                 exitSeenSinceMs = nowMs
             }
             if (cachedBudgetApplies && cachedTryingAttempt &&
+                !cachedAnsweringAttempt &&
                 !scanStartedAttempt && selectedGateway == null &&
                 !greetingAnswered && cachedTryingStartedAtMs > 0L &&
-                nowMs - cachedTryingStartedAtMs > CACHED_GATEWAY_BUDGET_MS
+                nowMs > minOf(
+                    cachedTryingStartedAtMs + CACHED_GATEWAY_TOTAL_BUDGET_MS,
+                    cachedCurrentStartedAtMs + CACHED_GATEWAY_BUDGET_MS,
+                )
             ) {
                 // The core checks its cached ring one by one (5s
                 // each, up to 8 = ~40s of dead cache in the worst
-                // case; ~20s in the run-109 log). One overall cap:
-                // past it, start() restarts this carrier with a
-                // fresh scan instead of verifying more cache.
+                // case; ~20s in the run-109 log). Each cached
+                // gateway gets a fair 6s window from its own
+                // verification start (the second one used to get
+                // ~1s), bounded by a 12s total for the ring; past
+                // it, start() restarts this carrier with a fresh
+                // scan instead of verifying more cache. A gateway
+                // that answered cancels this budget entirely
+                // (cachedAnsweringAttempt), so it is never killed
+                // mid-validation.
                 throw Failure(
                     FailureKind.CACHED_TIMEOUT,
                     "$attemptLabel cached gateways did not answer in " +
-                        "${CACHED_GATEWAY_BUDGET_MS / 1000}s",
+                        "${CACHED_GATEWAY_TOTAL_BUDGET_MS / 1000}s",
                 )
             }
             if (greetingAnswered && exitLocation == null &&
@@ -1064,13 +1100,21 @@ class OfficialAetherCore(
         const val DATA_PROOF_TIMEOUT_MS = 8_000L
 
         /**
-         * Overall budget for the core's serial cached-gateway
-         * verification before a fresh scan replaces it. One cached
-         * check can take 5s in the core, so this lets the newest
-         * saved gateway prove itself and no more; dead cache cost
-         * ~20s before scanning in the run-109 log.
+         * Fair window for ONE cached gateway's verification before
+         * a fresh scan replaces the cached ring. One cached check
+         * can take 5s in the core, so 6s lets a gateway prove
+         * itself; the window restarts per cached gateway instead
+         * of the second one inheriting ~1s of a shared budget.
+         * Cancelled entirely once a cached gateway answers.
          */
         const val CACHED_GATEWAY_BUDGET_MS = 6_000L
+
+        /**
+         * Bounded total for the whole serial cached ring (dead
+         * cache cost ~20s before scanning in the run-109 log):
+         * two fair windows, then a fresh scan.
+         */
+        const val CACHED_GATEWAY_TOTAL_BUDGET_MS = 12_000L
         const val STOP_GRACE_MS = 2_000L
         private const val EXIT_POLL_MS = 50L
         private const val SIGTERM = 15
@@ -1360,8 +1404,15 @@ class OfficialAetherCore(
             return if (headerEnd > 0) text.substring(headerEnd + 1).trim() else text
         }
 
-        private val GATEWAY_REGEX =
-            Regex("""selected MASQUE gateway (\S+)""", RegexOption.IGNORE_CASE)
+        // Every shape that names the gateway the core is actually
+        // using: scan selection, cached gateway that still works,
+        // forced peer pin, and the edge line that follows all of
+        // them. Cached/peer paths used to log gateway=null in the
+        // TLS/speed lines because only the scan shape was parsed.
+        private val GATEWAY_REGEX = Regex(
+            """(?:selected MASQUE gateway|cached gateway|using forced peer|using cloudflare edge)\s+(\S+)""",
+            RegexOption.IGNORE_CASE,
+        )
         private val EXIT_LOCATION_REGEX =
             Regex("""exit location ([A-Za-z]{2})\b""", RegexOption.IGNORE_CASE)
 
@@ -1411,8 +1462,32 @@ class OfficialAetherCore(
         fun isProbeTraceLine(message: String): Boolean =
             PROBE_REJECTED_REGEX.containsMatchIn(message)
 
-        fun gatewayOf(message: String): String? =
-            GATEWAY_REGEX.find(message)?.groupValues?.get(1)?.trimEnd(',', ';')
+        fun gatewayOf(message: String): String? {
+            // "cached gateway X no longer answers" names a dead
+            // gateway, not the one in use.
+            if (CACHED_DEAD_REGEX.containsMatchIn(message)) return null
+            if ("verifying cached gateway" in message.lowercase()) return null
+            return GATEWAY_REGEX.find(message)?.groupValues?.get(1)
+                ?.trimEnd(',', ';')
+        }
+
+        /**
+         * Core lines proving a cached gateway answered and the
+         * tunnel is validating/up: still-works, edge in use,
+         * connect-ip accepted, data-plane validation, tunnel
+         * validated, SOCKS listening. Any of them cancels the
+         * dead-cache budget for the attempt.
+         */
+        fun isCachedAnsweringLine(message: String): Boolean {
+            val lower = message.lowercase()
+            return "still works" in lower ||
+                "using cloudflare edge" in lower ||
+                "connect-ip status: 200" in lower ||
+                "validating masque data-plane" in lower ||
+                "validating data-plane" in lower ||
+                "tunnel validated" in lower ||
+                ("listening" in lower && "socks" in lower)
+        }
 
         /** Probe RTT from a core log line, in milliseconds. */
         fun parseRttMs(message: String): Long? {

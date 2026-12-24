@@ -1724,6 +1724,10 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 "Previously rejected gateway skipped; not measured again",
                 text.removePrefix("Previously rejected gateway skipped ").trim(),
             )
+            text.startsWith("Previously speed-rejected gateway re-measured") -> PowStepCopy(
+                "Previously speed-rejected gateway returned; measuring again",
+                text.removePrefix("Previously speed-rejected gateway re-measured ").trim(),
+            )
             text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
                 "Balanced pool scan: stopping after 6 accepted or 30s",
             )
@@ -1980,6 +1984,10 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             "گیت‌وی قبلاً ردشده کنار گذاشته شد؛ دوباره سنجیده نمی‌شود",
             text.removePrefix("Previously rejected gateway skipped ").trim(),
         )
+        text.startsWith("Previously speed-rejected gateway re-measured") -> PowStepCopy(
+            "گیت‌وی ردشده به‌خاطر سرعت برگشت؛ دوباره سنجیده می‌شود",
+            text.removePrefix("Previously speed-rejected gateway re-measured ").trim(),
+        )
         text.startsWith("Balanced pool scan: stopping") -> PowStepCopy(
             "اسکن متعادل با مخزن بزرگ‌تر: توقف بعد از ۶ قبول‌شده یا ۳۰ ثانیه",
         )
@@ -2059,6 +2067,8 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             )
         text.startsWith("Fast ranking: no faster carrier found") ->
             PowStepCopy("حالت سریع: حامل سریع‌تری پیدا نشد؛ روی همین اتصال می‌مانیم")
+        text.startsWith("Fast ranking: background search stopped") ->
+            PowStepCopy("حالت سریع: جستجوی پس‌زمینه متوقف شد تا اتصال زنده آسیب نبیند")
         text.startsWith("Gateway replaced") ->
             PowStepCopy("گیت‌وی جایگزین شد؛ در حال اتصال دوباره")
         text.startsWith("Gateway scan started") -> PowStepCopy(

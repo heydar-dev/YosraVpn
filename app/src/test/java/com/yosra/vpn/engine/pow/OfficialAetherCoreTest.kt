@@ -187,10 +187,15 @@ class OfficialAetherCoreTest {
         assertEquals("thorough", valueAfter(poolArgv, "--scan"))
         assertEquals(6, OfficialAetherCore.BALANCED_POOL_TARGET)
         assertEquals(30_000L, OfficialAetherCore.BALANCED_POOL_SCAN_MS)
-        // Dead cached gateways get one short overall budget, then
-        // a fresh scan; data proof is capped at 8s on the main leg
-        // and the Fast background candidate alike.
+        // Each cached gateway gets a fair 6s window, bounded by a
+        // 12s total for the ring, then a fresh scan; an answered
+        // cached gateway cancels the budget. Data proof is capped
+        // at 8s on the main leg and the Fast candidate alike.
         assertEquals(6_000L, OfficialAetherCore.CACHED_GATEWAY_BUDGET_MS)
+        assertEquals(12_000L, OfficialAetherCore.CACHED_GATEWAY_TOTAL_BUDGET_MS)
+        assertTrue(OfficialAetherCore.isCachedAnsweringLine("cached gateway 162.159.199.2:8095 still works; skipping scan"))
+        assertTrue(OfficialAetherCore.isCachedAnsweringLine("connect-ip status: 200"))
+        assertFalse(OfficialAetherCore.isCachedAnsweringLine("verifying cached gateway 162.159.199.2:8095 before reuse"))
         assertEquals(8_000L, OfficialAetherCore.DATA_PROOF_TIMEOUT_MS)
 
         // An invalid manual SNI falls back to the automatic chess-first list.
@@ -581,6 +586,25 @@ class OfficialAetherCoreTest {
         assertEquals(
             "162.159.198.2:443",
             OfficialAetherCore.gatewayOf("selected MASQUE gateway 162.159.198.2:443 (rtt 84ms)"),
+        )
+        // Cached/peer paths name the gateway in use too, so TLS and
+        // speed lines never log gateway=null there; a dead cached
+        // gateway is not the gateway in use.
+        assertEquals(
+            "162.159.199.2:8095",
+            OfficialAetherCore.gatewayOf("cached gateway 162.159.199.2:8095 still works; skipping scan"),
+        )
+        assertEquals(
+            "162.159.198.2:8095",
+            OfficialAetherCore.gatewayOf("using forced peer 162.159.198.2:8095 (probe skipped)"),
+        )
+        assertEquals(
+            "162.159.198.2:500",
+            OfficialAetherCore.gatewayOf("using cloudflare edge 162.159.198.2:500"),
+        )
+        assertEquals(
+            null,
+            OfficialAetherCore.gatewayOf("cached gateway 162.159.198.2:4443 no longer answers; trying the next one"),
         )
         assertEquals(
             "WARP exit location DE",

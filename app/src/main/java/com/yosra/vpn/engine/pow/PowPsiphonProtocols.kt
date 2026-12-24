@@ -60,11 +60,17 @@ internal object PowPsiphonProtocols {
     // ignores one with an empty server name. Signed entries clear SNI.
     private const val MEEK_FRONT_HOST = "cdnjs.cloudflare.com"
 
-    const val REGION_PHASE_TIMEOUT_SECONDS = 25
+    // Explicit-country phase: same activation-grace reasoning as
+    // the chained light timeout (25s killed slow activations).
+    const val REGION_PHASE_TIMEOUT_SECONDS = 40
 
-    // The first light attempt behind WARP. TLS-OSSH/OSSH/SSH either finish
-    // through the WARP SOCKS hop quickly or not at all.
-    const val CHAINED_LIGHT_TIMEOUT_SECONDS = 20
+    // The first light attempt behind WARP. The library's establish
+    // timeout covers activation after ConnectedServer too: in the
+    // run-111 log a tunnel connected at ~18s and the old 20s cap
+    // killed it during activation/homepage. 35s gives that tunnel
+    // ~17s of activation grace, while a tunnel that never connects
+    // still times out and moves to the next strategy/country.
+    const val CHAINED_LIGHT_TIMEOUT_SECONDS = 35
 
     // Head start for the last server that worked (Psiphon default is 1s,
     // scaled by NetworkLatencyMultiplier). WARP adds a hop, so give it more.
