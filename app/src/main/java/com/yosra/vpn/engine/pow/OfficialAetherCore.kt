@@ -576,6 +576,8 @@ class OfficialAetherCore(
             }
             throw lastFailure ?: Failure(FailureKind.TIMEOUT, "WARP did not come up")
             }
+            @Suppress("UNREACHABLE_CODE")
+            throw Failure(FailureKind.TIMEOUT, "WARP did not come up")
         }
     }
 
