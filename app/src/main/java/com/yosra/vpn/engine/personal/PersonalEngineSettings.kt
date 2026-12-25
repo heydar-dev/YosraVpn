@@ -71,6 +71,19 @@ class PersonalEngineStore(context: Context) {
     val settings: StateFlow<PersonalEngineSettings> = mutableSettings.asStateFlow()
 
     init {
+        // Catalog v2 migration: an old stored server/candidate selection
+        // (built by the pre-test, possibly on UDP port 80) must never
+        // survive an upgrade. Credentials and chosen country are kept;
+        // the server is re-picked by real handshakes during connection.
+        if (prefs.getInt(KEY_CATALOG_VERSION, 0) < 2) {
+            prefs.edit()
+                .putInt(KEY_CATALOG_VERSION, 2)
+                .remove(KEY_PROTON_SERVER)
+                .remove(KEY_PROTON_SERVER_PROTOCOL)
+                .remove(KEY_PROTON_SERVER_LATENCY)
+                .remove(KEY_PROTON_CANDIDATES)
+                .apply()
+        }
         mutableSettings.value = read()
     }
 
@@ -142,5 +155,6 @@ class PersonalEngineStore(context: Context) {
         const val KEY_PROTON_CANDIDATES = "proton_candidates"
         const val KEY_PROTON_SPEED_RANKING = "proton_speed_ranking"
         const val KEY_PROTON_SPEED_MIN = "proton_speed_min_kbps"
+        const val KEY_CATALOG_VERSION = "proton_catalog_version"
     }
 }

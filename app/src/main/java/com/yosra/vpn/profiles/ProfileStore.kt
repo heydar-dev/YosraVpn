@@ -18,6 +18,7 @@ class ProfileStore(context: Context) {
     @Synchronized
     fun snapshot(): ProfileLibrary {
         migrateLegacyOnce()
+        purgeProtonCatalogOnce()
         val profiles = readProfiles()
         val requested = prefs.getString(KEY_SELECTED, ProxyProfile.AUTO_ID) ?: ProxyProfile.AUTO_ID
         val selected = ProxyProfile.migrateSelectedId(requested).takeIf { id ->
@@ -449,6 +450,29 @@ class ProfileStore(context: Context) {
             password = ovpn.optString("password"),
         )
 
+    /**
+     * Catalog v2: stored Proton catalog profiles from older builds may
+     * carry a wrong remote (UDP 80, remote-random) and a stale selection.
+     * Purge them once on upgrade; the catalog regenerates profiles from
+     * settings at connect time. Personal imported configs are untouched.
+     */
+    private fun purgeProtonCatalogOnce() {
+        if (prefs.getBoolean(KEY_PROTON_CATALOG_V2, false)) return
+        val kept = readProfiles().filterNot { it.id.startsWith("proton:") }
+        writeProfiles(kept)
+        val editor = prefs.edit().putBoolean(KEY_PROTON_CATALOG_V2, true)
+        if (prefs.getString(KEY_SELECTED_OVPN, null)?.startsWith("proton:") == true) {
+            editor.remove(KEY_SELECTED_OVPN)
+        }
+        if (prefs.getString(KEY_SELECTED, null)?.startsWith("proton:") == true) {
+            editor.putString(KEY_SELECTED, ProxyProfile.AUTO_ID)
+        }
+        if (prefs.getString(KEY_ACTIVE, null)?.startsWith("proton:") == true) {
+            editor.remove(KEY_ACTIVE).remove(KEY_ACTIVE_HOST).remove(KEY_ACTIVE_PORT)
+        }
+        editor.apply()
+    }
+
     private fun migrateLegacyOnce() {
         if (prefs.getBoolean(KEY_MIGRATED, false)) return
         val legacy = appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
@@ -492,6 +516,7 @@ class ProfileStore(context: Context) {
         private const val KEY_ACTIVE_HOST = "active_host"
         private const val KEY_ACTIVE_PORT = "active_port"
         private const val KEY_MIGRATED = "legacy_migrated_v1"
+        private const val KEY_PROTON_CATALOG_V2 = "proton_catalog_v2_purged"
         private const val LEGACY_PREFS = "yosra_local_configs"
     }
 }

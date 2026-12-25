@@ -134,6 +134,12 @@ internal object ConciseStepCopy {
             else -> false
         }
         val title = when {
+            // Proton server rows carry host/port/reason after the
+            // outcome; that is not a speed verdict.
+            '#' in address && accepted == true ->
+                if (persian) "قبول شد" else "Accepted"
+            '#' in address && accepted == false ->
+                if (persian) "رد شد" else "Rejected"
             accepted == true && speed.isNotEmpty() ->
                 if (persian) "سرعت قبول شد" else "Speed accepted"
             accepted == false && speed.isNotEmpty() ->

@@ -1,26 +1,13 @@
 package com.yosra.vpn.profiles
 
 import android.content.Context
-import android.os.SystemClock
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 
 /**
  * Bundled Proton OpenVPN server catalog (assets/proton-openvpn-servers.txt,
  * from the public gluetun-servers data set, MIT; no credentials bundled).
  * Every user connects with their own Proton OpenVPN username/password,
  * entered once in OpenVPN settings and stored only on this phone.
- * The config template + CA + tls-auth key are Proton's public OpenVPN
+ * The config template + CA + tls-crypt key are Proton's public OpenVPN
  * template (MIT, as served by account.protonvpn.com/api/vpn/config).
  */
 data class ProtonServer(
@@ -38,13 +25,6 @@ data class ProtonServer(
         get() = name.substringBefore('-').substringBefore('#')
             .uppercase().takeIf { it.length == 2 } ?: ""
 }
-
-/** One tested Proton server: reachable, with the protocol that answered. */
-data class ProtonProbeResult(
-    val server: ProtonServer,
-    val protocol: String,
-    val latencyMs: Long,
-)
 
 object ProtonOpenVpnCatalog {
     @Volatile private var cache: List<ProtonServer>? = null
@@ -90,61 +70,50 @@ object ProtonOpenVpnCatalog {
     }
 
     /**
-     * Tests servers in parallel and returns the reachable ones, best first.
-     * TCP is proven by a real connect to port 443; UDP cannot be proven
-     * without the user's credentials, so it uses endpoint reachability
-     * (ICMP, falling back to the same TCP check) like the personal ping.
-     * "auto" prefers a server that answered on TCP, then UDP-reachable ones.
-     * Unreachable servers are simply absent — never reported as working.
+     * Ordered connect candidates for a chosen country (blank = Auto, all
+     * countries). No pre-test: the connection itself tries each server
+     * with a real OpenVPN handshake, in this order, first working wins.
+     * Servers with a known IP from an uploaded official config go first;
+     * Auto interleaves countries so one dead country cannot block it.
      */
-    suspend fun probe(
-        servers: List<ProtonServer>,
+    fun candidates(
+        context: Context,
+        country: String,
+        freeOnly: Boolean,
         protocol: String,
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-        onResult: (server: ProtonServer, result: ProtonProbeResult?) -> Unit = { _, _ -> },
-    ): List<ProtonProbeResult> = withContext(Dispatchers.IO) {
-        val done = AtomicInteger(0)
-        val slots = Semaphore(24)
-        val results = coroutineScope {
-            servers.map { server ->
-                async {
-                    slots.withPermit {
-                        val result = runCatching { probeOne(server, protocol) }
-                            .getOrElse { if (it is CancellationException) throw it else null }
-                        onResult(server, result)
-                        onProgress(done.incrementAndGet(), servers.size)
-                        result
+        preferredHostname: String = "",
+    ): List<Pair<ProtonServer, String>> {
+        val pool = servers(context).filter {
+            (!freeOnly || it.free) && (country.isBlank() || it.country == country)
+        }
+        fun knownIp(server: ProtonServer) = server.ip != server.hostname
+        val ordered = if (country.isBlank()) {
+            pool.groupBy { it.country }.values
+                .map { group -> group.sortedByDescending { knownIp(it) } }
+                .let { groups ->
+                    buildList {
+                        var index = 0
+                        while (groups.any { index < it.size }) {
+                            groups.forEach { if (index < it.size) add(it[index]) }
+                            index++
+                        }
                     }
                 }
-            }.awaitAll()
-        }.filterNotNull()
-        results.sortedWith(
-            compareBy<ProtonProbeResult> { if (it.protocol == "tcp") 0 else 1 }
-                .thenBy { it.latencyMs },
-        )
-    }
-
-    private fun probeOne(server: ProtonServer, protocol: String): ProtonProbeResult? {
-        val host = server.hostname.ifBlank { server.ip }
-        val address = runCatching { InetAddress.getByName(host) }.getOrNull()
-            ?: return null
-        fun tcp443(): Long? {
-            val started = SystemClock.elapsedRealtime()
-            return runCatching {
-                Socket().use { it.connect(InetSocketAddress(address, 443), 2_500) }
-                SystemClock.elapsedRealtime() - started
-            }.getOrNull()
+        } else {
+            pool.sortedByDescending { knownIp(it) }
         }
-        fun reachable(): Long? {
-            val started = SystemClock.elapsedRealtime()
-            val ok = runCatching { address.isReachable(1_500) }.getOrDefault(false)
-            return if (ok) SystemClock.elapsedRealtime() - started else tcp443()
+        val preferredFirst = ordered.sortedByDescending {
+            it.hostname == preferredHostname
         }
-        return when (protocol.lowercase()) {
-            "tcp" -> tcp443()?.let { ProtonProbeResult(server, "tcp", it) }
-            "udp" -> reachable()?.let { ProtonProbeResult(server, "udp", it) }
-            else -> tcp443()?.let { ProtonProbeResult(server, "tcp", it) }
-                ?: reachable()?.let { ProtonProbeResult(server, "udp", it) }
+        val protocols = when (protocol.lowercase()) {
+            "tcp" -> listOf("tcp")
+            "udp" -> listOf("udp")
+            else -> listOf("tcp", "udp")
+        }
+        // Auto: every server on TCP 443 first, then UDP 1194.
+        return protocols.flatMap { proto ->
+            preferredFirst.filter { if (proto == "tcp") it.tcp else it.udp }
+                .map { it to proto }
         }
     }
 
@@ -159,20 +128,11 @@ object ProtonOpenVpnCatalog {
             appendLine("client")
             appendLine("dev tun")
             appendLine(if (tcp) "proto tcp" else "proto udp")
-            // Exactly the remotes of Heydar's uploaded Proton configs,
-            // canonical port first and no remote-random, so the engine
-            // starts on 443/1194 instead of a random filtered port.
-            if (tcp) {
-                appendLine("remote ${server.ip} 443")
-                appendLine("remote ${server.ip} 8443")
-                appendLine("remote ${server.ip} 7770")
-            } else {
-                appendLine("remote ${server.ip} 1194")
-                appendLine("remote ${server.ip} 51820")
-                appendLine("remote ${server.ip} 80")
-                appendLine("remote ${server.ip} 4569")
-                appendLine("remote ${server.ip} 5060")
-            }
+            // One canonical remote only (TCP 443 / UDP 1194), exactly
+            // like the uploaded configs minus remote-random and the
+            // extra ports: a stored old profile once started on UDP 80
+            // and timed out. No port 80, no random choice.
+            appendLine("remote ${server.ip} ${if (tcp) 443 else 1194}")
             appendLine("resolv-retry infinite")
             appendLine("nobind")
             appendLine("cipher AES-256-GCM")

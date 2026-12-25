@@ -1693,10 +1693,8 @@ private fun carrierDetailFa(detail: String): String = detail
 private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
     if (!persian) {
         return when {
-            text.startsWith("Proton test started") -> PowStepCopy("Testing Proton servers", text.removePrefix("Proton test started · ").trim())
             text.startsWith("Proton server selected") -> PowStepCopy("Proton server selected", text.removePrefix("Proton server selected ").trim())
-            text.startsWith("Proton test failed") -> PowStepCopy("No Proton server answered")
-            text.startsWith("Proton test cancelled") -> PowStepCopy("Proton test cancelled")
+            text.startsWith("Proton trying") -> PowStepCopy("Trying Proton server", text.removePrefix("Proton trying ").trim())
             text.startsWith("Proton connecting") -> PowStepCopy("Connecting to Proton", text.removePrefix("Proton connecting · ").trim())
             text.startsWith("Proton handshake") -> PowStepCopy("Proton handshake verified", text.removePrefix("Proton handshake verified · ").trim())
             text.startsWith("Proton TUN") -> PowStepCopy("Proton tunnel", text.removePrefix("Proton TUN ").trim())
@@ -1863,10 +1861,8 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         }
     }
     return when {
-        text.startsWith("Proton test started") -> PowStepCopy("تست سرورهای Proton", text.removePrefix("Proton test started · ").trim())
         text.startsWith("Proton server selected") -> PowStepCopy("سرور Proton انتخاب شد", text.removePrefix("Proton server selected ").trim())
-        text.startsWith("Proton test failed") -> PowStepCopy("هیچ سرور Proton جواب نداد")
-        text.startsWith("Proton test cancelled") -> PowStepCopy("تست Proton لغو شد")
+        text.startsWith("Proton trying") -> PowStepCopy("امتحان سرور Proton", text.removePrefix("Proton trying ").trim())
         text.startsWith("Proton connecting") -> PowStepCopy("اتصال به Proton", text.removePrefix("Proton connecting · ").trim())
         text.startsWith("Proton handshake") -> PowStepCopy("هندشیک Proton تأیید شد", text.removePrefix("Proton handshake verified · ").trim())
         text.startsWith("Proton TUN") -> PowStepCopy("تونل Proton", text.removePrefix("Proton TUN ").trim())

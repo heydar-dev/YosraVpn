@@ -19,16 +19,13 @@ import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,18 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yosra.vpn.engine.personal.PersonalEngineStore
-import com.yosra.vpn.engine.personal.ProtonStepStore
 import com.yosra.vpn.logging.AppLogRepository
 import com.yosra.vpn.logging.LogSource
 import com.yosra.vpn.profiles.CountryMetadata
-import com.yosra.vpn.profiles.ProfileStore
 import com.yosra.vpn.profiles.ProtonOpenVpnCatalog
-import com.yosra.vpn.profiles.ProtonProbeResult
-import com.yosra.vpn.profiles.ProtonServer
 import com.yosra.vpn.ui.theme.YosraColors
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 /**
  * Proton settings, built only from the app's existing settings UI:
@@ -66,7 +56,6 @@ internal fun ProtonSettingsPanel() {
     val persian = LocalHomePersian.current
     val accent = YosraColors.DisconnectedBlue
     val store = remember(context) { PersonalEngineStore.get(context) }
-    val profileStore = remember(context) { ProfileStore(context) }
     val settings by store.settings.collectAsStateWithLifecycle()
     var user by remember(settings.protonUsername) { mutableStateOf(settings.protonUsername) }
     var pass by remember(settings.protonPassword) { mutableStateOf(settings.protonPassword) }
@@ -97,26 +86,13 @@ internal fun ProtonSettingsPanel() {
     }
 
     fun applyProtocolChoice(choice: String) {
-        // Changing TCP/UDP re-applies to the already selected server at
-        // once, so home, settings and the stored profile never disagree.
-        val servers = ProtonOpenVpnCatalog.servers(context)
-        val selected = servers.firstOrNull { it.hostname == settings.protonServerHostname }
-        var next = settings.copy(protonProtocol = choice)
-        if (selected != null && choice != "auto" &&
-            settings.protonUsername.isNotBlank() && settings.protonPassword.isNotBlank()
-        ) {
-            val profile = ProtonOpenVpnCatalog.profile(
-                selected, choice, settings.protonUsername, settings.protonPassword,
-            )
-            profileStore.importProfiles(listOf(profile))
-            profileStore.selectPersonal(profile.id)
-            next = next.copy(protonServerProtocol = choice)
-        }
-        store.save(next)
+        // Applies at once and is used by the next connection's real
+        // handshake attempts; home and settings share the same store.
+        store.save(settings.copy(protonProtocol = choice))
         settingsMessage = homeTextFor(
             persian,
-            "Connection type applied: ${choice.uppercase()} ✓",
-            "نوع اتصال اعمال شد: ${choice.uppercase()} ✓",
+            "Connection type applied: ${choice.uppercase()} \u2713",
+            "نوع اتصال اعمال شد: ${choice.uppercase()} \u2713",
         )
     }
 
@@ -378,10 +354,10 @@ internal fun ProtonMessage(text: String, ok: Boolean) {
 
 /**
  * Country list shared by Proton settings and the home selector: Auto plus
- * countries only, same rows as the Psiphon country list. Picking Auto
- * tests every country's servers (handshake/reachability only); picking a
- * country tests all of its servers; the best answering one is selected
- * and visibly confirmed. Speed is not forced into this test.
+ * countries only, same rows as the Psiphon country list. Picking a
+ * country only selects it (visibly applied at once); servers are tested
+ * during connection with real OpenVPN handshakes, live in steps and log.
+ * No pre-test — it rejected every server on filtered networks.
  */
 @Composable
 internal fun ProtonCountryPicker(
@@ -391,14 +367,8 @@ internal fun ProtonCountryPicker(
     val context = LocalContext.current
     val persian = LocalHomePersian.current
     val store = remember(context) { PersonalEngineStore.get(context) }
-    val profileStore = remember(context) { ProfileStore(context) }
     val settings by store.settings.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var testingCountry by remember { mutableStateOf<String?>(null) }
-    var done by remember { mutableIntStateOf(0) }
-    var total by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    var job by remember { mutableStateOf<Job?>(null) }
 
     val allServers = remember(context) { ProtonOpenVpnCatalog.servers(context) }
     val visible = remember(allServers, settings.protonFreeOnly) {
@@ -409,69 +379,14 @@ internal fun ProtonCountryPicker(
             .sortedBy { it.key }
             .map { it.key to it.value }
     }
-    val selectedServer = allServers.firstOrNull { it.hostname == settings.protonServerHostname }
+    val selectedServer = allServers.firstOrNull {
+        it.hostname == settings.protonServerHostname
+    }
 
     fun countryLabel(country: String): String =
         if (persian) ProtonOpenVpnCatalog.countryNameFa(country) else country
 
-    fun applyResult(
-        country: String,
-        results: List<ProtonProbeResult>,
-        tested: Int,
-    ) {
-        val best = results.firstOrNull()
-        if (best == null) {
-            ProtonStepStore.note(
-                "Proton test failed: no server answered (${country.ifBlank { "auto" }})",
-                failed = true,
-            )
-            ProtonStepStore.finish(ok = false)
-            message = homeTextFor(
-                persian,
-                "No server answered — previous selection kept",
-                "هیچ سروری جواب نداد — انتخاب قبلی ماند",
-            ) to false
-            return
-        }
-        val current = store.snapshot()
-        val profile = ProtonOpenVpnCatalog.profile(
-            best.server, best.protocol, current.protonUsername, current.protonPassword,
-        )
-        profileStore.importProfiles(listOf(profile))
-        profileStore.selectPersonal(profile.id)
-        store.save(
-            current.copy(
-                protonCountry = country,
-                protonServerHostname = best.server.hostname,
-                protonServerProtocol = best.protocol,
-                protonServerLatencyMs = best.latencyMs,
-                protonCandidates = results.take(5).joinToString(";") {
-                    "${it.server.hostname}|${it.protocol}"
-                },
-            ),
-        )
-        ProtonStepStore.note(
-            "Proton server selected ${best.server.name} · ${best.protocol.uppercase()} · ${best.latencyMs}ms",
-        )
-        ProtonStepStore.finish(ok = true)
-        AppLogRepository.info(
-            LogSource.PERSONAL,
-            "Proton selection country=${country.ifBlank { "auto" }} tested=$tested " +
-                "reachable=${results.size} selected=${best.server.name} " +
-                "proto=${best.protocol} pingMs=${best.latencyMs}",
-        )
-        message = homeTextFor(
-            persian,
-            "Selected ✓ ${countryLabel(best.server.country)} · ${best.server.name} · " +
-                "${best.protocol.uppercase()} · ${best.latencyMs}ms — connect from the Proton tab",
-            "انتخاب شد ✓ ${countryLabel(best.server.country)} · ${best.server.name} · " +
-                "${best.protocol.uppercase()} · ${best.latencyMs}ms — از تب Proton وصل شو",
-        ) to true
-        onApplied()
-    }
-
-    fun test(country: String) {
-        if (testingCountry != null) return
+    fun select(country: String) {
         if (!onNeedAccount()) {
             message = homeTextFor(
                 persian,
@@ -489,140 +404,98 @@ internal fun ProtonCountryPicker(
             ) to false
             return
         }
-        val targets: List<ProtonServer> = if (country.isBlank()) {
-            visible
-        } else {
-            visible.filter { it.country == country }
-        }
-        if (targets.isEmpty()) return
-        testingCountry = country
-        done = 0
-        total = targets.size
-        message = null
-        ProtonStepStore.reset()
-        ProtonStepStore.note(
-            "Proton test started · ${country.ifBlank { "all countries" }} · " +
-                "${current.protonProtocol.uppercase()} · ${targets.size} servers",
+        // Country applied immediately; server re-picked by real
+        // handshakes during the next connection.
+        store.save(
+            current.copy(
+                protonCountry = country,
+                protonServerHostname = "",
+                protonServerProtocol = "",
+                protonServerLatencyMs = 0,
+                protonCandidates = "",
+            ),
         )
-        job = scope.launch {
-            try {
-                val results = ProtonOpenVpnCatalog.probe(
-                    targets,
-                    current.protonProtocol,
-                    onProgress = { d, t -> done = d; total = t },
-                    onResult = { server, result ->
-                        ProtonStepStore.scan(
-                            server.name,
-                            accepted = result != null,
-                            detail = result?.let { "${it.latencyMs}ms" }.orEmpty(),
-                        )
-                    },
-                )
-                applyResult(country, results, targets.size)
-            } catch (cancelled: CancellationException) {
-                ProtonStepStore.note("Proton test cancelled", failed = true)
-                ProtonStepStore.finish(ok = false)
-                message = homeTextFor(
-                    persian, "Test cancelled", "تست لغو شد",
-                ) to false
-            } finally {
-                testingCountry = null
-            }
+        val label = if (country.isBlank()) {
+            homeTextFor(persian, "Auto", "خودکار")
+        } else {
+            countryLabel(country)
         }
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "Proton country selected=${country.ifBlank { "auto" }} " +
+                "(servers tested during connection)",
+        )
+        message = homeTextFor(
+            persian,
+            "Selected \u2713 $label \u2014 connect from the Proton tab; " +
+                "servers are tested live during connection",
+            "انتخاب شد \u2713 $label \u2014 از تب Proton وصل شو؛ " +
+                "سرورها حین اتصال زنده تست می‌شن",
+        ) to true
+        onApplied()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (testingCountry != null) {
-            PowHint(
-                homeText(
-                    "Testing servers… $done/$total",
-                    "در حال تست سرورها… $done/$total",
-                ),
-            )
-            LinearProgressIndicator(
-                progress = { if (total > 0) done.toFloat() / total else 0f },
-                modifier = Modifier.fillMaxWidth(),
-                color = YosraColors.DisconnectedBlue,
-            )
-            val stepStatus by ProtonStepStore.status.collectAsStateWithLifecycle()
-            stepStatus.steps.filter { it.text.startsWith("Scan ") }.takeLast(6)
-                .forEach { step ->
-                    val accepted = " accepted" in step.text
-                    Text(
-                        homeLtr(step.text.removePrefix("Scan ")),
-                        color = if (accepted) {
-                            YosraColors.ScanAcceptedGreen
-                        } else {
-                            YosraColors.ScanRejectedRed
-                        },
-                        fontSize = 12.sp,
-                    )
-                }
-            PowButton(
-                text = homeText("Cancel test", "لغو تست"),
-                enabled = true,
-                accent = YosraColors.DisconnectedBlue,
-                filled = false,
-                modifier = Modifier.fillMaxWidth(),
-            ) { job?.cancel() }
-        }
         message?.let { (text, ok) -> ProtonMessage(text, ok) }
         TorCountryRow(
             title = homeText("Auto", "خودکار"),
             subtitle = homeText(
-                "Tests all countries, picks the best answering server",
-                "همهٔ کشورها رو تست می‌کنه، بهترین سرور جواب‌ده رو انتخاب می‌کنه",
+                "Tries all countries during connection, first working server wins",
+                "حین اتصال همهٔ کشورها رو امتحان می‌کنه، اولین سرور سالم وصل می‌شه",
             ),
             country = null,
-            selected = settings.protonCountry.isBlank() && selectedServer != null,
-            applying = testingCountry == "",
+            selected = settings.protonCountry.isBlank(),
+            applying = false,
             status = when {
-                testingCountry == "" -> homeText("Testing…", "در حال تست…")
-                settings.protonCountry.isBlank() && selectedServer != null ->
-                    homeText(
-                        "Selected ✓ ${selectedServer.name} · " +
-                            "${settings.protonServerProtocol.uppercase()} · " +
-                            "${settings.protonServerLatencyMs}ms",
-                        "انتخاب شده ✓ ${selectedServer.name} · " +
-                            "${settings.protonServerProtocol.uppercase()} · " +
-                            "${settings.protonServerLatencyMs}ms",
-                    )
-                else -> null
+                settings.protonCountry.isNotBlank() -> null
+                selectedServer != null -> homeText(
+                    "Selected \u2713 ${selectedServer.name} \u00b7 " +
+                        settings.protonServerProtocol.uppercase(),
+                    "انتخاب شده \u2713 ${selectedServer.name} \u00b7 " +
+                        settings.protonServerProtocol.uppercase(),
+                )
+                else -> homeText(
+                    "Selected \u2713 tested during connection",
+                    "انتخاب شده \u2713 حین اتصال تست می‌شه",
+                )
             },
-            onSelect = { test("") },
+            onSelect = { select("") },
         )
         countries.forEach { (country, servers) ->
-            val selected = settings.protonCountry == country && selectedServer != null
+            val selected = settings.protonCountry == country
             TorCountryRow(
                 title = countryLabel(country),
                 subtitle = homeText(
-                    "${servers.first().countryCode} · ${servers.size} servers",
-                    "${servers.first().countryCode} · ${servers.size} سرور",
+                    "${servers.first().countryCode} \u00b7 ${servers.size} servers",
+                    "${servers.first().countryCode} \u00b7 ${servers.size} سرور",
                 ),
                 country = CountryMetadata.resolve(servers.first().countryCode, country),
                 selected = selected,
-                applying = testingCountry == country,
+                applying = false,
                 status = when {
-                    testingCountry == country -> homeText("Testing…", "در حال تست…")
-                    selected -> homeText(
-                        "Selected ✓ ${selectedServer?.name} · " +
-                            "${settings.protonServerProtocol.uppercase()} · " +
-                            "${settings.protonServerLatencyMs}ms",
-                        "انتخاب شده ✓ ${selectedServer?.name} · " +
-                            "${settings.protonServerProtocol.uppercase()} · " +
-                            "${settings.protonServerLatencyMs}ms",
+                    !selected -> null
+                    selectedServer != null &&
+                        selectedServer.country == country -> homeText(
+                        "Selected \u2713 ${selectedServer.name} \u00b7 " +
+                            settings.protonServerProtocol.uppercase(),
+                        "انتخاب شده \u2713 ${selectedServer.name} \u00b7 " +
+                            settings.protonServerProtocol.uppercase(),
                     )
-                    else -> null
+                    else -> homeText(
+                        "Selected \u2713 tested during connection",
+                        "انتخاب شده \u2713 حین اتصال تست می‌شه",
+                    )
                 },
-                onSelect = { test(country) },
+                onSelect = { select(country) },
             )
         }
         PowHint(
             homeText(
-                "Picking a country tests all of its servers and selects the best " +
-                    "answering one. Speed is measured separately after connecting.",
-                "انتخاب کشور همهٔ سرورهایش رو تست می‌کنه و بهترین جواب‌ده رو انتخاب می‌کنه. " +
-                    "سرعت جدا، بعد از اتصال سنجیده می‌شه.",
+                "Pick a country, then connect: its servers are tried one by " +
+                    "one with a real handshake, live in the steps and log. " +
+                    "Speed is measured separately after connecting.",
+                "کشور رو انتخاب کن و وصل شو: سرورهایش یکی‌یکی با هندشیک واقعی " +
+                    "امتحان می‌شن، زنده در استپ‌ها و لاگ. سرعت جدا، بعد از اتصال سنجیده می‌شه.",
             ),
         )
     }

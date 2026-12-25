@@ -463,9 +463,19 @@ fun MainScreen(
         } else {
             null
         } ?: ProfileEndpoint(settings.primaryAddress, settings.primaryPort)
-        homeCountry = if (engineMode.isPersonal) {
-            // Personal/Proton country comes from the config itself;
-            // resolving via the Xray endpoint reported a wrong country.
+        homeCountry = if (engineMode.isOpenVpn) {
+            // Proton country comes from the chosen catalog country,
+            // never geoip on some endpoint (that reported US for Auto).
+            val chosen = personalSettings.protonCountry
+            val code = com.yosra.vpn.profiles.ProtonOpenVpnCatalog
+                .servers(context)
+                .firstOrNull { it.country == chosen }?.countryCode
+            if (code.isNullOrBlank()) {
+                com.yosra.vpn.profiles.CountryMetadata.UNKNOWN
+            } else {
+                com.yosra.vpn.profiles.CountryMetadata.resolve(code, chosen)
+            }
+        } else if (engineMode.isPersonal) {
             nextProfile.country
         } else {
             countryRepository.resolve(nextProfile, endpoint).country
@@ -1292,8 +1302,6 @@ private fun SelectedProfileRow(
             personalSettings.protonUsername.isBlank() ||
                 personalSettings.protonPassword.isBlank() ->
                 homeText("Proton · account needed", "Proton · حساب لازم است")
-            personalSettings.protonServerHostname.isBlank() ->
-                homeText("Proton · pick a country", "Proton · کشور رو انتخاب کن")
             else -> {
                 val country = if (personalSettings.protonCountry.isBlank()) {
                     homeText("Auto", "خودکار")

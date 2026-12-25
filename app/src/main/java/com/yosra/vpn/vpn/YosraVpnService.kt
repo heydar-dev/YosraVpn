@@ -602,11 +602,13 @@ class YosraVpnService : VpnService() {
                         activeEngine.isTor -> connectTorEngine(token, settings)
                         activeEngine.isPow -> connectPowEngine(token, settings)
                         activeEngine.isPersonal -> {
-                            val profile = profileStore.selectedPersonalProfile(
-                                activeEngine.isOpenVpn,
-                            ) ?: error(
+                            val profile = if (activeEngine.isOpenVpn) {
+                                protonPlaceholderProfile()
+                            } else {
+                                profileStore.selectedPersonalProfile(false)
+                            } ?: error(
                                 if (activeEngine.isOpenVpn) {
-                                    "No OpenVPN config imported yet"
+                                    "Proton account is not saved yet"
                                 } else {
                                     "No WireGuard config imported yet"
                                 },
@@ -885,8 +887,10 @@ class YosraVpnService : VpnService() {
             return
         }
         val engine = engineModeStore.snapshot()
-        val selected = if (engine.isPersonal) {
-            profileStore.selectedPersonalProfile(engine.isOpenVpn)
+        val selected = if (engine.isOpenVpn) {
+            protonPlaceholderProfile() ?: profileStore.selectedProfile()
+        } else if (engine.isPersonal) {
+            profileStore.selectedPersonalProfile(false)
                 ?: profileStore.selectedProfile()
         } else {
             profileStore.selectedProfile()
@@ -928,8 +932,10 @@ class YosraVpnService : VpnService() {
                     resourcesActive = false
                     profileStore.clearActive()
                     val settings = advancedSettingsStore.snapshot()
-                    val latestSelection = if (engine.isPersonal) {
-                        profileStore.selectedPersonalProfile(engine.isOpenVpn)
+                    val latestSelection = if (engine.isOpenVpn) {
+                        protonPlaceholderProfile() ?: profileStore.selectedProfile()
+                    } else if (engine.isPersonal) {
+                        profileStore.selectedPersonalProfile(false)
                             ?: profileStore.selectedProfile()
                     } else {
                         profileStore.selectedProfile()
@@ -1723,6 +1729,33 @@ class YosraVpnService : VpnService() {
         return false
     }
 
+    /**
+     * First Proton candidate from current settings, regenerated fresh —
+     * never an old stored catalog profile. The coordinator then tries
+     * every candidate of the chosen country with real handshakes.
+     */
+    private fun protonPlaceholderProfile():
+        com.yosra.vpn.profiles.ProxyProfile? {
+        val personal = com.yosra.vpn.engine.personal.PersonalEngineStore
+            .get(this).snapshot()
+        if (personal.protonUsername.isBlank() ||
+            personal.protonPassword.isBlank()
+        ) {
+            return null
+        }
+        val first = com.yosra.vpn.profiles.ProtonOpenVpnCatalog.candidates(
+            this,
+            country = personal.protonCountry,
+            freeOnly = personal.protonFreeOnly,
+            protocol = personal.protonProtocol,
+            preferredHostname = personal.protonServerHostname,
+        ).firstOrNull() ?: return null
+        return com.yosra.vpn.profiles.ProtonOpenVpnCatalog.profile(
+            first.first, first.second,
+            personal.protonUsername, personal.protonPassword,
+        )
+    }
+
     private suspend fun connectPersonalEngine(
         token: Long,
         settings: AdvancedSettingsData,
@@ -1737,8 +1770,10 @@ class YosraVpnService : VpnService() {
         val connectedProfile = personalCoordinator.connect(settings, profile)
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
-        if (connectedProfile.id != profile.id) {
-            // Proton speed ranking switched server: keep selection,
+        if (connectedProfile.id.startsWith("proton:") ||
+            connectedProfile.id != profile.id
+        ) {
+            // Proton picked its server during connection: keep selection,
             // home and notification in sync with what is connected.
             profileStore.importProfiles(listOf(connectedProfile))
             profileStore.selectPersonal(connectedProfile.id)

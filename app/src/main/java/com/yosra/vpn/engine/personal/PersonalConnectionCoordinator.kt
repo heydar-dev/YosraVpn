@@ -104,135 +104,166 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     }
 
     /**
-     * Proton connect with its own speed ranking (fast/best/off + minimum,
-     * single destination speed.cloudflare.com, like WARP). Selection
-     * already proved handshake/reachability; speed is measured here,
-     * through the tunnel, and only then may the next ranked candidate
-     * be tried. An invalid measurement never rejects a live tunnel.
+     * Proton connect: the user picks a country (or Auto); testing happens
+     * here, during connection, with real OpenVPN handshake attempts —
+     * sequentially, live steps + raw log per server, first working wins.
+     * There is no pre-test: the old ICMP/TCP-443 probe rejected every
+     * server on filtered networks (ICMP dropped, hostname DNS poisoned)
+     * even though the real config connects. Speed ranking (own settings,
+     * speed.cloudflare.com) applies only after a server is connected.
      */
     private suspend fun connectProton(first: ProxyProfile): ProxyProfile {
         val settings = store.snapshot()
-        val candidates = protonCandidateProfiles(first, settings)
-        val maxAttempts = when (settings.protonSpeedRanking) {
-            "best" -> minOf(3, candidates.size)
-            "fast" -> minOf(2, candidates.size)
+        check(settings.protonUsername.isNotBlank() &&
+            settings.protonPassword.isNotBlank()) {
+            "Proton account is not saved yet"
+        }
+        val candidates = ProtonOpenVpnCatalog.candidates(
+            appContext,
+            country = settings.protonCountry,
+            freeOnly = settings.protonFreeOnly,
+            protocol = settings.protonProtocol,
+            preferredHostname = settings.protonServerHostname,
+        )
+        check(candidates.isNotEmpty()) { "No Proton servers for the chosen country" }
+        ProtonStepStore.reset()
+        ProtonStepStore.note(
+            "Proton connecting · " +
+                "${settings.protonCountry.ifBlank { "auto" }} · " +
+                "${settings.protonProtocol.uppercase()} · " +
+                "${candidates.size} servers to try",
+        )
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "Proton connect country=${settings.protonCountry.ifBlank { "auto" }} " +
+                "protocol=${settings.protonProtocol} candidates=${candidates.size} " +
+                "freeOnly=${settings.protonFreeOnly} ranking=${settings.protonSpeedRanking}",
+        )
+        fun remember(serverName: String, hostname: String, proto: String) {
+            val current = store.snapshot()
+            store.save(
+                current.copy(
+                    protonServerHostname = hostname,
+                    protonServerProtocol = proto,
+                    protonServerLatencyMs = 0,
+                    protonCandidates = "",
+                ),
+            )
+            AppLogRepository.info(
+                LogSource.PERSONAL,
+                "Proton selected server=$serverName host=$hostname proto=$proto",
+            )
+        }
+        val maxMeasured = when (settings.protonSpeedRanking) {
+            "best" -> 3
+            "fast" -> 2
             else -> 1
         }
-        fun remember(candidate: ProxyProfile) {
-            val host = candidate.id.removePrefix("proton:")
-                .substringBeforeLast(':')
-            val proto = candidate.id.substringAfterLast(':')
-            val current = store.snapshot()
-            if (current.protonServerHostname != host ||
-                current.protonServerProtocol != proto
-            ) {
-                store.save(
-                    current.copy(
-                        protonServerHostname = host,
-                        protonServerProtocol = proto,
-                    ),
-                )
-            }
-        }
+        var measured = 0
         var bestProfile: ProxyProfile? = null
+        var bestServer: Pair<String, String>? = null
         var bestKbps = -1L
         var lastError: Throwable? = null
-        for ((index, candidate) in candidates.take(maxAttempts).withIndex()) {
-            if (index > 0) {
-                stop()
-                activeProfile = candidate
-            }
+        for ((index, entry) in candidates.withIndex()) {
+            val (server, proto) = entry
+            val candidate = ProtonOpenVpnCatalog.profile(
+                server, proto, settings.protonUsername, settings.protonPassword,
+            )
+            stop()
+            activeProfile = candidate
+            val port = if (proto == "tcp") 443 else 1194
+            ProtonStepStore.note(
+                "Proton trying ${index + 1}/${candidates.size} · " +
+                    "${server.name} · ${server.ip}:$port/${proto.uppercase()}",
+            )
+            AppLogRepository.info(
+                LogSource.PERSONAL,
+                "Proton attempt ${index + 1}/${candidates.size} server=${server.name} " +
+                    "country=${server.country} host=${server.ip} port=$port proto=$proto",
+            )
+            val started = System.currentTimeMillis()
             try {
-                connectOpenVpn(candidate)
+                connectOpenVpn(candidate, timeoutMs = PROTON_ATTEMPT_TIMEOUT_MS)
             } catch (error: Throwable) {
                 lastError = error
+                val reason = error.message.orEmpty().take(90)
+                ProtonStepStore.scan(
+                    server.name, accepted = false,
+                    detail = "${server.ip}:$port/${proto.uppercase()} $reason",
+                )
+                AppLogRepository.warning(
+                    LogSource.PERSONAL,
+                    "Proton attempt failed server=${server.name} " +
+                        "host=${server.ip}:$port/$proto " +
+                        "afterMs=${System.currentTimeMillis() - started} reason=$reason",
+                )
                 continue
             }
+            ProtonStepStore.scan(
+                server.name, accepted = true,
+                detail = "${server.ip}:$port/${proto.uppercase()} " +
+                    "handshake ${System.currentTimeMillis() - started}ms",
+            )
+            AppLogRepository.success(
+                LogSource.PERSONAL,
+                "Proton handshake ok server=${server.name} host=${server.ip}:$port/$proto " +
+                    "afterMs=${System.currentTimeMillis() - started}",
+            )
             if (settings.protonSpeedRanking == "off") {
-                remember(candidate)
+                remember(server.name, server.hostname, proto)
                 ProtonStepStore.note("Proton connected · ${candidate.name}")
                 ProtonStepStore.finish(ok = true)
                 return candidate
             }
+            measured++
             val kbps = measureProtonSpeedKbps()
             if (kbps == null) {
                 ProtonStepStore.note("Proton speed not measured")
-                remember(candidate)
+                remember(server.name, server.hostname, proto)
                 ProtonStepStore.note("Proton connected · ${candidate.name}")
                 ProtonStepStore.finish(ok = true)
                 return candidate
             }
-            if (kbps > bestKbps) { bestKbps = kbps; bestProfile = candidate }
+            if (kbps > bestKbps) {
+                bestKbps = kbps
+                bestProfile = candidate
+                bestServer = server.hostname to proto
+            }
             val mbps = String.format(java.util.Locale.US, "%.1f", kbps / 1000.0)
             if (kbps >= settings.protonSpeedMinKbps) {
                 ProtonStepStore.note("Proton speed accepted $mbps MB/s")
                 ProtonStepStore.note("Proton data verified · $mbps MB/s")
-                remember(candidate)
+                remember(server.name, server.hostname, proto)
                 ProtonStepStore.note("Proton connected · ${candidate.name}")
                 ProtonStepStore.finish(ok = true)
                 return candidate
             }
-            ProtonStepStore.note(
-                "Proton speed below minimum $mbps MB/s",
-                failed = index == maxAttempts - 1,
-            )
+            ProtonStepStore.note("Proton speed below minimum $mbps MB/s")
             AppLogRepository.info(
                 LogSource.PERSONAL,
                 "Proton speed candidate=${candidate.name} kbps=$kbps " +
                     "minKbps=${settings.protonSpeedMinKbps} ranking=${settings.protonSpeedRanking}",
             )
+            if (measured >= maxMeasured) break
         }
         // Every measured candidate was below the minimum: keep the best
         // measured one connected rather than leaving the user offline.
         val fallback = bestProfile
-        if (fallback != null) {
+        if (fallback != null && bestServer != null) {
             if (activeProfile?.id != fallback.id) {
                 stop()
                 activeProfile = fallback
-                connectOpenVpn(fallback)
+                connectOpenVpn(fallback, timeoutMs = PROTON_ATTEMPT_TIMEOUT_MS)
             }
-            remember(fallback)
+            remember(fallback.name, bestServer.first, bestServer.second)
             ProtonStepStore.note("Proton connected · ${fallback.name}")
             ProtonStepStore.finish(ok = true)
             return fallback
         }
-        throw lastError ?: IllegalStateException("Proton connection failed")
-    }
-
-    private fun protonCandidateProfiles(
-        first: ProxyProfile,
-        settings: PersonalEngineSettings,
-    ): List<ProxyProfile> {
-        val servers = ProtonOpenVpnCatalog.servers(appContext)
-        val ranked = settings.protonCandidates.split(';').mapNotNull { entry ->
-            val host = entry.substringBefore('|')
-            val proto = entry.substringAfter('|', "tcp")
-            val server = servers.firstOrNull { it.hostname == host } ?: return@mapNotNull null
-            if (settings.protonUsername.isBlank()) return@mapNotNull null
-            ProtonOpenVpnCatalog.profile(
-                server, proto, settings.protonUsername, settings.protonPassword,
-            )
-        }
-        val autoTcpFallback = if (
-            settings.protonProtocol == "auto" && first.network == "udp"
-        ) {
-            val server = servers.firstOrNull {
-                first.id == "proton:${it.hostname}:udp"
-            }
-            if (server != null && settings.protonUsername.isNotBlank()) {
-                listOf(
-                    ProtonOpenVpnCatalog.profile(
-                        server, "tcp",
-                        settings.protonUsername, settings.protonPassword,
-                    ),
-                )
-            } else {
-                emptyList()
-            }
-        } else {
-            emptyList()
-        }
-        return (listOf(first) + autoTcpFallback + ranked).distinctBy { it.id }
+        throw lastError ?: IllegalStateException(
+            "Proton: no server answered in " +
+                settings.protonCountry.ifBlank { "any country" },
+        )
     }
 
     /** Download speed through the VPN network only; null = invalid. */
@@ -419,7 +450,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
 
     // ---- OpenVPN ----
 
-    private suspend fun connectOpenVpn(profile: ProxyProfile) {
+    private suspend fun connectOpenVpn(
+        profile: ProxyProfile,
+        timeoutMs: Long = OPENVPN_TIMEOUT_MS,
+    ) {
         val proton = profile.id.startsWith("proton:")
         if (proton) {
             ProtonStepStore.note(
@@ -446,7 +480,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         val thread = OpenVPNThreadv3(this, OpenVpnConfParser.engineConfig(profile))
         ovpnThread = thread
         Thread(thread, "yosra-openvpn").apply { isDaemon = true }.start()
-        val deadline = System.currentTimeMillis() + OPENVPN_TIMEOUT_MS
+        val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (ovpnState == OvpnState.CONNECTED) {
                 if (proton) {
@@ -593,5 +627,6 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     private companion object {
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
+        const val PROTON_ATTEMPT_TIMEOUT_MS = 15_000L
     }
 }
