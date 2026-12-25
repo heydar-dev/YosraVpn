@@ -1036,29 +1036,7 @@ class YosraVpnService : VpnService() {
             activeAutoUri = null
             com.yosra.vpn.auto.XrayLiveFlow.beginManual(profile.name)
             com.yosra.vpn.auto.XrayLiveFlow.start(com.yosra.vpn.auto.XrayFlowStageId.CONNECT, profile.name)
-            val museSettings = if (settings.xrayMuseAccess) {
-                com.yosra.vpn.mci.DomesticDirect.applyEnabled(false)
-                settings.copy(iranDirect = false, ipv4Only = true)
-            } else settings
-            if (connectRoutes(token, museSettings, profile) && settings.xrayMuseAccess) {
-                val probe = com.yosra.vpn.engine.pow.PowMuseAccess.probe(museSettings.socksPort)
-                AppLogRepository.info(
-                    LogSource.ADAPTIVE,
-                    "Xray Muse access (manual profile) verdict=${probe.verdict} " +
-                        "country=${probe.exitCountry} proxy=${probe.proxyFlag} " +
-                        "hosting=${probe.hostingFlag}: ${probe.reason}",
-                )
-                com.yosra.vpn.engine.pow.PowStatusStore.note(
-                    "Muse access (Xray): " + when (probe.verdict) {
-                        com.yosra.vpn.engine.pow.PowMuseAccess.Verdict.ACCEPTED ->
-                            "exit IP reputation is clean (country ${probe.exitCountry})"
-                        com.yosra.vpn.engine.pow.PowMuseAccess.Verdict.BLOCKED ->
-                            "exit IP flagged; Muse lock expected (manual profile, no rotation)"
-                        else -> "exit IP reputation could not be verified"
-                    },
-                    probe.verdict != com.yosra.vpn.engine.pow.PowMuseAccess.Verdict.ACCEPTED,
-                )
-            }
+            connectRoutes(token, settings, profile)
             return
         }
         connectAuto(token, settings, recovering)
@@ -1311,100 +1289,6 @@ class YosraVpnService : VpnService() {
                 com.yosra.vpn.auto.XrayFlowStageId.LIST,
                 "کشور انتخابی $selectedCountry · ${countryUris?.size ?: 0} کانفیگ با کشور تأییدشده",
             )
-        }
-        if (settings.xrayMuseAccess) {
-            // Xray Muse access (own toggle in Xray settings, Heydar
-            // 25 Dec): rotate distinct configs in Muse launch
-            // countries (strict selected country kept) until a clean
-            // exit reputation; .ir direct off, IPv4 only.
-            val museSettings = settings.copy(iranDirect = false, ipv4Only = true)
-            com.yosra.vpn.mci.DomesticDirect.applyEnabled(false)
-            val strict = selectedCountry.takeIf { it.isNotBlank() }
-            if (strict != null &&
-                !com.yosra.vpn.engine.pow.PowMuseAccess.isSupportedCountry(strict)
-            ) {
-                com.yosra.vpn.engine.pow.PowStatusStore.note(
-                    "Muse access (Xray): chosen exit country $strict is not a " +
-                        "Muse launch country; pick a supported country or Automatic",
-                    true,
-                )
-            } else {
-                val now = System.currentTimeMillis()
-                val verified = com.yosra.vpn.auto.AutoCountryCatalog
-                    .fresh(autoBootstrapper.store.countryCatalog(), now)
-                    .filter {
-                        com.yosra.vpn.engine.pow.PowMuseAccess.isSupportedCountry(it.countryCode) &&
-                            (strict == null || it.countryCode.equals(strict, ignoreCase = true))
-                    }
-                    .sortedBy { it.delayMs }
-                val seenExitIp = HashSet<String>()
-                val pool = (verified.filter { it.exitIp.isBlank() || seenExitIp.add(it.exitIp) }
-                    .map { it.uri } +
-                    autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri))
-                    .distinct()
-                    .filter { it != failedUri && (countryUris == null || it in countryUris) }
-                    .take(com.yosra.vpn.engine.pow.PowMuseAccess.MAX_XRAY_ATTEMPTS)
-                AppLogRepository.info(
-                    LogSource.ADAPTIVE,
-                    "Xray Muse access: pool=${pool.size} distinct configs " +
-                        "strictCountry=${strict ?: "auto"} verifiedCatalog=${verified.size}",
-                )
-                com.yosra.vpn.engine.pow.PowStatusStore.note(
-                    "Muse access (Xray): trying ${pool.size} distinct configs " +
-                        "in Muse launch countries",
-                )
-                var tried = 0
-                for (uri in pool) {
-                    coroutineContext.ensureActive()
-                    if (token != generation.get()) throw CancellationException("stale connect generation")
-                    val candidate = autoBootstrapper.profileFor(uri, snapshot, systemDns) ?: continue
-                    tried += 1
-                    com.yosra.vpn.auto.XrayLiveFlow.start(
-                        com.yosra.vpn.auto.XrayFlowStageId.CONNECT,
-                        "دسترسی به میوس: کانفیگ $tried از ${pool.size}",
-                    )
-                    if (!connectRoutes(token, museSettings, candidate, failClosed = false, allowRescue = false)) {
-                        autoBootstrapper.recordFailure(snapshot, uri)
-                        cleanupRoute(holdVpn = true, keepChainEntry = true)
-                        continue
-                    }
-                    val probe = com.yosra.vpn.engine.pow.PowMuseAccess.probe(museSettings.socksPort)
-                    AppLogRepository.info(
-                        LogSource.ADAPTIVE,
-                        "Xray Muse access attempt=$tried/${pool.size} " +
-                            "verdict=${probe.verdict} country=${probe.exitCountry} " +
-                            "proxy=${probe.proxyFlag} hosting=${probe.hostingFlag}: ${probe.reason}",
-                    )
-                    if (probe.verdict != com.yosra.vpn.engine.pow.PowMuseAccess.Verdict.BLOCKED) {
-                        activeAutoUri = uri
-                        autoBootstrapper.recordSuccess(snapshot, uri)
-                        AutoBootstrapStore.stage(AutoStage.CONNECT, AutoStageState.DONE)
-                        com.yosra.vpn.engine.pow.PowStatusStore.note(
-                            "Muse access (Xray): " +
-                                if (probe.verdict == com.yosra.vpn.engine.pow.PowMuseAccess.Verdict.ACCEPTED) {
-                                    "clean exit found (country ${probe.exitCountry}, " +
-                                        "config $tried of ${pool.size})"
-                                } else {
-                                    "exit IP reputation could not be verified; keeping this exit"
-                                },
-                            probe.verdict != com.yosra.vpn.engine.pow.PowMuseAccess.Verdict.ACCEPTED,
-                        )
-                        scheduleAutoSpeedRanking(token, snapshot, museSettings, systemDns, chainSocksPortOrNull())
-                        return
-                    }
-                    com.yosra.vpn.engine.pow.PowStatusStore.note(
-                        "Muse access (Xray): config $tried of ${pool.size} flagged " +
-                            "(country ${probe.exitCountry}); trying next",
-                        true,
-                    )
-                    cleanupRoute(holdVpn = true, keepChainEntry = true)
-                }
-                com.yosra.vpn.engine.pow.PowStatusStore.note(
-                    "Muse access (Xray): no clean exit among $tried configs; " +
-                        "connecting normally, Muse lock expected",
-                    true,
-                )
-            }
         }
         val preferred = preferredAutoUri.also { preferredAutoUri = null }
         val cached = (listOfNotNull(preferred) +

@@ -468,38 +468,6 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                         accent = accent,
                         onClick = onOpenCountries,
                     )
-                    PowRowDivider()
-                    PowSwitchRow(
-                        icon = Icons.Outlined.Public,
-                        title = homeText("Muse access", "دسترسی به میوس"),
-                        subtitle = homeText(
-                            "Checks the exit IP reputation (ip-api.com, through " +
-                                "the tunnel) and tries every distinct Psiphon " +
-                                "server until the IP is clean (country stays as chosen)",
-                            "اعتبار آی‌پی خروجی را از داخل تونل چک می‌کند (ip-api.com) " +
-                                "و همهٔ سرورهای متفاوت سایفون را امتحان می‌کند تا آی‌پی " +
-                                "تمیز شود (کشور همان انتخابی می‌ماند)",
-                        ),
-                        checked = settings.museAccess,
-                        accent = accent,
-                        onCheckedChange = { store.save(settings.copy(museAccess = it)) },
-                    )
-                } else {
-                    // Gool/WARP-only has no Psiphon exit to rotate:
-                    // shown disabled with the reason, never silent.
-                    PowRowDivider()
-                    PowSwitchRow(
-                        icon = Icons.Outlined.Public,
-                        title = homeText("Muse access", "دسترسی به میوس"),
-                        subtitle = homeText(
-                            "Needs a Psiphon exit; gool/WARP-only cannot rotate servers",
-                            "به خروجی سایفون نیاز دارد؛ گول و WARP تنها سرور عوض نمی‌کنند",
-                        ),
-                        checked = false,
-                        accent = accent,
-                        onCheckedChange = {},
-                        enabled = false,
-                    )
                 }
             }
             PowAdvancedCard(store = store, settings = settings, scans = scans, accent = accent)
@@ -993,10 +961,10 @@ private fun PowAdvancedCard(
                     "Faster; each site keeps one tunnel",
                     "سریع‌تر؛ هر سایت از یک تونل ثابت",
                 ),
-                checked = settings.psiphonTunnelPool && !settings.museAccess,
+                checked = settings.psiphonTunnelPool,
                 accent = accent,
                 onCheckedChange = { store.save(settings.copy(psiphonTunnelPool = it)) },
-                enabled = !warpOnly && !settings.museAccess,
+                enabled = !warpOnly,
             )
             PowRowDivider()
             PowSwitchRow(

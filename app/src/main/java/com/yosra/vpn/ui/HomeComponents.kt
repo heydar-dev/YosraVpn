@@ -2146,34 +2146,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
             PowStepCopy("هستهٔ EoW برای این دستگاه در برنامه نیست")
         text.startsWith("Yosra EoW connect failed") || text.startsWith("Yosra EoW reconnect failed") ->
             PowStepCopy("اتصال Yosra EoW برقرار نشد")
-        text.startsWith("Muse access: checking") -> PowStepCopy(
-            "دسترسی به میوس: در حال چک کردن میوس از خروجی سایفون",
-            text.substringAfter("(server ").substringBefore(")").trim()
-                .replace(" of ", " از "),
-        )
-        text.startsWith("Muse access: Muse accepted") -> PowStepCopy(
-            "دسترسی به میوس: میوس این خروجی را قبول کرد",
-            text.substringAfter("(exit country ").substringBefore(")").trim(),
-        )
-        text.startsWith("Muse access: Muse blocked this server") -> PowStepCopy(
-            "دسترسی به میوس: میوس این سرور را رد کرد؛ سرور دیگری امتحان می‌شود",
-            text.substringAfter("(").substringBefore(")").trim()
-                .replace(" of ", " از "),
-        )
-        text.startsWith("Muse access: Muse still blocked") -> PowStepCopy(
-            "دسترسی به میوس: بعد از همهٔ سرورها میوس هنوز مسدود است؛ " +
-                "اتصال می‌ماند، خروجی زنجیره‌ای Xray را امتحان کن",
-        )
-        text.startsWith("Muse access: Muse check did not answer") -> PowStepCopy(
-            "دسترسی به میوس: چک میوس جواب روشنی نداد؛ همین خروجی می‌ماند",
-        )
-        text.startsWith("Muse access: chosen exit country") -> PowStepCopy(
-            "دسترسی به میوس: کشور خروجی انتخابی جزو کشورهای میوس نیست؛ " +
-                "کشور پشتیبانی‌شده یا خودکار را انتخاب کن",
-        )
-        text.startsWith("Muse access: replacement") -> PowStepCopy(
-            "دسترسی به میوس: سرور جایگزین سایفون به‌موقع وصل نشد",
-        )
         text.startsWith("Psiphon method") -> PowStepCopy(
             "سایفون با روش " + text.removePrefix("Psiphon method ").substringBefore(" ") +
                 " وصل شد" +

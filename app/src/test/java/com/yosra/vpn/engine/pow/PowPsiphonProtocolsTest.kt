@@ -292,17 +292,4 @@ class PowPsiphonProtocolsTest {
         assertEquals("/test/pow", exit.getString("DataDirectory"))
     }
 
-    @Test
-    fun museRotationDisablesReplayAndIranTrace() {
-        val light = PowPsiphonProtocols.ladder(direct = false).first()
-        val cfg = JSONObject(PowPsiphonProtocols.buildConfig(
-            socksPort = 1819, dataDirectory = "/test/pow-muse",
-            preferredRegion = "GB", strategy = light,
-            warpChain = true, noIranTrace = true, disableReplay = true,
-        ))
-        assertEquals(true, cfg.getBoolean("DisableReplay"))
-        assertEquals(0, cfg.getInt("EstablishTunnelServerAffinityGracePeriodMilliseconds"))
-        assertEquals("GB", cfg.getString("DeviceRegion"))
-        assertEquals(false, cfg.has("SplitTunnelRegions"))
-    }
 }

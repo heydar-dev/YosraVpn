@@ -30,7 +30,7 @@ internal object PowStickyRoute {
             "instagram.com", "cdninstagram.com", "fbcdn.net", "facebook.com", "facebook.net",
             "fb.com", "fb.me", "fbsbx.com", "messenger.com", "m.me", "whatsapp.com",
             "whatsapp.net", "wa.me", "threads.net", "threads.com", "meta.com",
-            "muse.ai", "meta.ai",
+            "meta.ai",
         ),
         // YouTube video URLs are signed for the IP that asked the Google API
         // (googleapis.com), so YouTube and Google must share one tunnel.

@@ -278,8 +278,6 @@ internal object PowPsiphonProtocols {
         direct: Boolean = false,
         regionBias: Boolean = false,
         warpChain: Boolean = false,
-        noIranTrace: Boolean = false,
-        disableReplay: Boolean = false,
     ): String {
         val config = JSONObject().apply {
             put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
@@ -298,12 +296,7 @@ internal object PowPsiphonProtocols {
             put("ServerEntrySignaturePublicKey", "sHuUVTWaRyh5pZwy4UguSgkwmBe0EHtJJkoF5WrxmvA=")
             put("ExchangeObfuscationKey", "DpXzloJk1Hw6aSzmKKky0xcahsEHubch81Mi6K0XMlU=")
             put("EmitBytesTransferred", true)
-            // «دسترسی به میوس»: do not announce an Iranian device
-            // region to the exit; report the exit country instead.
-            put(
-                "DeviceRegion",
-                if (noIranTrace) preferredRegion?.takeIf { it.isNotBlank() } ?: "US" else "IR",
-            )
+            put("DeviceRegion", "IR")
             put("ConnectionWorkerPoolSize", if (optimizedMode) 12 else 16)
             put("EmitDiagnosticNotices", true)
             put("DNSResolverPreferredAlternateServers", JSONArray(ALTERNATE_DNS))
@@ -314,15 +307,8 @@ internal object PowPsiphonProtocols {
             }
             put("InproxyEnabled", false)
             put("InproxyAllowClient", false)
-            // Muse rotation: a blocked server must not be replayed
-            // or affinity-moved to the front on the next start
-            // (run-131 log: same server 3 of 4 attempts).
-            if (disableReplay) put("DisableReplay", true)
-            put(
-                "EstablishTunnelServerAffinityGracePeriodMilliseconds",
-                if (disableReplay) 0 else SERVER_AFFINITY_GRACE_MS,
-            )
-            if (direct && !noIranTrace) {
+            put("EstablishTunnelServerAffinityGracePeriodMilliseconds", SERVER_AFFINITY_GRACE_MS)
+            if (direct) {
                 // Untunneled dials use UpstreamProxyURL when one is set, so
                 // behind WARP this would turn into a WARP-only exit. Only the
                 // direct leg, where the dial leaves on the phone's network

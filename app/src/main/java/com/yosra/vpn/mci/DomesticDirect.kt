@@ -32,9 +32,9 @@ object DomesticDirect {
         enabled = value
     }
 
-    /** Never-direct: Muse/Meta must always leave via the exit. */
+    /** Never-direct: Meta services must always leave via the exit. */
     private val NEVER_DIRECT = listOf(
-        "muse.ai", "meta.ai", "meta.com", "facebook.com",
+        "meta.ai", "meta.com", "facebook.com",
         "instagram.com", "fbcdn.net", "whatsapp.net",
     )
 

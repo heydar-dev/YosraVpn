@@ -8,16 +8,14 @@ import org.junit.Test
 /** Incompatible EoW combinations normalise truthfully (Heydar 25 Dec). */
 class PowSettingsConflictTest {
     @Test
-    fun `gool carrier kills handshake and muse access`() {
+    fun `gool carrier kills handshake`() {
         val s = PowEngineSettings(
             carrierChoice = PowCoreConfig.CHOICE_GOOL,
             exitMode = PowEngineSettings.EXIT_CHAIN,
             handshakeExitMode = "de",
-            museAccess = true,
         ).validated()
         assertEquals(PowEngineSettings.EXIT_WARP, s.exitMode)
         assertEquals(PowEngineSettings.HANDSHAKE_OFF, s.handshakeExitMode)
-        assertFalse(s.museAccess)
         assertFalse(s.handshakeActive)
     }
 
@@ -46,27 +44,4 @@ class PowSettingsConflictTest {
         assertTrue(ok.handshakeActive)
     }
 
-    @Test
-    fun `muse access only with psiphon exit and no tunnel pool`() {
-        val warp = PowEngineSettings(
-            exitMode = PowEngineSettings.EXIT_WARP,
-            museAccess = true,
-        ).validated()
-        assertFalse(warp.museAccess)
-
-        val chain = PowEngineSettings(
-            exitMode = PowEngineSettings.EXIT_CHAIN,
-            museAccess = true,
-            psiphonTunnelPool = true,
-        ).validated()
-        assertTrue(chain.museAccess)
-        assertFalse(chain.psiphonTunnelPool)
-
-        val off = PowEngineSettings(
-            exitMode = PowEngineSettings.EXIT_CHAIN,
-            museAccess = false,
-            psiphonTunnelPool = true,
-        ).validated()
-        assertTrue(off.psiphonTunnelPool)
-    }
 }

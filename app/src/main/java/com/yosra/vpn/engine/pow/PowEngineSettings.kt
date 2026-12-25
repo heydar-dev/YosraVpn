@@ -114,15 +114,6 @@ data class PowEngineSettings(
      * HTTP/3 only; inactive with a Psiphon exit or the gool carrier.
      */
     val handshakeExitMode: String = HANDSHAKE_OFF,
-    /**
-     * «دسترسی به میوس» (Muse access): after the Psiphon exit
-     * connects, probe Muse through the exit and, only on a clear
-     * country/waitlist block, restart the Psiphon exit to land on a
-     * different server (bounded, WARP carrier kept, strict exit
-     * country never changed). Off by default: it can add several
-     * Psiphon restarts to a connect. See PowMuseAccess.
-     */
-    val museAccess: Boolean = false,
 ) {
     /** True only when gool will actually run: the gool carrier is chosen. */
     val goolActive: Boolean
@@ -167,17 +158,12 @@ data class PowEngineSettings(
         // Setting conflicts are normalised truthfully, never silently
         // ignored at connect time (Heydar 25 Dec): handshake-via only
         // exists on MASQUE HTTP/3 + WARP-only (gool is the foreign
-        // exit itself), Muse access only with a Psiphon exit, and
-        // the two-tunnel pool never runs with Muse access (the
-        // probe/rotation owns the single exit).
+        // exit itself), 
         val handshakeOk = raw.carrierChoice == PowCoreConfig.CHOICE_MASQUE_H3 &&
             raw.exitMode == EXIT_WARP
-        val museOk = raw.exitMode != EXIT_WARP
         raw.copy(
             chainPsiphon = raw.exitMode == EXIT_CHAIN || raw.exitMode == EXIT_PSIPHON,
             handshakeExitMode = if (handshakeOk) raw.handshakeExitMode else HANDSHAKE_OFF,
-            museAccess = raw.museAccess && museOk,
-            psiphonTunnelPool = raw.psiphonTunnelPool && !raw.museAccess,
         )
     }
 
