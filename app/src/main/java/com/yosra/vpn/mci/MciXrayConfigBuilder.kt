@@ -290,6 +290,9 @@ internal object MciXrayConfigBuilder {
         runtimeOptions: MciXrayRuntimeOptions,
         muxEnabled: Boolean,
     ): String {
+        if (identity.protocol == ProxyProtocol.WIREGUARD) {
+            return wireGuardOutbound(tag, identity, edge)
+        }
         val protocolSettings = when (identity.protocol) {
             ProxyProtocol.TROJAN ->
                 """{"servers":[{"address":"${q(edge.address)}","port":${edge.port},"password":"${q(identity.credential)}"}]}"""
@@ -302,6 +305,7 @@ internal object MciXrayConfigBuilder {
                 },
                 packetEncoding = identity.packetEncoding,
             )
+            ProxyProtocol.WIREGUARD -> error("WireGuard handled above")
             ProxyProtocol.VMESS -> vnextSettings(
                 address = edge.address,
                 port = edge.port,
@@ -320,6 +324,22 @@ internal object MciXrayConfigBuilder {
         val enableMux = muxEnabled && !ProfileNetworks.isXhttp(identity.network) && !identity.usesEch &&
             identity.flow.isBlank()
         return """{"tag":"${q(tag)}","protocol":"${identity.protocol.wireName}","settings":$protocolSettings,"streamSettings":$stream,"mux":{"enabled":$enableMux,"concurrency":${settings.muxConcurrency}}}"""
+    }
+
+    private fun wireGuardOutbound(tag: String, identity: RuntimeProxyIdentity, edge: MciEdge): String {
+        fun listJson(csv: String): String =
+            csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                .joinToString(",", "[", "]") { "\"${q(it)}\"" }
+        val endpointHost = if (edge.address.contains(':')) "[${edge.address}]" else edge.address
+        val preshared = identity.wgPresharedKey.takeIf { it.isNotBlank() }
+            ?.let { ",\"preSharedKey\":\"${q(it)}\"" }.orEmpty()
+        val settings = "{\"secretKey\":\"${q(identity.credential)}\"," +
+            "\"address\":${listJson(identity.wgAddresses)},\"mtu\":${identity.wgMtu}," +
+            "\"peers\":[{\"publicKey\":\"${q(identity.wgPeerPublicKey)}\"$preshared," +
+            "\"endpoint\":\"${q(endpointHost)}:${edge.port}\"," +
+            "\"allowedIPs\":${listJson(identity.wgAllowedIps.ifBlank { "0.0.0.0/0,::/0" })}," +
+            "\"keepAlive\":${identity.wgKeepalive}}]}"
+        return "{\"tag\":\"${q(tag)}\",\"protocol\":\"wireguard\",\"settings\":$settings}"
     }
 
     /** Per-connection Xray buffer (KB). Bigger keeps video downloads streaming; capped for RAM. */
@@ -453,6 +473,11 @@ internal object MciXrayConfigBuilder {
 
     private fun validateIdentity(identity: RuntimeProxyIdentity, runtimeOptions: MciXrayRuntimeOptions) {
         require(identity.credential.isNotBlank()) { "Selected profile credential is missing" }
+        if (identity.protocol == ProxyProtocol.WIREGUARD) {
+            require(identity.wgPeerPublicKey.isNotBlank()) { "WireGuard peer public key is missing" }
+            require(identity.wgAddresses.isNotBlank()) { "WireGuard address is missing" }
+            return
+        }
         require(identity.security == "tls" || identity.security == "none" || identity.security == "reality") {
             "Selected profile must use TLS, REALITY or no security"
         }

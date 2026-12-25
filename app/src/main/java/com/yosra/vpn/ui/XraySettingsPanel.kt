@@ -19,6 +19,9 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Public
@@ -61,6 +64,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.yosra.vpn.engine.pow.PowEngineStore
+import com.yosra.vpn.profiles.ProfileStore
+import com.yosra.vpn.profiles.ProxyProtocol
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.settings.AdvancedSettingsStore
 import com.yosra.vpn.ui.theme.YosraColors
@@ -113,6 +118,28 @@ private fun XraySettingsPanel() {
     LaunchedEffect(Unit) { store.snapshot() }
     val accent = YosraColors.DisconnectedBlue
     var resetDialog by remember { mutableStateOf(false) }
+    var wgPasteVisible by remember { mutableStateOf(false) }
+    var wgPasteText by remember { mutableStateOf("") }
+    var wgResult by remember { mutableStateOf<String?>(null) }
+    val profileStore = remember(context) { ProfileStore(context) }
+    fun importWireGuard(text: String) {
+        val result = profileStore.importText(text)
+        wgResult = if (result.importedCount > 0) {
+            val newest = result.library.customProfiles.first()
+            profileStore.select(newest.id)
+            homeTextFor(persian, "Imported and selected: ${newest.name}", "وارد و انتخاب شد: ${newest.name}")
+        } else {
+            homeTextFor(persian, "Import failed: ${result.errors.firstOrNull().orEmpty()}", "وارد نشد: ${result.errors.firstOrNull().orEmpty()}")
+        }
+    }
+    val wgFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            }.onSuccess { importWireGuard(it) }
+                .onFailure { wgResult = homeTextFor(persian, "Could not read the file.", "فایل خوانده نشد.") }
+        }
+    }
     var flowVisible by remember { mutableStateOf(false) }
     fun save(block: (AdvancedSettingsData) -> AdvancedSettingsData) { store.update(block) }
 
@@ -391,6 +418,32 @@ PowSwitchRow(
                 )
             }
 
+
+            XraySection(
+                icon = Icons.Outlined.FileOpen,
+                title = homeText("Import WireGuard config", "وارد کردن کانفیگ WireGuard"),
+                summary = homeText("Personal .conf, e.g. Proton free", "کانفیگ شخصی ‎.conf‎، مثل پروتون رایگان"),
+                accent = accent,
+            ) {
+                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
+                    PowHint(homeText(
+                        "Import your own WireGuard .conf file. It becomes a personal server in the config list; the private key stays only on this phone.",
+                        "فایل ‎.conf‎ وایرگارد خودت رو وارد کن؛ مثل یک سرور شخصی توی فهرست کانفیگ‌ها می‌شینه و کلید خصوصی فقط روی همین گوشی می‌مونه.",
+                    ))
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PowButton(
+                            text = homeText("Choose .conf file", "انتخاب فایل ‎.conf‎"),
+                            enabled = true, accent = accent, filled = true, modifier = Modifier.weight(1f),
+                        ) { wgFilePicker.launch(arrayOf("text/*", "application/octet-stream")) }
+                        PowButton(
+                            text = homeText("Paste text", "چسباندن متن"),
+                            enabled = true, accent = accent, filled = false, modifier = Modifier.weight(1f),
+                        ) { wgPasteText = ""; wgPasteVisible = true }
+                    }
+                    wgResult?.let { PowHint(it) }
+                }
+            }
+
             XraySection(
                 icon = Icons.Outlined.BugReport,
                 title = homeText("Troubleshooting", "عیب‌یابی"),
@@ -414,6 +467,30 @@ PowSwitchRow(
                 }
             }
         }
+    }
+    if (wgPasteVisible) {
+        AlertDialog(
+            onDismissRequest = { wgPasteVisible = false },
+            title = { Text(homeText("Paste WireGuard config", "متن کانفیگ WireGuard رو بچسبون")) },
+            text = {
+                OutlinedTextField(
+                    value = wgPasteText,
+                    onValueChange = { wgPasteText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 6,
+                    maxLines = 12,
+                    placeholder = { Text("[Interface]\nPrivateKey = ...") },
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    importWireGuard(wgPasteText)
+                    wgPasteText = ""
+                    wgPasteVisible = false
+                }) { Text(homeText("Import", "وارد کن")) }
+            },
+            dismissButton = { TextButton({ wgPasteVisible = false }) { Text(homeText("Cancel", "انصراف")) } },
+        )
     }
     if (resetDialog) {
         AlertDialog(

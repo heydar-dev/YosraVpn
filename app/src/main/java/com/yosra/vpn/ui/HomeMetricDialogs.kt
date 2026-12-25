@@ -1194,6 +1194,7 @@ private fun HomeConfigProtocolBadge(profile: ProxyProfile, emphasized: Boolean) 
         ProxyProtocol.VLESS -> Color(0xFF8D7CFF)
         ProxyProtocol.VMESS -> Color(0xFFFFB454)
         ProxyProtocol.TROJAN -> DialogBlue
+        ProxyProtocol.WIREGUARD -> Color(0xFF3DDC97)
     }
     Box(
         modifier = Modifier
@@ -1210,6 +1211,7 @@ private fun HomeConfigProtocolBadge(profile: ProxyProfile, emphasized: Boolean) 
                     ProxyProtocol.VLESS -> "V"
                     ProxyProtocol.VMESS -> "M"
                     ProxyProtocol.TROJAN -> "T"
+                    ProxyProtocol.WIREGUARD -> "W"
                 },
                 color = color,
                 fontSize = 13.sp,

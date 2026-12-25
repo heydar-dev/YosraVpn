@@ -37,6 +37,24 @@ class ProfileStore(context: Context) {
 
     @Synchronized
     fun importText(text: String, nameOverride: String? = null): ProfileImportResult {
+        if (WireGuardConfParser.looksLikeConf(text)) {
+            return runCatching { WireGuardConfParser.parse(text, nameOverride = nameOverride) }
+                .fold(
+                    onSuccess = { profile ->
+                        val current = snapshot().customProfiles.toMutableList()
+                        current.removeAll { existing ->
+                            existing.protocol == ProxyProtocol.WIREGUARD &&
+                                ProfileUriParser.canonicalUri(existing) == ProfileUriParser.canonicalUri(profile)
+                        }
+                        current.add(0, profile)
+                        writeProfiles(current)
+                        ProfileImportResult(snapshot(), 1, emptyList())
+                    },
+                    onFailure = { error ->
+                        ProfileImportResult(snapshot(), 0, listOf(error.message ?: "Invalid WireGuard configuration"))
+                    },
+                )
+        }
         val candidates = ProfileUriParser.extractUris(text).ifEmpty {
             if (
                 text.trim().startsWith("vless://", true) ||
@@ -95,7 +113,23 @@ class ProfileStore(context: Context) {
         val current = snapshot().customProfiles.toMutableList()
         val index = current.indexOfFirst { it.id == id }
         require(index >= 0) { "Profile is no longer available" }
-        current[index] = ProfileUriParser.parse(rawUri, id = id, nameOverride = name)
+        current[index] = if (current[index].protocol == ProxyProtocol.WIREGUARD) {
+            current[index].copy(name = name.trim().ifBlank { current[index].name })
+        } else {
+            ProfileUriParser.parse(rawUri, id = id, nameOverride = name)
+        }
+        writeProfiles(current)
+        return snapshot()
+    }
+
+    @Synchronized
+    fun rename(id: String, name: String): ProfileLibrary {
+        require(!ProxyProfile.isProtectedBuiltIn(id)) { "Built-in profile is read-only" }
+        require(name.isNotBlank()) { "Name is empty" }
+        val current = snapshot().customProfiles.toMutableList()
+        val index = current.indexOfFirst { it.id == id }
+        require(index >= 0) { "Profile is no longer available" }
+        current[index] = current[index].copy(name = name.trim())
         writeProfiles(current)
         return snapshot()
     }
@@ -162,11 +196,13 @@ class ProfileStore(context: Context) {
                         item.optString("countryName"),
                     )
                     val profile = runCatching {
-                        ProfileUriParser.parse(
+                        (item.optJSONObject("wg")?.let { wg ->
+                            profileFromWgJson(item.optString("id"), item.optString("name"), wg)
+                        } ?: ProfileUriParser.parse(
                             item.optString("uri"),
                             id = item.optString("id"),
                             nameOverride = item.optString("name"),
-                        ).let { parsedProfile ->
+                        )).let { parsedProfile ->
                             if (storedCountry.isKnown) parsedProfile.copy(country = storedCountry) else parsedProfile
                         }
                     }.getOrNull()
@@ -242,7 +278,8 @@ class ProfileStore(context: Context) {
                     item.optString("countryName"),
                 )
                 runCatching {
-                    ProfileUriParser.parse(uri, id = id, nameOverride = name).let { profile ->
+                    (item.optJSONObject("wg")?.let { wg -> profileFromWgJson(id, name, wg) }
+                        ?: ProfileUriParser.parse(uri, id = id, nameOverride = name)).let { profile ->
                         if (storedCountry.isKnown) profile.copy(country = storedCountry) else profile
                     }
                 }
@@ -261,6 +298,19 @@ class ProfileStore(context: Context) {
                 .put("id", profile.id)
                 .put("name", profile.name)
                 .put("uri", persistedUri)
+            if (profile.protocol == ProxyProtocol.WIREGUARD) {
+                item.put("wg", JSONObject()
+                    .put("privateKey", profile.credential)
+                    .put("peerPublicKey", profile.wgPeerPublicKey)
+                    .put("presharedKey", profile.wgPresharedKey)
+                    .put("addresses", profile.wgAddresses)
+                    .put("dns", profile.wgDns)
+                    .put("mtu", profile.wgMtu)
+                    .put("allowedIps", profile.wgAllowedIps)
+                    .put("keepalive", profile.wgKeepalive)
+                    .put("host", profile.serverHost)
+                    .put("port", profile.serverPort))
+            }
             if (profile.country.isKnown) {
                 item.put("countryCode", profile.country.countryCode)
                 item.put("countryName", profile.country.countryName)
@@ -268,6 +318,27 @@ class ProfileStore(context: Context) {
             array.put(item)
         }
         prefs.edit().putString(KEY_PROFILES, array.toString()).apply()
+    }
+
+    private fun profileFromWgJson(id: String, name: String, wg: JSONObject): ProxyProfile {
+        val conf = buildString {
+            appendLine("[Interface]")
+            appendLine("PrivateKey = ${wg.optString("privateKey")}")
+            appendLine("Address = ${wg.optString("addresses")}")
+            if (wg.optString("dns").isNotBlank()) appendLine("DNS = ${wg.optString("dns")}")
+            appendLine("MTU = ${wg.optInt("mtu", 1280)}")
+            appendLine("[Peer]")
+            appendLine("PublicKey = ${wg.optString("peerPublicKey")}")
+            if (wg.optString("presharedKey").isNotBlank()) {
+                appendLine("PresharedKey = ${wg.optString("presharedKey")}")
+            }
+            val host = wg.optString("host")
+            val endpointHost = if (host.contains(':')) "[$host]" else host
+            appendLine("Endpoint = $endpointHost:${wg.optInt("port")}")
+            appendLine("AllowedIPs = ${wg.optString("allowedIps").ifBlank { "0.0.0.0/0, ::/0" }}")
+            appendLine("PersistentKeepalive = ${wg.optInt("keepalive", 25)}")
+        }
+        return WireGuardConfParser.parse(conf, id = id.ifBlank { "wg:${java.util.UUID.randomUUID()}" }, nameOverride = name)
     }
 
     private fun migrateLegacyOnce() {

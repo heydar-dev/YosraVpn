@@ -303,6 +303,11 @@ object ProfileUriParser {
 
     fun canonicalUri(profile: ProxyProfile): String {
         if (profile.usesAdvancedSettingsIdentity()) return ""
+        if (profile.protocol == ProxyProtocol.WIREGUARD) {
+            // Never export the private key; identity is endpoint + peer key fingerprint.
+            val host = if (profile.serverHost.contains(':')) "[${profile.serverHost}]" else profile.serverHost
+            return "wireguard://$host:${profile.serverPort}?peer=${profile.wgPeerPublicKey.hashCode()}#${encode(profile.name)}"
+        }
         if (profile.rawUri.isNotBlank()) return profile.rawUri
         if (profile.protocol == ProxyProtocol.VMESS) {
             val payload = JSONObject()

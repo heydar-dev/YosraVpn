@@ -916,6 +916,7 @@ private fun ProtocolBadge(protocol: ProxyProtocol, selected: Boolean, country: C
         ProxyProtocol.VLESS -> Color(0xFF8D7CFF)
         ProxyProtocol.VMESS -> Color(0xFFFFB454)
         ProxyProtocol.TROJAN -> YosraColors.DisconnectedBlue
+        ProxyProtocol.WIREGUARD -> Color(0xFF3DDC97)
     }
     Box(
         modifier = Modifier
@@ -932,6 +933,7 @@ private fun ProtocolBadge(protocol: ProxyProtocol, selected: Boolean, country: C
                     ProxyProtocol.VLESS -> "V"
                     ProxyProtocol.VMESS -> "M"
                     ProxyProtocol.TROJAN -> "T"
+                    ProxyProtocol.WIREGUARD -> "W"
                 },
                 color = color,
                 fontSize = 15.sp,

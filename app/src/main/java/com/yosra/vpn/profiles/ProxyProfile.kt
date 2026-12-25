@@ -6,6 +6,7 @@ enum class ProxyProtocol(val wireName: String) {
     TROJAN("trojan"),
     VLESS("vless"),
     VMESS("vmess"),
+    WIREGUARD("wireguard"),
 }
 
 
@@ -43,6 +44,14 @@ data class ProxyProfile(
     val realityPublicKey: String = "",
     val realityShortId: String = "",
     val realitySpiderX: String = "",
+    /** WireGuard personal-config fields (protocol WIREGUARD only; credential = private key). */
+    val wgPeerPublicKey: String = "",
+    val wgPresharedKey: String = "",
+    val wgAddresses: String = "",
+    val wgDns: String = "",
+    val wgMtu: Int = 1280,
+    val wgAllowedIps: String = "",
+    val wgKeepalive: Int = 25,
     val country: CountryMetadata = CountryMetadata.UNKNOWN,
     val rawUri: String = "",
     val isBuiltIn: Boolean = false,
@@ -106,6 +115,13 @@ data class ProxyProfile(
                 realityPublicKey = realityPublicKey,
                 realityShortId = realityShortId,
                 realitySpiderX = realitySpiderX,
+                wgPeerPublicKey = wgPeerPublicKey,
+                wgPresharedKey = wgPresharedKey,
+                wgAddresses = wgAddresses,
+                wgDns = wgDns,
+                wgMtu = wgMtu,
+                wgAllowedIps = wgAllowedIps,
+                wgKeepalive = wgKeepalive,
             )
         }
 
@@ -196,13 +212,20 @@ data class RuntimeProxyIdentity(
     val realityPublicKey: String = "",
     val realityShortId: String = "",
     val realitySpiderX: String = "",
+    val wgPeerPublicKey: String = "",
+    val wgPresharedKey: String = "",
+    val wgAddresses: String = "",
+    val wgDns: String = "",
+    val wgMtu: Int = 1280,
+    val wgAllowedIps: String = "",
+    val wgKeepalive: Int = 25,
 ) {
     val usesTls: Boolean get() = security == "tls"
     val usesReality: Boolean get() = security == "reality"
     val usesEch: Boolean get() = usesTls && ech.isNotBlank()
 
     /** ECH and REALITY must dial the link's own address; clean-IP swaps break them. */
-    val pinnedToOwnAddress: Boolean get() = usesEch || usesReality
+    val pinnedToOwnAddress: Boolean get() = usesEch || usesReality || protocol == ProxyProtocol.WIREGUARD
 }
 
 data class ProfileLibrary(
