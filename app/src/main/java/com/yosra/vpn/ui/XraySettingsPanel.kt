@@ -602,6 +602,10 @@ PowSwitchRow(
             title = { Text(homeText("OpenVPN sign-in", "ورود OpenVPN")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(homeText(
+                        "For Proton: use the OpenVPN username and password from your account downloads page — they are different from your account login. Stored only on this phone.",
+                        "برای پروتون: نام کاربری و رمز OpenVPN رو از صفحهٔ دانلود حسابت بردار — با رمز ورود به حساب فرق دارن. فقط روی همین گوشی ذخیره می‌شن.",
+                    ))
                     OutlinedTextField(
                         value = ovpnUsername,
                         onValueChange = { ovpnUsername = it },

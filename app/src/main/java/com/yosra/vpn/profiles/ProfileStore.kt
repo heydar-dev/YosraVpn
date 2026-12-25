@@ -150,6 +150,21 @@ class ProfileStore(context: Context) {
         return snapshot()
     }
 
+    /** OpenVPN credentials edit: stored on this device only, never logged. */
+    @Synchronized
+    fun updateOvpnCredentials(id: String, username: String, password: String): ProfileLibrary {
+        val current = snapshot().customProfiles.toMutableList()
+        val index = current.indexOfFirst { it.id == id }
+        require(index >= 0) { "Profile is no longer available" }
+        require(current[index].protocol == ProxyProtocol.OPENVPN) { "Not an OpenVPN profile" }
+        current[index] = current[index].copy(
+            ovpnUsername = username.trim(),
+            ovpnPassword = password,
+        )
+        writeProfiles(current)
+        return snapshot()
+    }
+
     @Synchronized
     fun rename(id: String, name: String): ProfileLibrary {
         require(!ProxyProfile.isProtectedBuiltIn(id)) { "Built-in profile is read-only" }

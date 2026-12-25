@@ -334,8 +334,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         AppLogRepository.info(LogSource.PERSONAL, "OpenVPN engine stopped")
     }
 
-    override fun updateStateThread(state: OvpnState?) {
-        if (state != null) {
+    override fun updateStateThread(state: OvpnState) {
+        run {
             ovpnState = state
             AppLogRepository.info(LogSource.PERSONAL, "OpenVPN state=$state")
         }

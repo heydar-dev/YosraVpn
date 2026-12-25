@@ -164,6 +164,8 @@ internal fun ConfigsScreen(
     var editorName by rememberSaveable { mutableStateOf("") }
     var editorUri by rememberSaveable { mutableStateOf("") }
     var editorError by rememberSaveable { mutableStateOf<String?>(null) }
+    var editorOvpnUsername by remember { mutableStateOf("") }
+    var editorOvpnPassword by remember { mutableStateOf("") }
     var phoneImportVisible by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ProxyProfile?>(null) }
     var selectionMode by rememberSaveable { mutableStateOf(false) }
@@ -438,6 +440,8 @@ internal fun ConfigsScreen(
                             onEdit = if (profile.isBuiltIn) null else ({
                                 editingId = profile.id
                                 editorName = profile.name
+                                editorOvpnUsername = profile.ovpnUsername
+                                editorOvpnPassword = profile.ovpnPassword
                                 editorUri = ProfileUriParser.canonicalUri(profile)
                                 editorError = null
                                 editorVisible = true
@@ -487,6 +491,12 @@ internal fun ConfigsScreen(
             name = editorName,
             uri = editorUri,
             error = editorError,
+            ovpnCredentials = library.customProfiles
+                .firstOrNull { it.id == editingId }
+                ?.takeIf { it.protocol == ProxyProtocol.OPENVPN }
+                ?.let { editorOvpnUsername to editorOvpnPassword },
+            onOvpnUsernameChange = { editorOvpnUsername = it },
+            onOvpnPasswordChange = { editorOvpnPassword = it },
             onNameChange = { editorName = it; editorError = null },
             onUriChange = { editorUri = it; editorError = null },
             onDismiss = { editorVisible = false },
@@ -516,6 +526,12 @@ internal fun ConfigsScreen(
                         check(consumeImportedText(editorUri, editorName.takeIf(String::isNotBlank)))
                     } else {
                         library = store.update(id, editorUri, editorName)
+                        val edited = library.customProfiles.firstOrNull { it.id == id }
+                        if (edited?.protocol == ProxyProtocol.OPENVPN) {
+                            library = store.updateOvpnCredentials(
+                                id, editorOvpnUsername, editorOvpnPassword,
+                            )
+                        }
                     notify(if (isPersian) "کانفیگ به‌روزرسانی شد" else "Configuration updated")
                     }
                 }.onSuccess {
@@ -1018,6 +1034,9 @@ private fun ProfileEditorSheet(
     name: String,
     uri: String,
     error: String?,
+    ovpnCredentials: Pair<String, String>? = null,
+    onOvpnUsernameChange: (String) -> Unit = {},
+    onOvpnPasswordChange: (String) -> Unit = {},
     onNameChange: (String) -> Unit,
     onUriChange: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -1102,6 +1121,33 @@ private fun ProfileEditorSheet(
                     { Text(if (LocalHomePersian.current) localizedConfigError(message) else message, color = Color(0xFFFF7A88)) }
                 },
             )
+            if (ovpnCredentials != null) {
+                Text(
+                    homeText(
+                        "OpenVPN username and password (for Proton: the OpenVPN credentials from your account downloads page, not your account login). Stored only on this phone.",
+                        "نام کاربری و رمز OpenVPN (برای پروتون: مشخصات OpenVPN از صفحهٔ دانلود حسابت، نه رمز ورود به حساب). فقط روی همین گوشی ذخیره می‌شود.",
+                    ),
+                    color = YosraColors.TextSecondary,
+                    fontSize = 11.sp,
+                )
+                OutlinedTextField(
+                    value = ovpnCredentials.first,
+                    onValueChange = onOvpnUsernameChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(homeText("OpenVPN username", "نام کاربری OpenVPN")) },
+                    singleLine = true,
+                    colors = toolTextFieldColors(accent),
+                )
+                OutlinedTextField(
+                    value = ovpnCredentials.second,
+                    onValueChange = onOvpnPasswordChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(homeText("OpenVPN password", "رمز OpenVPN")) },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    colors = toolTextFieldColors(accent),
+                )
+            }
             Text(
                 homeText(
                     "Profile identity is used with Yosra SNI adaptive edge, fragmentation and tunnel settings.",
