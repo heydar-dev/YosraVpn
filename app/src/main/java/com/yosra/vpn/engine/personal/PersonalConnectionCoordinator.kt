@@ -16,6 +16,10 @@ import com.yosra.vpn.logging.LogSource
 import com.yosra.vpn.profiles.OpenVpnConfParser
 import com.yosra.vpn.profiles.ProxyProfile
 import com.yosra.vpn.profiles.ProxyProtocol
+import com.yosra.vpn.profiles.ProtonOpenVpnCatalog
+import android.net.NetworkCapabilities
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.vpn.AppRoutingPreferences
 import com.yosra.vpn.vpn.TunStats
@@ -78,18 +82,176 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         }.getOrDefault(TunStats.ZERO)
     }
 
-    suspend fun connect(settings: AdvancedSettingsData, profile: ProxyProfile) {
+    /** Returns the profile actually connected (Proton speed ranking may switch). */
+    suspend fun connect(settings: AdvancedSettingsData, profile: ProxyProfile): ProxyProfile {
         stop()
         activeProfile = profile
         try {
-            when (profile.protocol) {
-                ProxyProtocol.OPENVPN -> connectOpenVpn(profile)
-                else -> connectAmnezia(profile)
+            return when (profile.protocol) {
+                ProxyProtocol.OPENVPN ->
+                    if (profile.id.startsWith("proton:")) connectProton(profile)
+                    else { connectOpenVpn(profile); profile }
+                else -> { connectAmnezia(profile); profile }
             }
         } catch (error: Throwable) {
+            if (profile.id.startsWith("proton:")) {
+                ProtonStepStore.note("Proton failed · ${error.message.orEmpty().take(80)}", failed = true)
+                ProtonStepStore.finish(ok = false)
+            }
             stop()
             throw error
         }
+    }
+
+    /**
+     * Proton connect with its own speed ranking (fast/best/off + minimum,
+     * single destination speed.cloudflare.com, like WARP). Selection
+     * already proved handshake/reachability; speed is measured here,
+     * through the tunnel, and only then may the next ranked candidate
+     * be tried. An invalid measurement never rejects a live tunnel.
+     */
+    private suspend fun connectProton(first: ProxyProfile): ProxyProfile {
+        val settings = store.snapshot()
+        val candidates = protonCandidateProfiles(first, settings)
+        val maxAttempts = when (settings.protonSpeedRanking) {
+            "best" -> minOf(3, candidates.size)
+            "fast" -> minOf(2, candidates.size)
+            else -> 1
+        }
+        fun remember(candidate: ProxyProfile) {
+            val host = candidate.id.removePrefix("proton:")
+                .substringBeforeLast(':')
+            val proto = candidate.id.substringAfterLast(':')
+            val current = store.snapshot()
+            if (current.protonServerHostname != host ||
+                current.protonServerProtocol != proto
+            ) {
+                store.save(
+                    current.copy(
+                        protonServerHostname = host,
+                        protonServerProtocol = proto,
+                    ),
+                )
+            }
+        }
+        var bestProfile: ProxyProfile? = null
+        var bestKbps = -1L
+        var lastError: Throwable? = null
+        for ((index, candidate) in candidates.take(maxAttempts).withIndex()) {
+            if (index > 0) {
+                stop()
+                activeProfile = candidate
+            }
+            try {
+                connectOpenVpn(candidate)
+            } catch (error: Throwable) {
+                lastError = error
+                continue
+            }
+            if (settings.protonSpeedRanking == "off") {
+                remember(candidate)
+                ProtonStepStore.note("Proton connected · ${candidate.name}")
+                ProtonStepStore.finish(ok = true)
+                return candidate
+            }
+            val kbps = measureProtonSpeedKbps()
+            if (kbps == null) {
+                ProtonStepStore.note("Proton speed not measured")
+                remember(candidate)
+                ProtonStepStore.note("Proton connected · ${candidate.name}")
+                ProtonStepStore.finish(ok = true)
+                return candidate
+            }
+            if (kbps > bestKbps) { bestKbps = kbps; bestProfile = candidate }
+            val mbps = String.format(java.util.Locale.US, "%.1f", kbps / 1000.0)
+            if (kbps >= settings.protonSpeedMinKbps) {
+                ProtonStepStore.note("Proton speed accepted $mbps MB/s")
+                ProtonStepStore.note("Proton data verified · $mbps MB/s")
+                remember(candidate)
+                ProtonStepStore.note("Proton connected · ${candidate.name}")
+                ProtonStepStore.finish(ok = true)
+                return candidate
+            }
+            ProtonStepStore.note(
+                "Proton speed below minimum $mbps MB/s",
+                failed = index == maxAttempts - 1,
+            )
+            AppLogRepository.info(
+                LogSource.PERSONAL,
+                "Proton speed candidate=${candidate.name} kbps=$kbps " +
+                    "minKbps=${settings.protonSpeedMinKbps} ranking=${settings.protonSpeedRanking}",
+            )
+        }
+        // Every measured candidate was below the minimum: keep the best
+        // measured one connected rather than leaving the user offline.
+        val fallback = bestProfile
+        if (fallback != null) {
+            if (activeProfile?.id != fallback.id) {
+                stop()
+                activeProfile = fallback
+                connectOpenVpn(fallback)
+            }
+            remember(fallback)
+            ProtonStepStore.note("Proton connected · ${fallback.name}")
+            ProtonStepStore.finish(ok = true)
+            return fallback
+        }
+        throw lastError ?: IllegalStateException("Proton connection failed")
+    }
+
+    private fun protonCandidateProfiles(
+        first: ProxyProfile,
+        settings: PersonalEngineSettings,
+    ): List<ProxyProfile> {
+        val servers = ProtonOpenVpnCatalog.servers(appContext)
+        val ranked = settings.protonCandidates.split(';').mapNotNull { entry ->
+            val host = entry.substringBefore('|')
+            val proto = entry.substringAfter('|', "tcp")
+            val server = servers.firstOrNull { it.hostname == host } ?: return@mapNotNull null
+            if (settings.protonUsername.isBlank()) return@mapNotNull null
+            ProtonOpenVpnCatalog.profile(
+                server, proto, settings.protonUsername, settings.protonPassword,
+            )
+        }
+        return (listOf(first) + ranked).distinctBy { it.id }
+    }
+
+    /** Download speed through the VPN network only; null = invalid. */
+    private suspend fun measureProtonSpeedKbps(): Long? = withContext(Dispatchers.IO) {
+        repeat(2) {
+            val result = runCatching {
+                val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                val vpn = cm.allNetworks.firstOrNull { network ->
+                    cm.getNetworkCapabilities(network)
+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                } ?: return@runCatching null
+                val rxBefore = stats().rxBytes
+                val started = System.currentTimeMillis()
+                var bytes = 0L
+                val connection = vpn.openConnection(
+                    URL("https://speed.cloudflare.com/__down?bytes=8000000"),
+                ) as HttpsURLConnection
+                connection.connectTimeout = 5_000
+                connection.readTimeout = 8_000
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (bytes < 2_000_000L &&
+                        System.currentTimeMillis() - started < 8_000L
+                    ) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        bytes += read
+                    }
+                }
+                val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+                val rxDelta = stats().rxBytes - rxBefore
+                // Data proof: the tunnel itself must have carried it.
+                if (bytes <= 0L || rxDelta <= 0L) null
+                else bytes * 8L / elapsed
+            }.getOrNull()
+            if (result != null) return@withContext result
+        }
+        null
     }
 
     fun stop() {
@@ -239,6 +401,12 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     // ---- OpenVPN ----
 
     private suspend fun connectOpenVpn(profile: ProxyProfile) {
+        val proton = profile.id.startsWith("proton:")
+        if (proton) {
+            ProtonStepStore.note(
+                "Proton connecting · ${profile.name} · ${profile.network.uppercase()}",
+            )
+        }
         XrayLiveFlow.start(
             XrayFlowStageId.CONNECT,
             "OpenVPN · ${profile.serverHost}:${profile.serverPort}/${profile.network}",
@@ -262,6 +430,11 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         val deadline = System.currentTimeMillis() + OPENVPN_TIMEOUT_MS
         while (System.currentTimeMillis() < deadline) {
             if (ovpnState == OvpnState.CONNECTED) {
+                if (proton) {
+                    ProtonStepStore.note(
+                        "Proton handshake verified · ${profile.network.uppercase()}",
+                    )
+                }
                 XrayLiveFlow.done(
                     XrayFlowStageId.CONNECT,
                     "OpenVPN connected · ${profile.serverHost}:${profile.serverPort}",
@@ -350,6 +523,11 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             XrayFlowStageId.CONNECT, "MTU/DNS",
             "mtu=$ovpnMtu dns=${dnsServers.joinToString(",")}",
         )
+        if (activeProfile?.id?.startsWith("proton:") == true) {
+            ProtonStepStore.note(
+                "Proton TUN mtu=$ovpnMtu dns=${dnsServers.joinToString(",")}",
+            )
+        }
         val tun = checkNotNull(builder.establish()) { "Android could not establish the VPN interface" }
         tunDescriptor = tun
         return tun

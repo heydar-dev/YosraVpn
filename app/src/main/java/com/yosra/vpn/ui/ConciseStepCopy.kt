@@ -164,6 +164,14 @@ internal object ConciseStepCopy {
      * rejected skip), so they colour green/red like scan rows.
      */
     private fun gatewayOutcome(text: String): Boolean? = when {
+        text.startsWith("Proton server selected") -> true
+        text.startsWith("Proton handshake") -> true
+        text.startsWith("Proton speed accepted") -> true
+        text.startsWith("Proton data verified") -> true
+        text.startsWith("Proton connected") -> true
+        text.startsWith("Proton speed below") -> false
+        text.startsWith("Proton test failed") -> false
+        text.startsWith("Proton failed") -> false
         text.startsWith("MASQUE gateway selected") -> true
         text.startsWith("Carrier TLS handshake verified") -> true
         text.startsWith("Gateway speed accepted") -> true

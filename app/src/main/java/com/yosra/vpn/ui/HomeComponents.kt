@@ -146,6 +146,7 @@ import com.yosra.vpn.engine.EngineModeStore
 import com.yosra.vpn.engine.canChangeEngineMode
 import com.yosra.vpn.engine.tor.TorStatusStore
 import com.yosra.vpn.engine.pow.PowStatusStore
+import com.yosra.vpn.engine.personal.ProtonStepStore
 import com.yosra.vpn.engine.pow.PowStepState
 import com.yosra.vpn.settings.AdvancedSettingsStore
 import com.yosra.vpn.settings.CONNECTION_MODE_PROXY
@@ -1293,18 +1294,20 @@ internal fun PowConnectSheet(modifier: Modifier = Modifier) {
     val panelStore = remember(context) { ConnectPanelStore.get(context) }
     val panelMode by panelStore.steps.collectAsStateWithLifecycle()
     val engineMode = rememberDisplayedEngineMode()
-    val status by PowStatusStore.status.collectAsStateWithLifecycle()
+    val powStatus by PowStatusStore.status.collectAsStateWithLifecycle()
+    val protonStatus by ProtonStepStore.status.collectAsStateWithLifecycle()
+    val status = if (engineMode.isOpenVpn) protonStatus else powStatus
     val connection by ConnectionStateStore.state.collectAsStateWithLifecycle()
     val previousConnection = remember { mutableStateOf(connection) }
-    LaunchedEffect(connection, engineMode.isPow) {
+    LaunchedEffect(connection, engineMode.isPow, engineMode.isOpenVpn) {
         val enteredError = connection == ConnectionState.ERROR &&
             previousConnection.value != ConnectionState.ERROR
         previousConnection.value = connection
-        if (engineMode.isPow && enteredError) {
+        if ((engineMode.isPow || engineMode.isOpenVpn) && enteredError) {
             panelStore.setSteps(ConnectPanelMode.OPEN)
         }
     }
-    if (!engineMode.isPow) return
+    if (!engineMode.isPow && !engineMode.isOpenVpn) return
     val visible = connection == ConnectionState.CONNECTING || connection == ConnectionState.ERROR
     if (!visible || status.steps.isEmpty() || panelMode == ConnectPanelMode.CLOSED) return
     val persian = LocalHomePersian.current
@@ -1690,6 +1693,19 @@ private fun carrierDetailFa(detail: String): String = detail
 private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
     if (!persian) {
         return when {
+            text.startsWith("Proton test started") -> PowStepCopy("Testing Proton servers", text.removePrefix("Proton test started · ").trim())
+            text.startsWith("Proton server selected") -> PowStepCopy("Proton server selected", text.removePrefix("Proton server selected ").trim())
+            text.startsWith("Proton test failed") -> PowStepCopy("No Proton server answered")
+            text.startsWith("Proton test cancelled") -> PowStepCopy("Proton test cancelled")
+            text.startsWith("Proton connecting") -> PowStepCopy("Connecting to Proton", text.removePrefix("Proton connecting · ").trim())
+            text.startsWith("Proton handshake") -> PowStepCopy("Proton handshake verified", text.removePrefix("Proton handshake verified · ").trim())
+            text.startsWith("Proton TUN") -> PowStepCopy("Proton tunnel", text.removePrefix("Proton TUN ").trim())
+            text.startsWith("Proton speed accepted") -> PowStepCopy("Proton speed accepted", text.removePrefix("Proton speed accepted ").trim())
+            text.startsWith("Proton speed below") -> PowStepCopy("Proton speed below minimum", text.removePrefix("Proton speed below minimum ").trim())
+            text.startsWith("Proton speed not measured") -> PowStepCopy("Proton speed not measured")
+            text.startsWith("Proton data verified") -> PowStepCopy("Proton data verified", text.removePrefix("Proton data verified · ").trim())
+            text.startsWith("Proton connected") -> PowStepCopy("Proton connected", text.removePrefix("Proton connected · ").trim())
+            text.startsWith("Proton failed") -> PowStepCopy("Proton connection failed", text.removePrefix("Proton failed · ").trim())
             text.startsWith("MASQUE accepted") -> PowStepCopy("MASQUE connected", lastWord(text))
             text.startsWith("MASQUE gateway selected") ->
                 PowStepCopy("Gateway selected", lastWord(text))
@@ -1847,6 +1863,19 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
         }
     }
     return when {
+        text.startsWith("Proton test started") -> PowStepCopy("تست سرورهای Proton", text.removePrefix("Proton test started · ").trim())
+        text.startsWith("Proton server selected") -> PowStepCopy("سرور Proton انتخاب شد", text.removePrefix("Proton server selected ").trim())
+        text.startsWith("Proton test failed") -> PowStepCopy("هیچ سرور Proton جواب نداد")
+        text.startsWith("Proton test cancelled") -> PowStepCopy("تست Proton لغو شد")
+        text.startsWith("Proton connecting") -> PowStepCopy("اتصال به Proton", text.removePrefix("Proton connecting · ").trim())
+        text.startsWith("Proton handshake") -> PowStepCopy("هندشیک Proton تأیید شد", text.removePrefix("Proton handshake verified · ").trim())
+        text.startsWith("Proton TUN") -> PowStepCopy("تونل Proton", text.removePrefix("Proton TUN ").trim())
+        text.startsWith("Proton speed accepted") -> PowStepCopy("سرعت Proton قبول شد", text.removePrefix("Proton speed accepted ").trim())
+        text.startsWith("Proton speed below") -> PowStepCopy("سرعت Proton زیر حداقل است", text.removePrefix("Proton speed below minimum ").trim())
+        text.startsWith("Proton speed not measured") -> PowStepCopy("سرعت Proton سنجیده نشد")
+        text.startsWith("Proton data verified") -> PowStepCopy("دادهٔ Proton تأیید شد", text.removePrefix("Proton data verified · ").trim())
+        text.startsWith("Proton connected") -> PowStepCopy("Proton وصل شد", text.removePrefix("Proton connected · ").trim())
+        text.startsWith("Proton failed") -> PowStepCopy("اتصال Proton ناموفق بود", text.removePrefix("Proton failed · ").trim())
         text.startsWith("Starting Yosra EoW") -> PowStepCopy("راه‌اندازی Yosra EoW")
         text.startsWith("Reconnecting for country") -> PowStepCopy("اتصال دوباره برای کشور انتخاب‌شده", lastWord(text))
         text.startsWith("Connecting MASQUE") -> PowStepCopy("اتصال به MASQUE")

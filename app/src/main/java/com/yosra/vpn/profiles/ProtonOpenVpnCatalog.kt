@@ -1,6 +1,19 @@
 package com.yosra.vpn.profiles
 
 import android.content.Context
+import android.os.SystemClock
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /**
  * Bundled Proton OpenVPN server catalog (assets/proton-openvpn-servers.txt,
@@ -19,6 +32,18 @@ data class ProtonServer(
     val tcp: Boolean,
     val udp: Boolean,
     val free: Boolean,
+) {
+    /** ISO code from the server name prefix (CA-FREE#7, NL#963). */
+    val countryCode: String
+        get() = name.substringBefore('-').substringBefore('#')
+            .uppercase().takeIf { it.length == 2 } ?: ""
+}
+
+/** One tested Proton server: reachable, with the protocol that answered. */
+data class ProtonProbeResult(
+    val server: ProtonServer,
+    val protocol: String,
+    val latencyMs: Long,
 )
 
 object ProtonOpenVpnCatalog {
@@ -47,6 +72,80 @@ object ProtonOpenVpnCatalog {
         }.getOrDefault(emptyList())
         cache = parsed
         return parsed
+    }
+
+    /** Persian display names for the bundled free countries. */
+    fun countryNameFa(country: String): String = when (country) {
+        "Canada" -> "کانادا"
+        "Japan" -> "ژاپن"
+        "Mexico" -> "مکزیک"
+        "Netherlands" -> "هلند"
+        "Norway" -> "نروژ"
+        "Poland" -> "لهستان"
+        "Romania" -> "رومانی"
+        "Singapore" -> "سنگاپور"
+        "Switzerland" -> "سوئیس"
+        "United States" -> "آمریکا"
+        else -> country
+    }
+
+    /**
+     * Tests servers in parallel and returns the reachable ones, best first.
+     * TCP is proven by a real connect to port 443; UDP cannot be proven
+     * without the user's credentials, so it uses endpoint reachability
+     * (ICMP, falling back to the same TCP check) like the personal ping.
+     * "auto" prefers a server that answered on TCP, then UDP-reachable ones.
+     * Unreachable servers are simply absent — never reported as working.
+     */
+    suspend fun probe(
+        servers: List<ProtonServer>,
+        protocol: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        onResult: (server: ProtonServer, result: ProtonProbeResult?) -> Unit = { _, _ -> },
+    ): List<ProtonProbeResult> = withContext(Dispatchers.IO) {
+        val done = AtomicInteger(0)
+        val slots = Semaphore(24)
+        val results = coroutineScope {
+            servers.map { server ->
+                async {
+                    slots.withPermit {
+                        val result = runCatching { probeOne(server, protocol) }
+                            .getOrElse { if (it is CancellationException) throw it else null }
+                        onResult(server, result)
+                        onProgress(done.incrementAndGet(), servers.size)
+                        result
+                    }
+                }
+            }.awaitAll()
+        }.filterNotNull()
+        results.sortedWith(
+            compareBy<ProtonProbeResult> { if (it.protocol == "tcp") 0 else 1 }
+                .thenBy { it.latencyMs },
+        )
+    }
+
+    private fun probeOne(server: ProtonServer, protocol: String): ProtonProbeResult? {
+        val host = server.hostname.ifBlank { server.ip }
+        val address = runCatching { InetAddress.getByName(host) }.getOrNull()
+            ?: return null
+        fun tcp443(): Long? {
+            val started = SystemClock.elapsedRealtime()
+            return runCatching {
+                Socket().use { it.connect(InetSocketAddress(address, 443), 2_500) }
+                SystemClock.elapsedRealtime() - started
+            }.getOrNull()
+        }
+        fun reachable(): Long? {
+            val started = SystemClock.elapsedRealtime()
+            val ok = runCatching { address.isReachable(1_500) }.getOrDefault(false)
+            return if (ok) SystemClock.elapsedRealtime() - started else tcp443()
+        }
+        return when (protocol.lowercase()) {
+            "tcp" -> tcp443()?.let { ProtonProbeResult(server, "tcp", it) }
+            "udp" -> reachable()?.let { ProtonProbeResult(server, "udp", it) }
+            else -> tcp443()?.let { ProtonProbeResult(server, "tcp", it) }
+                ?: reachable()?.let { ProtonProbeResult(server, "udp", it) }
+        }
     }
 
     fun profile(

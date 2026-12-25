@@ -102,6 +102,7 @@ import com.yosra.vpn.core.VpnController
 import com.yosra.vpn.engine.EngineModeStore
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.engine.pow.PowRegions
+import com.yosra.vpn.engine.personal.PersonalEngineStore
 import com.yosra.vpn.engine.tor.TorEngineStore
 import com.yosra.vpn.engine.tor.TorExitCountry
 import com.yosra.vpn.profiles.ProfileStore
@@ -153,6 +154,8 @@ fun MainScreen(
     val torSettings by torEngineStore.settings.collectAsStateWithLifecycle()
     val powEngineStore = remember(context) { PowEngineStore.get(context) }
     val powSettings by powEngineStore.settings.collectAsStateWithLifecycle()
+    val personalEngineStore = remember(context) { PersonalEngineStore.get(context) }
+    val personalSettings by personalEngineStore.settings.collectAsStateWithLifecycle()
     val sniMakerController = remember(context.applicationContext) { SniMakerController(context) }
     val routeSpeedTestController = remember(context.applicationContext) { RouteSpeedTestController.get(context) }
     val updateManager = remember(context.applicationContext) { AppUpdateManager(context.applicationContext) }
@@ -181,6 +184,7 @@ fun MainScreen(
     var homeTorCountriesVisible by remember { mutableStateOf(false) }
     var homePowCountriesVisible by remember { mutableStateOf(false) }
     var homeXrayCountriesVisible by remember { mutableStateOf(false) }
+    var homeProtonCountriesVisible by remember { mutableStateOf(false) }
     var homeConfigsLibrary by remember { mutableStateOf(profileStore.snapshot()) }
     var homeConfigLatencies by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
@@ -384,6 +388,7 @@ fun MainScreen(
             homeTorCountriesVisible = false
             homePowCountriesVisible = false
             if (engineMode.isPersonal) homeXrayCountriesVisible = false
+            if (!engineMode.isOpenVpn) homeProtonCountriesVisible = false
         } else {
             homeConfigsVisible = false
             homeXrayCountriesVisible = false
@@ -416,6 +421,7 @@ fun MainScreen(
             !homeTorCountriesVisible &&
             !homePowCountriesVisible &&
             !homeXrayCountriesVisible &&
+            !homeProtonCountriesVisible &&
             !updateDialogVisible,
     ) {
         val connected = state == ConnectionState.CONNECTED
@@ -440,7 +446,7 @@ fun MainScreen(
         homeConfigsLibrary = profileStore.snapshot()
     }
 
-    LaunchedEffect(selectedDestination, state, settingsRevision, engineMode) {
+    LaunchedEffect(selectedDestination, state, settingsRevision, engineMode, personalSettings) {
         val nextProfile = if (state == ConnectionState.CONNECTED) {
             profileStore.activeProfile() ?: profileStore.selectedProfile()
         } else if (engineMode.isPersonal) {
@@ -533,6 +539,7 @@ fun MainScreen(
                 DrawerDestination.CONFIGS -> when {
                     engineMode.isTor -> TorCountryScreen(onMenuClick = openDrawer)
                     engineMode.isPow -> PowCountryScreen(onMenuClick = openDrawer)
+                    engineMode.isOpenVpn -> ProtonCountryScreen(onMenuClick = openDrawer)
                     else -> ConfigsScreen(
                         onMenuClick = openDrawer,
                         connectionState = state,
@@ -627,6 +634,7 @@ fun MainScreen(
                             when {
                                 engineMode.isTor -> homeTorCountriesVisible = true
                                 engineMode.isPow -> homePowCountriesVisible = true
+                                engineMode.isOpenVpn -> homeProtonCountriesVisible = true
                                 engineMode.isPersonal -> {
                                     homeConfigsLibrary = profileStore.snapshot()
                                     homeConfigsVisible = true
@@ -796,6 +804,15 @@ fun MainScreen(
                     selectedDestination = DrawerDestination.CONFIGS
                 },
                 onDismissRequest = { homePowCountriesVisible = false },
+            )
+            HomeProtonCountryDialog(
+                visible = homeProtonCountriesVisible && engineMode.isOpenVpn,
+                onManage = {
+                    homeProtonCountriesVisible = false
+                    personalSettingsBack = DrawerDestination.HOME
+                    selectedDestination = DrawerDestination.OPENVPN_SETTINGS
+                },
+                onDismissRequest = { homeProtonCountriesVisible = false },
             )
             if (updateDialogVisible) {
                 AppUpdateDialog(
@@ -1245,6 +1262,8 @@ private fun SelectedProfileRow(
     val torSettings by torStore.settings.collectAsStateWithLifecycle()
     val powStore = remember(context) { PowEngineStore.get(context) }
     val powSettings by powStore.settings.collectAsStateWithLifecycle()
+    val personalStore = remember(context) { PersonalEngineStore.get(context) }
+    val personalSettings by personalStore.settings.collectAsStateWithLifecycle()
     val autoStore = remember(context) { com.yosra.vpn.auto.AutoConfigStore(context) }
     val xraySelectedCountry by com.yosra.vpn.auto.AutoConfigStore.selectedCountryFlow
         .collectAsStateWithLifecycle()
@@ -1262,6 +1281,26 @@ private fun SelectedProfileRow(
             homeText("Automatic", "خودکار")
         } else {
             PowRegions.name(powSettings.requestedExitCountry, nameLocale)
+        }
+        engineMode.isOpenVpn -> when {
+            personalSettings.protonUsername.isBlank() ||
+                personalSettings.protonPassword.isBlank() ->
+                homeText("Proton · account needed", "Proton · حساب لازم است")
+            personalSettings.protonServerHostname.isBlank() ->
+                homeText("Proton · pick a country", "Proton · کشور رو انتخاب کن")
+            else -> {
+                val country = if (personalSettings.protonCountry.isBlank()) {
+                    homeText("Auto", "خودکار")
+                } else if (isPersian) {
+                    com.yosra.vpn.profiles.ProtonOpenVpnCatalog
+                        .countryNameFa(personalSettings.protonCountry)
+                } else {
+                    personalSettings.protonCountry
+                }
+                val proto = personalSettings.protonServerProtocol
+                    .ifBlank { personalSettings.protonProtocol }.uppercase()
+                "$country · $proto"
+            }
         }
         engineMode.isPersonal -> {
             val matches = if (engineMode.isOpenVpn) {
@@ -1286,6 +1325,8 @@ private fun SelectedProfileRow(
     val selectionKey = when {
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
         engineMode.isPow -> "pow:${powSettings.exitMode}:${powSettings.requestedExitCountry}"
+        engineMode.isOpenVpn -> "proton:${personalSettings.protonCountry}:" +
+            "${personalSettings.protonServerHostname}:${personalSettings.protonProtocol}"
         engineMode.isPersonal -> "personal:${engineMode.id}:${profile.id}"
         else -> "xray:${profile.id}:${xraySelectedCountry.orEmpty()}"
     }

@@ -147,7 +147,9 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
 
 private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.HOME, "Home", Icons.Outlined.Home))
-    if (mode.isPersonal) {
+    if (mode.isOpenVpn) {
+        add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
+    } else if (mode.isPersonal) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Configs", Icons.Outlined.Description))
     } else if (!mode.isXray) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
@@ -493,7 +495,7 @@ private fun DrawerNavItem(
                     item.label,
                     when (item.destination) {
                         DrawerDestination.HOME -> "خانه"
-                        DrawerDestination.CONFIGS -> if (engineMode.isXray || engineMode.isPersonal) "کانفیگ‌ها" else "انتخاب کشور"
+                        DrawerDestination.CONFIGS -> if (engineMode.isXray || engineMode.isWireGuard) "کانفیگ‌ها" else "انتخاب کشور"
                         DrawerDestination.SNI_SCANNER -> "SNI Scanner"
                         DrawerDestination.SNI_MAKER -> "ساخت کانفیگ"
                         DrawerDestination.ROUTE_SPEED_TEST -> "تست سرعت مسیر"

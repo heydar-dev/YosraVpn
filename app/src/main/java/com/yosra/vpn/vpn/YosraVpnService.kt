@@ -1734,12 +1734,20 @@ class YosraVpnService : VpnService() {
             "Personal WireGuard/OpenVPN configs need tunnel mode, not proxy mode"
         }
         personalActive = true
-        personalCoordinator.connect(settings, profile)
+        val connectedProfile = personalCoordinator.connect(settings, profile)
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
+        if (connectedProfile.id != profile.id) {
+            // Proton speed ranking switched server: keep selection,
+            // home and notification in sync with what is connected.
+            profileStore.importProfiles(listOf(connectedProfile))
+            profileStore.selectPersonal(connectedProfile.id)
+        }
         profileStore.markActive(
-            profile.id,
-            com.yosra.vpn.profiles.ProfileEndpoint(profile.serverHost, profile.serverPort),
+            connectedProfile.id,
+            com.yosra.vpn.profiles.ProfileEndpoint(
+                connectedProfile.serverHost, connectedProfile.serverPort,
+            ),
         )
         resourcesActive = true
         if (!ConnectionStateStore.markConnected()) {
@@ -1752,7 +1760,7 @@ class YosraVpnService : VpnService() {
         startStatsMonitor(token)
         startHealthMonitor(token)
         onSessionUp()
-        AppLogRepository.success(LogSource.PERSONAL, "Personal engine is active: ${profile.name}")
+        AppLogRepository.success(LogSource.PERSONAL, "Personal engine is active: ${connectedProfile.name}")
     }
 
     private suspend fun connectTorEngine(token: Long, settings: AdvancedSettingsData) {
