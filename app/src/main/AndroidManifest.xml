@@ -167,5 +167,10 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/direct_domain_export_paths" />
         </provider>
+        <!-- OpenVPN3 library service removed: YosraVpnService hosts the
+             engine itself (PersonalConnectionCoordinator). -->
+        <service
+            android:name="com.tim.openvpn.service.OpenVPNService"
+            tools:node="remove" />
     </application>
 </manifest>

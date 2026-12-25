@@ -49,6 +49,7 @@ import com.yosra.vpn.engine.pow.PowStatusStore
 import com.yosra.vpn.engine.pow.PowCoreConfig
 import com.yosra.vpn.engine.pow.PowTun2Socks
 import com.yosra.vpn.engine.pow.PowTunRelayConfig
+import com.yosra.vpn.engine.personal.PersonalConnectionCoordinator
 import com.yosra.vpn.location.GpsSpoofRuntime
 import com.yosra.vpn.location.GpsSpoofTarget
 import com.yosra.vpn.logging.AppLogRepository
@@ -175,6 +176,8 @@ class YosraVpnService : VpnService() {
     private lateinit var torCoordinator: TorConnectionCoordinator
     private lateinit var powEngineStore: PowEngineStore
     private lateinit var powCoordinator: PowConnectionCoordinator
+    private lateinit var personalCoordinator: PersonalConnectionCoordinator
+    @Volatile private var personalActive = false
     private lateinit var networkGuardStore: NetworkGuardStore
 
     override fun onCreate() {
@@ -205,6 +208,7 @@ class YosraVpnService : VpnService() {
         )
         powEngineStore = PowEngineStore.get(this)
         powCoordinator = PowConnectionCoordinator(this)
+        personalCoordinator = PersonalConnectionCoordinator(this)
         powCoordinator.notificationSink = { connected ->
             runCatching { updateNotification(connected) }
         }
@@ -1031,6 +1035,13 @@ class YosraVpnService : VpnService() {
         profile: ProxyProfile,
         recovering: Boolean = false,
     ) {
+        if (!profile.isAuto && personalCoordinator.isPersonal(profile)) {
+            AutoBootstrapStore.reset()
+            activeAutoUri = null
+            com.yosra.vpn.auto.XrayLiveFlow.beginManual(profile.name)
+            connectPersonalEngine(token, settings, profile)
+            return
+        }
         if (!profile.isAuto) {
             AutoBootstrapStore.reset()
             activeAutoUri = null
@@ -1660,6 +1671,38 @@ class YosraVpnService : VpnService() {
         return false
     }
 
+    private suspend fun connectPersonalEngine(
+        token: Long,
+        settings: AdvancedSettingsData,
+        profile: ProxyProfile,
+    ) {
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        check(!isProxyMode()) {
+            "Personal WireGuard/OpenVPN configs need tunnel mode, not proxy mode"
+        }
+        personalActive = true
+        personalCoordinator.connect(settings, profile)
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        profileStore.markActive(
+            profile.id,
+            com.yosra.vpn.profiles.ProfileEndpoint(profile.serverHost, profile.serverPort),
+        )
+        resourcesActive = true
+        if (!ConnectionStateStore.markConnected()) {
+            cleanupRoute()
+            resourcesActive = false
+            return
+        }
+        runCatching { updateNotification(connected = true) }
+            .onFailure { Log.w(TAG, "connected notification update failed", it) }
+        startStatsMonitor(token)
+        startHealthMonitor(token)
+        onSessionUp()
+        AppLogRepository.success(LogSource.PERSONAL, "Personal engine is active: ${profile.name}")
+    }
+
     private suspend fun connectTorEngine(token: Long, settings: AdvancedSettingsData) {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
@@ -1894,6 +1937,8 @@ class YosraVpnService : VpnService() {
         latencyJob?.cancel()
         latencyJob = null
         runCatching { torCoordinator.stop() }
+        personalActive = false
+        runCatching { personalCoordinator.stop() }
         if (keepChainEntry && chainEntryActive) {
             // Same Auto connect, next candidate/bootstrap round: the WARP
             // entry stays up so exits keep dialling through it.
@@ -1923,6 +1968,7 @@ class YosraVpnService : VpnService() {
         isProxyMode() -> TunStats.ZERO
         activeEngine.isTor -> torCoordinator.tunStats()
         activeEngine.isPow -> powCoordinator.tunStats()
+        personalActive -> personalCoordinator.stats()
         else -> nativeTunEngine.stats()
     }
 
@@ -1938,6 +1984,7 @@ class YosraVpnService : VpnService() {
         activeEngine.isTor -> torCoordinator.isDaemonRunning() && torCoordinator.isRelayRunning()
         activeEngine.isPow && isProxyMode() -> powCoordinator.isOuterRunning() && powCoordinator.isRunning()
         activeEngine.isPow -> powCoordinator.isRunning()
+        personalActive -> personalCoordinator.isRunning()
         isProxyMode() -> proxyCore.isRunning()
         else -> nativeTunEngine.isRunning()
     }

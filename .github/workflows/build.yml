@@ -105,6 +105,22 @@ jobs:
             exit "$status"
           fi
 
+      - name: Build AmneziaWG JNI library (amneziawg-go)
+        # Personal-config engine: libamneziawg.so per ABI from
+        # third_party/awg-jni (amneziawg-go v1.0.4, MIT).
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          set +e
+          bash scripts/build-amneziawg.sh 2>&1 | tee awg-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            tail -n 30 awg-build.log | while IFS= read -r line; do
+              echo "::error::AmneziaWG build: $line"
+            done
+            exit "$status"
+          fi
+
       - name: Fetch official Aether v2.5.0 (pinned, checksum-verified)
         # Official unmodified Aether v2.5.0 Android binaries from
         # https://github.com/CluvexStudio/Aether/releases/tag/v2.5.0
@@ -174,7 +190,7 @@ jobs:
         # freeing them avoids disk/memory pressure during APK packaging.
         run: |
           df -h .; free -m || true
-          rm -rf .pt-build pt-build.log source-parts YosraVpn-source.zip official-aether-download
+          rm -rf .pt-build pt-build.log awg-build.log source-parts YosraVpn-source.zip official-aether-download
           rm -rf "$HOME/.cache/go-build" "$HOME/go/pkg/mod" || true
           df -h .
 
@@ -257,6 +273,13 @@ jobs:
                   print(f"::error::{apk} contains removed libraries: {bad}")
               present = {n.split("/")[1] for n in libs
                          if n.rsplit("/", 1)[-1] == "libaether.so"}
+              for required in ("libamneziawg.so", "libovpn3.so"):
+                  have = {n.split("/")[1] for n in libs
+                          if n.rsplit("/", 1)[-1] == required}
+                  shipped_abis = {n.split("/")[1] for n in libs}
+                  if shipped_abis and not shipped_abis <= have:
+                      failed = True
+                      print(f"::error::{apk} missing {required} for {sorted(shipped_abis - have)}")
               shipped = {n.split("/")[1] for n in libs}
               want = shipped & set(aether_abis)
               if want and not want <= present:

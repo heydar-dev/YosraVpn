@@ -1,0 +1,353 @@
+package com.yosra.vpn.engine.personal
+
+import android.content.ContentResolver
+import android.net.ConnectivityManager
+import android.net.VpnService
+import android.os.ParcelFileDescriptor
+import android.system.OsConstants
+import com.tim.basevpn.state.ConnectionState as OvpnState
+import com.tim.openvpn.OpenVPNThreadv3
+import com.tim.openvpn.model.CIDRIP
+import com.tim.openvpn.service.IOpenVPNService
+import com.yosra.vpn.auto.XrayFlowStageId
+import com.yosra.vpn.auto.XrayLiveFlow
+import com.yosra.vpn.logging.AppLogRepository
+import com.yosra.vpn.logging.LogSource
+import com.yosra.vpn.profiles.OpenVpnConfParser
+import com.yosra.vpn.profiles.ProxyProfile
+import com.yosra.vpn.profiles.ProxyProtocol
+import com.yosra.vpn.settings.AdvancedSettingsData
+import com.yosra.vpn.vpn.AppRoutingPreferences
+import com.yosra.vpn.vpn.TunStats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Personal-config engines: AmneziaWG (amneziawg-go device on the TUN fd)
+ * and OpenVPN (OpenVPN3 via the tim06 library, TUN built by our own
+ * VpnService so notification/routing stay Yosra's). Secrets (private key,
+ * .ovpn text, credentials) never reach the log or the steps.
+ */
+class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNService {
+    private val appContext = service.applicationContext
+    private val store = PersonalEngineStore(appContext)
+
+    @Volatile private var activeProfile: ProxyProfile? = null
+    @Volatile private var tunDescriptor: ParcelFileDescriptor? = null
+    @Volatile private var ovpnThread: OpenVPNThreadv3? = null
+    @Volatile private var ovpnState: OvpnState = OvpnState.IDLE
+    @Volatile private var ovpnStopped = false
+
+    // OpenVPN TUN builder accumulation (server-pushed values).
+    private var ovpnMtu = 1500
+    private val ovpnDns = mutableListOf<String>()
+    private val ovpnRoutes = mutableListOf<Pair<String, Int>>()
+    private val ovpnRoutesV6 = mutableListOf<Pair<String, Int>>()
+    private var ovpnLocalIp: CIDRIP? = null
+    private var ovpnLocalIpV6: String = ""
+
+    fun isPersonal(profile: ProxyProfile): Boolean =
+        profile.protocol == ProxyProtocol.AMNEZIAWG ||
+            profile.protocol == ProxyProtocol.OPENVPN ||
+            (profile.protocol == ProxyProtocol.WIREGUARD && store.snapshot().amneziaJunkEnabled)
+
+    fun isRunning(): Boolean = activeProfile != null &&
+        (tunDescriptor != null || ovpnThread != null)
+
+    fun stats(): TunStats {
+        val profile = activeProfile ?: return TunStats.ZERO
+        return runCatching {
+            when (profile.protocol) {
+                ProxyProtocol.OPENVPN -> {
+                    val stats = ovpnThread?.transport_stats()
+                    TunStats(
+                        txPackets = stats?.packetsOut ?: 0L,
+                        txBytes = stats?.bytesOut ?: 0L,
+                        rxPackets = stats?.packetsIn ?: 0L,
+                        rxBytes = stats?.bytesIn ?: 0L,
+                    )
+                }
+                else -> {
+                    val values = AmneziaWgNative.nativeStats()
+                    TunStats(txPackets = 0L, txBytes = values.getOrElse(1) { 0L }, rxPackets = 0L, rxBytes = values.getOrElse(0) { 0L })
+                }
+            }
+        }.getOrDefault(TunStats.ZERO)
+    }
+
+    suspend fun connect(settings: AdvancedSettingsData, profile: ProxyProfile) {
+        stop()
+        activeProfile = profile
+        try {
+            when (profile.protocol) {
+                ProxyProtocol.OPENVPN -> connectOpenVpn(profile)
+                else -> connectAmnezia(profile)
+            }
+        } catch (error: Throwable) {
+            stop()
+            throw error
+        }
+    }
+
+    fun stop() {
+        runCatching { ovpnThread?.stopVPN() }
+        ovpnThread = null
+        ovpnState = OvpnState.IDLE
+        runCatching { AmneziaWgNative.nativeStop() }
+        runCatching { tunDescriptor?.close() }
+        tunDescriptor = null
+        activeProfile = null
+    }
+
+    // ---- AmneziaWG ----
+
+    private suspend fun connectAmnezia(profile: ProxyProfile) {
+        val settings = store.snapshot()
+        val ownParams = parseParams(profile.wgAmneziaParams)
+        val params = if (ownParams.isNotEmpty()) ownParams else settings.junkParams()
+        val engineLabel = if (profile.protocol == ProxyProtocol.AMNEZIAWG) "AmneziaWG" else "WireGuard + Amnezia"
+        XrayLiveFlow.start(
+            XrayFlowStageId.CONNECT,
+            "$engineLabel · ${profile.serverHost}:${profile.serverPort}",
+            listOf(
+                "engine" to engineLabel,
+                "junk" to (params["jc"]?.let { "Jc=$it Jmin=${params["jmin"]} Jmax=${params["jmax"]}" } ?: "off"),
+            ),
+        )
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "$engineLabel starting endpoint=${profile.serverHost}:${profile.serverPort} " +
+                "params=${params.keys.sorted().joinToString(",").ifBlank { "none" }}",
+        )
+        val addresses = profile.wgAddresses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        check(addresses.isNotEmpty()) { "WireGuard config has no interface address" }
+        val dns = profile.wgDns.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .ifEmpty { listOf("1.1.1.1") }
+        val builder = service.Builder()
+            .setSession("YosraVpn")
+            .setBlocking(true)
+            .setMtu(profile.wgMtu.coerceIn(576, 9000))
+        addresses.forEach { cidr ->
+            val ip = cidr.substringBefore('/')
+            val prefix = cidr.substringAfter('/', "32").toIntOrNull() ?: 32
+            builder.addAddress(ip, prefix)
+        }
+        val allowed = profile.wgAllowedIps.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .ifEmpty { listOf("0.0.0.0/0", "::/0") }
+        allowed.forEach { cidr ->
+            val ip = cidr.substringBefore('/')
+            val prefix = cidr.substringAfter('/', if (ip.contains(':')) "128" else "32").toIntOrNull()
+            if (prefix != null) runCatching { builder.addRoute(ip, prefix) }
+        }
+        if (allowed.none { it.contains(':') }) {
+            // Fail-closed IPv6 like the other engines: route it in, drop it.
+            builder.allowFamily(OsConstants.AF_INET)
+            builder.allowFamily(OsConstants.AF_INET6)
+            runCatching {
+                builder.addAddress("fd00:796f:7372:61::1", 128)
+                builder.addRoute("::", 0)
+            }
+        }
+        dns.forEach { runCatching { builder.addDnsServer(it) } }
+        AppRoutingPreferences.applyTo(builder, appContext)
+        val tun = checkNotNull(builder.establish()) { "Android could not establish the VPN interface" }
+        tunDescriptor = tun
+        val configJson = JSONObject()
+            .put("privateKey", profile.credential)
+            .put("mtu", profile.wgMtu)
+            .put("peerPublicKey", profile.wgPeerPublicKey)
+            .put("presharedKey", profile.wgPresharedKey)
+            .put("endpoint", endpointText(profile))
+            .put("allowedIps", JSONArray(allowed))
+            .put("keepalive", profile.wgKeepalive)
+            .put("amnezia", JSONObject(params))
+            .toString()
+        val result = withContext(Dispatchers.IO) {
+            AmneziaWgNative.nativeStart(tun.fd, configJson)
+        }
+        check(result == 0) { "$engineLabel engine failed to start (stage $result)" }
+        // Handshake proof before declaring connected.
+        val deadline = System.currentTimeMillis() + HANDSHAKE_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            if (AmneziaWgNative.nativeHandshakeSec() > 0L) {
+                XrayLiveFlow.done(
+                    XrayFlowStageId.CONNECT,
+                    "$engineLabel connected · ${profile.serverHost}:${profile.serverPort}",
+                )
+                AppLogRepository.success(
+                    LogSource.PERSONAL,
+                    "$engineLabel handshake verified endpoint=${profile.serverHost}:${profile.serverPort}",
+                )
+                return
+            }
+            delay(250)
+        }
+        throw IllegalStateException(
+            "$engineLabel handshake timeout: ${profile.serverHost}:${profile.serverPort} did not answer",
+        )
+    }
+
+    private fun endpointText(profile: ProxyProfile): String =
+        if (profile.serverHost.contains(':')) {
+            "[${profile.serverHost}]:${profile.serverPort}"
+        } else {
+            "${profile.serverHost}:${profile.serverPort}"
+        }
+
+    private fun parseParams(raw: String): Map<String, String> =
+        raw.split(';').mapNotNull { pair ->
+            val key = pair.substringBefore('=', "").trim().lowercase()
+            val value = pair.substringAfter('=', "").trim()
+            if (key.isEmpty() || value.isEmpty()) null else key to value
+        }.toMap()
+
+    // ---- OpenVPN ----
+
+    private suspend fun connectOpenVpn(profile: ProxyProfile) {
+        XrayLiveFlow.start(
+            XrayFlowStageId.CONNECT,
+            "OpenVPN · ${profile.serverHost}:${profile.serverPort}/${profile.network}",
+            listOf("engine" to "OpenVPN", "proto" to profile.network),
+        )
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "OpenVPN starting remote=${profile.serverHost}:${profile.serverPort}/${profile.network}",
+        )
+        ovpnMtu = 1500
+        ovpnDns.clear()
+        ovpnRoutes.clear()
+        ovpnRoutesV6.clear()
+        ovpnLocalIp = null
+        ovpnLocalIpV6 = ""
+        ovpnStopped = false
+        ovpnState = OvpnState.CONNECTING
+        val thread = OpenVPNThreadv3(this, OpenVpnConfParser.engineConfig(profile))
+        ovpnThread = thread
+        Thread(thread, "yosra-openvpn").apply { isDaemon = true }.start()
+        val deadline = System.currentTimeMillis() + OPENVPN_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            if (ovpnState == OvpnState.CONNECTED) {
+                XrayLiveFlow.done(
+                    XrayFlowStageId.CONNECT,
+                    "OpenVPN connected · ${profile.serverHost}:${profile.serverPort}",
+                )
+                AppLogRepository.success(
+                    LogSource.PERSONAL,
+                    "OpenVPN connected remote=${profile.serverHost}:${profile.serverPort}",
+                )
+                return
+            }
+            if (ovpnStopped || ovpnState == OvpnState.DISCONNECTED) {
+                throw IllegalStateException(
+                    "OpenVPN disconnected before connecting (${profile.serverHost}:${profile.serverPort})",
+                )
+            }
+            delay(250)
+        }
+        throw IllegalStateException(
+            "OpenVPN connect timeout: ${profile.serverHost}:${profile.serverPort} did not answer",
+        )
+    }
+
+    // ---- IOpenVPNService (called by the OpenVPN3 thread) ----
+
+    override fun setMtu(mtu: Int) {
+        if (mtu in 576..9000) ovpnMtu = mtu
+    }
+
+    override fun addDNS(dns: String?) {
+        dns?.takeIf { it.isNotBlank() }?.let { ovpnDns += it }
+    }
+
+    override fun addRoute(route: CIDRIP?, include: Boolean) {
+        if (route != null && include) ovpnRoutes += route.ip to route.len
+    }
+
+    override fun addRoute(dest: String?, mask: String?, gateway: String?, device: String?) {
+        if (!dest.isNullOrBlank() && !mask.isNullOrBlank()) {
+            ovpnRoutes += dest to maskToPrefix(mask)
+        }
+    }
+
+    override fun addRoutev6(dest: String?, mask: String?) {
+        if (!dest.isNullOrBlank()) {
+            ovpnRoutesV6 += dest to (mask?.toIntOrNull() ?: 128)
+        }
+    }
+
+    override fun setDomain(domain: String?) = Unit
+
+    override fun addHttpProxy(host: String?, port: Int): Boolean = false
+
+    override fun protectFd(fd: Int): Boolean = service.protect(fd)
+
+    override fun openTun(): ParcelFileDescriptor {
+        val builder = service.Builder()
+            .setSession("YosraVpn")
+            .setBlocking(true)
+            .setMtu(ovpnMtu)
+        ovpnLocalIp?.let { builder.addAddress(it.ip, it.len) }
+        if (ovpnLocalIpV6.isNotBlank()) {
+            runCatching { builder.addAddress(ovpnLocalIpV6.substringBefore('/'), 128) }
+        }
+        val routes = ovpnRoutes.ifEmpty { listOf("0.0.0.0" to 0) }
+        routes.forEach { (ip, prefix) -> runCatching { builder.addRoute(ip, prefix) } }
+        ovpnRoutesV6.forEach { (ip, prefix) -> runCatching { builder.addRoute(ip, prefix) } }
+        if (ovpnRoutesV6.isEmpty()) {
+            builder.allowFamily(OsConstants.AF_INET)
+            builder.allowFamily(OsConstants.AF_INET6)
+            runCatching {
+                builder.addAddress("fd00:796f:7372:61::1", 128)
+                builder.addRoute("::", 0)
+            }
+        }
+        ovpnDns.ifEmpty { listOf("1.1.1.1") }
+            .forEach { runCatching { builder.addDnsServer(it) } }
+        AppRoutingPreferences.applyTo(builder, appContext)
+        val tun = checkNotNull(builder.establish()) { "Android could not establish the VPN interface" }
+        tunDescriptor = tun
+        return tun
+    }
+
+    override fun setLocalIP(localIp: CIDRIP?) {
+        ovpnLocalIp = localIp
+    }
+
+    override fun setLocalIPv6(localIpV6: String?) {
+        ovpnLocalIpV6 = localIpV6.orEmpty()
+    }
+
+    override fun trigger_sso(url: String?) {
+        AppLogRepository.warning(LogSource.PERSONAL, "OpenVPN SSO sign-in is not supported")
+    }
+
+    override val ctResolver: ContentResolver get() = appContext.contentResolver
+
+    override val connectivityManager: ConnectivityManager
+        get() = appContext.getSystemService(ConnectivityManager::class.java)
+
+    override fun openvpnStopped() {
+        ovpnStopped = true
+        AppLogRepository.info(LogSource.PERSONAL, "OpenVPN engine stopped")
+    }
+
+    override fun updateStateThread(state: OvpnState?) {
+        if (state != null) {
+            ovpnState = state
+            AppLogRepository.info(LogSource.PERSONAL, "OpenVPN state=$state")
+        }
+    }
+
+    private fun maskToPrefix(mask: String): Int =
+        mask.split('.').sumOf { part ->
+            Integer.bitCount(part.toIntOrNull() ?: 0)
+        }.coerceIn(0, 32)
+
+    private companion object {
+        const val HANDSHAKE_TIMEOUT_MS = 30_000L
+        const val OPENVPN_TIMEOUT_MS = 60_000L
+    }
+}

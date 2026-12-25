@@ -62,12 +62,32 @@ object WireGuardConfParser {
             require(it in 0..3600) { "PersistentKeepalive out of range" }
         } ?: 25
 
+        // AmneziaWG obfuscation params live in [Interface] (AWG 1.5/2.0).
+        val amneziaKeys = listOf(
+            "jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4",
+            "i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3", "itime",
+        )
+        val amnezia = amneziaKeys.mapNotNull { key ->
+            iface[key]?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
+                if (key.startsWith("i") && key != "itime" || key.startsWith("j") && key.length == 2 && key != "jc") {
+                    // I1-I5 / J1-J3 are packet-shape strings, kept verbatim.
+                    require(value.length <= 1024) { "Amnezia $key is too long" }
+                } else {
+                    val number = value.toLongOrNull()
+                    require(number != null && number in 0..4_294_967_295L) {
+                        "Amnezia $key must be a number"
+                    }
+                }
+                "$key=$value"
+            }
+        }
+        val isAmnezia = amnezia.isNotEmpty()
         val name = nameOverride?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "WireGuard · $host"
+            ?: if (isAmnezia) "AmneziaWG · $host" else "WireGuard · $host"
         return ProxyProfile(
             id = id,
             name = name,
-            protocol = ProxyProtocol.WIREGUARD,
+            protocol = if (isAmnezia) ProxyProtocol.AMNEZIAWG else ProxyProtocol.WIREGUARD,
             credential = privateKey,
             serverHost = host,
             serverPort = port,
@@ -85,6 +105,7 @@ object WireGuardConfParser {
             wgMtu = mtu,
             wgAllowedIps = allowedIps.joinToString(","),
             wgKeepalive = keepalive,
+            wgAmneziaParams = amnezia.joinToString(";"),
         )
     }
 

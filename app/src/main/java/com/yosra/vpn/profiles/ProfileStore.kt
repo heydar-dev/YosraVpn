@@ -36,14 +36,42 @@ class ProfileStore(context: Context) {
     }
 
     @Synchronized
-    fun importText(text: String, nameOverride: String? = null): ProfileImportResult {
+    fun importText(
+        text: String,
+        nameOverride: String? = null,
+        ovpnUsername: String = "",
+        ovpnPassword: String = "",
+    ): ProfileImportResult {
+        if (OpenVpnConfParser.looksLikeOvpn(text)) {
+            return runCatching {
+                OpenVpnConfParser.parse(
+                    text, nameOverride = nameOverride,
+                    username = ovpnUsername, password = ovpnPassword,
+                )
+            }.fold(
+                onSuccess = { profile ->
+                    val current = snapshot().customProfiles.toMutableList()
+                    current.removeAll { existing ->
+                        existing.protocol == ProxyProtocol.OPENVPN &&
+                            ProfileUriParser.canonicalUri(existing) == ProfileUriParser.canonicalUri(profile)
+                    }
+                    current.add(0, profile)
+                    writeProfiles(current)
+                    ProfileImportResult(snapshot(), 1, emptyList())
+                },
+                onFailure = { error ->
+                    ProfileImportResult(snapshot(), 0, listOf(error.message ?: "Invalid OpenVPN configuration"))
+                },
+            )
+        }
         if (WireGuardConfParser.looksLikeConf(text)) {
             return runCatching { WireGuardConfParser.parse(text, nameOverride = nameOverride) }
                 .fold(
                     onSuccess = { profile ->
                         val current = snapshot().customProfiles.toMutableList()
                         current.removeAll { existing ->
-                            existing.protocol == ProxyProtocol.WIREGUARD &&
+                            (existing.protocol == ProxyProtocol.WIREGUARD ||
+                                existing.protocol == ProxyProtocol.AMNEZIAWG) &&
                                 ProfileUriParser.canonicalUri(existing) == ProfileUriParser.canonicalUri(profile)
                         }
                         current.add(0, profile)
@@ -113,7 +141,7 @@ class ProfileStore(context: Context) {
         val current = snapshot().customProfiles.toMutableList()
         val index = current.indexOfFirst { it.id == id }
         require(index >= 0) { "Profile is no longer available" }
-        current[index] = if (current[index].protocol == ProxyProtocol.WIREGUARD) {
+        current[index] = if (current[index].protocol in PERSONAL_PROTOCOLS) {
             current[index].copy(name = name.trim().ifBlank { current[index].name })
         } else {
             ProfileUriParser.parse(rawUri, id = id, nameOverride = name)
@@ -198,6 +226,8 @@ class ProfileStore(context: Context) {
                     val profile = runCatching {
                         (item.optJSONObject("wg")?.let { wg ->
                             profileFromWgJson(item.optString("id"), item.optString("name"), wg)
+                        } ?: item.optJSONObject("ovpn")?.let { ovpn ->
+                            profileFromOvpnJson(item.optString("id"), item.optString("name"), ovpn)
                         } ?: ProfileUriParser.parse(
                             item.optString("uri"),
                             id = item.optString("id"),
@@ -279,6 +309,7 @@ class ProfileStore(context: Context) {
                 )
                 runCatching {
                     (item.optJSONObject("wg")?.let { wg -> profileFromWgJson(id, name, wg) }
+                        ?: item.optJSONObject("ovpn")?.let { ovpn -> profileFromOvpnJson(id, name, ovpn) }
                         ?: ProfileUriParser.parse(uri, id = id, nameOverride = name)).let { profile ->
                         if (storedCountry.isKnown) profile.copy(country = storedCountry) else profile
                     }
@@ -298,7 +329,9 @@ class ProfileStore(context: Context) {
                 .put("id", profile.id)
                 .put("name", profile.name)
                 .put("uri", persistedUri)
-            if (profile.protocol == ProxyProtocol.WIREGUARD) {
+            if (profile.protocol == ProxyProtocol.WIREGUARD ||
+                profile.protocol == ProxyProtocol.AMNEZIAWG
+            ) {
                 item.put("wg", JSONObject()
                     .put("privateKey", profile.credential)
                     .put("peerPublicKey", profile.wgPeerPublicKey)
@@ -309,7 +342,14 @@ class ProfileStore(context: Context) {
                     .put("allowedIps", profile.wgAllowedIps)
                     .put("keepalive", profile.wgKeepalive)
                     .put("host", profile.serverHost)
-                    .put("port", profile.serverPort))
+                    .put("port", profile.serverPort)
+                    .put("amnezia", profile.wgAmneziaParams))
+            }
+            if (profile.protocol == ProxyProtocol.OPENVPN) {
+                item.put("ovpn", JSONObject()
+                    .put("config", profile.ovpnConfig)
+                    .put("username", profile.ovpnUsername)
+                    .put("password", profile.ovpnPassword))
             }
             if (profile.country.isKnown) {
                 item.put("countryCode", profile.country.countryCode)
@@ -327,6 +367,13 @@ class ProfileStore(context: Context) {
             appendLine("Address = ${wg.optString("addresses")}")
             if (wg.optString("dns").isNotBlank()) appendLine("DNS = ${wg.optString("dns")}")
             appendLine("MTU = ${wg.optInt("mtu", 1280)}")
+            wg.optString("amnezia").split(';').filter { it.contains('=') }.forEach { pair ->
+                val key = pair.substringBefore('=').trim()
+                val value = pair.substringAfter('=').trim()
+                if (key.isNotEmpty() && value.isNotEmpty()) {
+                    appendLine("${key.replaceFirstChar { it.uppercase() }} = $value")
+                }
+            }
             appendLine("[Peer]")
             appendLine("PublicKey = ${wg.optString("peerPublicKey")}")
             if (wg.optString("presharedKey").isNotBlank()) {
@@ -340,6 +387,15 @@ class ProfileStore(context: Context) {
         }
         return WireGuardConfParser.parse(conf, id = id.ifBlank { "wg:${java.util.UUID.randomUUID()}" }, nameOverride = name)
     }
+
+    private fun profileFromOvpnJson(id: String, name: String, ovpn: JSONObject): ProxyProfile =
+        OpenVpnConfParser.parse(
+            ovpn.optString("config"),
+            id = id.ifBlank { "ovpn:${java.util.UUID.randomUUID()}" },
+            nameOverride = name,
+            username = ovpn.optString("username"),
+            password = ovpn.optString("password"),
+        )
 
     private fun migrateLegacyOnce() {
         if (prefs.getBoolean(KEY_MIGRATED, false)) return
@@ -372,6 +428,9 @@ class ProfileStore(context: Context) {
     }
 
     companion object {
+        private val PERSONAL_PROTOCOLS = setOf(
+            ProxyProtocol.WIREGUARD, ProxyProtocol.AMNEZIAWG, ProxyProtocol.OPENVPN,
+        )
         private const val PREFS = "yosra_proxy_profiles_v2"
         private const val KEY_PROFILES = "profiles"
         private const val KEY_SELECTED = "selected"

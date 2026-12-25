@@ -303,10 +303,16 @@ object ProfileUriParser {
 
     fun canonicalUri(profile: ProxyProfile): String {
         if (profile.usesAdvancedSettingsIdentity()) return ""
-        if (profile.protocol == ProxyProtocol.WIREGUARD) {
+        if (profile.protocol == ProxyProtocol.WIREGUARD || profile.protocol == ProxyProtocol.AMNEZIAWG) {
             // Never export the private key; identity is endpoint + peer key fingerprint.
             val host = if (profile.serverHost.contains(':')) "[${profile.serverHost}]" else profile.serverHost
-            return "wireguard://$host:${profile.serverPort}?peer=${profile.wgPeerPublicKey.hashCode()}#${encode(profile.name)}"
+            val scheme = if (profile.protocol == ProxyProtocol.AMNEZIAWG) "amneziawg" else "wireguard"
+            return "$scheme://$host:${profile.serverPort}?peer=${profile.wgPeerPublicKey.hashCode()}#${encode(profile.name)}"
+        }
+        if (profile.protocol == ProxyProtocol.OPENVPN) {
+            // Never export the config or credentials; identity is endpoint + config fingerprint.
+            return "openvpn://${profile.serverHost}:${profile.serverPort}" +
+                "?cfg=${profile.ovpnConfig.hashCode()}#${encode(profile.name)}"
         }
         if (profile.rawUri.isNotBlank()) return profile.rawUri
         if (profile.protocol == ProxyProtocol.VMESS) {

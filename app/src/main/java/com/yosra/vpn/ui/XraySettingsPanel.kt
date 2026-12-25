@@ -64,6 +64,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.yosra.vpn.engine.pow.PowEngineStore
+import com.yosra.vpn.engine.personal.PersonalEngineStore
+import com.yosra.vpn.profiles.OpenVpnConfParser
 import com.yosra.vpn.profiles.ProfileStore
 import com.yosra.vpn.profiles.ProxyProtocol
 import com.yosra.vpn.settings.AdvancedSettingsData
@@ -121,6 +123,13 @@ private fun XraySettingsPanel() {
     var wgPasteVisible by remember { mutableStateOf(false) }
     var wgPasteText by remember { mutableStateOf("") }
     var wgResult by remember { mutableStateOf<String?>(null) }
+    val personalStore = remember(context) { PersonalEngineStore(context) }
+    var personalSettings by remember { mutableStateOf(personalStore.snapshot()) }
+    var ovpnPasteVisible by remember { mutableStateOf(false) }
+    var ovpnPasteText by remember { mutableStateOf("") }
+    var ovpnPendingText by remember { mutableStateOf<String?>(null) }
+    var ovpnUsername by remember { mutableStateOf("") }
+    var ovpnPassword by remember { mutableStateOf("") }
     val profileStore = remember(context) { ProfileStore(context) }
     fun importWireGuard(text: String) {
         val result = profileStore.importText(text)
@@ -130,6 +139,28 @@ private fun XraySettingsPanel() {
             homeTextFor(persian, "Imported and selected: ${newest.name}", "وارد و انتخاب شد: ${newest.name}")
         } else {
             homeTextFor(persian, "Import failed: ${result.errors.firstOrNull().orEmpty()}", "وارد نشد: ${result.errors.firstOrNull().orEmpty()}")
+        }
+    }
+    fun importOpenVpn(text: String, username: String = "", password: String = "") {
+        if (OpenVpnConfParser.needsCredentials(text) && username.isBlank()) {
+            ovpnPendingText = text
+            return
+        }
+        val result = profileStore.importText(text, ovpnUsername = username, ovpnPassword = password)
+        wgResult = if (result.importedCount > 0) {
+            val newest = result.library.customProfiles.first()
+            profileStore.select(newest.id)
+            homeTextFor(persian, "Imported and selected: ${newest.name}", "وارد و انتخاب شد: ${newest.name}")
+        } else {
+            homeTextFor(persian, "Import failed: ${result.errors.firstOrNull().orEmpty()}", "وارد نشد: ${result.errors.firstOrNull().orEmpty()}")
+        }
+    }
+    val ovpnFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            }.onSuccess { importOpenVpn(it) }
+                .onFailure { wgResult = homeTextFor(persian, "Could not read the file.", "فایل خوانده نشد.") }
         }
     }
     val wgFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -421,7 +452,7 @@ PowSwitchRow(
 
             XraySection(
                 icon = Icons.Outlined.FileOpen,
-                title = homeText("Import WireGuard config", "وارد کردن کانفیگ WireGuard"),
+                title = homeText("Personal WireGuard / OpenVPN", "کانفیگ شخصی WireGuard و OpenVPN"),
                 summary = homeText("Personal .conf, e.g. Proton free", "کانفیگ شخصی ‎.conf‎، مثل پروتون رایگان"),
                 accent = accent,
             ) {
@@ -441,6 +472,55 @@ PowSwitchRow(
                         ) { wgPasteText = ""; wgPasteVisible = true }
                     }
                     wgResult?.let { PowHint(it) }
+                }
+                PowSwitchRow(
+                    icon = Icons.Outlined.Bolt,
+                    title = homeText("Amnezia obfuscation", "مبهم‌سازی Amnezia"),
+                    subtitle = homeText(
+                        "Plain WireGuard is recognised and dropped on filtered networks. Junk packets before the handshake let the same config connect through the AmneziaWG engine. AmneziaWG configs always use their own parameters.",
+                        "وایرگارد ساده روی شبکهٔ فیلترشده شناخته و قطع می‌شود. بسته‌های اضافی قبل از هندشیک می‌گذارند همان کانفیگ با موتور AmneziaWG وصل شود. کانفیگ‌های AmneziaWG همیشه پارامترهای خودشان را دارند.",
+                    ),
+                    checked = personalSettings.amneziaJunkEnabled,
+                    accent = accent,
+                    onCheckedChange = { v ->
+                        personalSettings = personalSettings.copy(amneziaJunkEnabled = v)
+                        personalStore.save(personalSettings)
+                    },
+                )
+                if (personalSettings.amneziaJunkEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = PowPad, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        XrayIntField("Jc", personalSettings.junkCount, 1..128, Modifier.weight(1f)) { v ->
+                            personalSettings = personalSettings.copy(junkCount = v)
+                            personalStore.save(personalSettings)
+                        }
+                        XrayIntField("Jmin", personalSettings.junkMinSize, 1..1280, Modifier.weight(1f)) { v ->
+                            personalSettings = personalSettings.copy(junkMinSize = v)
+                            personalStore.save(personalSettings)
+                        }
+                        XrayIntField("Jmax", personalSettings.junkMaxSize, 1..1280, Modifier.weight(1f)) { v ->
+                            personalSettings = personalSettings.copy(junkMaxSize = v)
+                            personalStore.save(personalSettings)
+                        }
+                    }
+                }
+                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
+                    PowHint(homeText(
+                        "Import your own OpenVPN .ovpn file (TCP 443 or UDP, e.g. Proton free). Username and password stay only on this phone.",
+                        "فایل ‎.ovpn‎ خودت رو وارد کن (TCP 443 یا UDP، مثل پروتون رایگان). نام کاربری و رمز فقط روی همین گوشی می‌مانند.",
+                    ))
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PowButton(
+                            text = homeText("Choose .ovpn file", "انتخاب فایل ‎.ovpn‎"),
+                            enabled = true, accent = accent, filled = true, modifier = Modifier.weight(1f),
+                        ) { ovpnFilePicker.launch(arrayOf("text/*", "application/octet-stream")) }
+                        PowButton(
+                            text = homeText("Paste text", "چسباندن متن"),
+                            enabled = true, accent = accent, filled = false, modifier = Modifier.weight(1f),
+                        ) { ovpnPasteText = ""; ovpnPasteVisible = true }
+                    }
                 }
             }
 
@@ -490,6 +570,64 @@ PowSwitchRow(
                 }) { Text(homeText("Import", "وارد کن")) }
             },
             dismissButton = { TextButton({ wgPasteVisible = false }) { Text(homeText("Cancel", "انصراف")) } },
+        )
+    }
+    if (ovpnPasteVisible) {
+        AlertDialog(
+            onDismissRequest = { ovpnPasteVisible = false },
+            title = { Text(homeText("Paste OpenVPN config", "متن کانفیگ OpenVPN رو بچسبون")) },
+            text = {
+                OutlinedTextField(
+                    value = ovpnPasteText,
+                    onValueChange = { ovpnPasteText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 6,
+                    maxLines = 12,
+                    placeholder = { Text("client\nremote ...") },
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    importOpenVpn(ovpnPasteText)
+                    ovpnPasteText = ""
+                    ovpnPasteVisible = false
+                }) { Text(homeText("Import", "وارد کن")) }
+            },
+            dismissButton = { TextButton({ ovpnPasteVisible = false }) { Text(homeText("Cancel", "انصراف")) } },
+        )
+    }
+    if (ovpnPendingText != null) {
+        AlertDialog(
+            onDismissRequest = { ovpnPendingText = null },
+            title = { Text(homeText("OpenVPN sign-in", "ورود OpenVPN")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = ovpnUsername,
+                        onValueChange = { ovpnUsername = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(homeText("Username", "نام کاربری")) },
+                    )
+                    OutlinedTextField(
+                        value = ovpnPassword,
+                        onValueChange = { ovpnPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(homeText("Password", "رمز")) },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    val pending = ovpnPendingText.orEmpty()
+                    ovpnPendingText = null
+                    importOpenVpn(pending, ovpnUsername.trim(), ovpnPassword)
+                    ovpnPassword = ""
+                }) { Text(homeText("Import", "وارد کن")) }
+            },
+            dismissButton = { TextButton({ ovpnPendingText = null }) { Text(homeText("Cancel", "انصراف")) } },
         )
     }
     if (resetDialog) {

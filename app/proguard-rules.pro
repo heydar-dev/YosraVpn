@@ -53,3 +53,6 @@
     java.lang.Object writeReplace();
     java.lang.Object readResolve();
 }
+
+# AmneziaWG JNI (libamneziawg.so resolves these exact names)
+-keep class com.yosra.vpn.engine.personal.AmneziaWgNative { *; }

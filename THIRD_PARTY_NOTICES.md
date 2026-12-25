@@ -125,14 +125,23 @@ x86_64      a58d55fbb3d0bf518783bc8705b14095a6596aeee13cecb14db17b0061bef6b0
 - Bundled AAR: `app/libs/psiphontunnel-2.0.44.aar`
 - Upstream: https://github.com/Psiphon-Labs/psiphon-tunnel-core
 
-## OpenVPN for Android
+## amneziawg-go
 
-The EoW Riseup / VPN Gate exits use the unmodified OpenVPN 2 executable and
-library from [OpenVPN for Android 0.7.69](https://github.com/schwabe/ics-openvpn/releases/tag/v0.7.69).
-The [corresponding source and build configuration](https://github.com/schwabe/ics-openvpn/tree/v0.7.69)
-include OpenVPN and its linked dependencies. The release archive digest is pinned
-in `scripts/prepare-vpngate.py`. Upstream license texts accompany the app in
-`assets/licenses/openvpn-android.html`.
+- Version: `v1.0.4`
+- Purpose: AmneziaWG personal-config engine (`libamneziawg.so`, built in CI
+  from `third_party/awg-jni`; WireGuard device with Amnezia obfuscation)
+- License: MIT
+- Bundled license: `third_party/amneziawg-go-LICENSE.txt`
+- Upstream: https://github.com/amnezia-vpn/amneziawg-go
+
+## OpenVPN3 (tim06 Android library)
+
+- Version: `io.github.tim06:openvpn:1.1.3`, `io.github.tim06:basevpnprotocols:1.1.1`
+- Purpose: OpenVPN personal-config engine (`libovpn3.so`, OpenVPN 3 client
+  core driven by YosraVpn's own VpnService)
+- License: Apache License 2.0 (library); OpenVPN 3 core is AGPL-3.0
+- Upstream: https://github.com/tim06/openvpn3-android,
+  https://github.com/OpenVPN/openvpn3
 
 ## lyrebird
 

@@ -47,7 +47,7 @@ android {
         buildConfigField("boolean", "GPS_MOCK_TEST", "false")
         // Build run embedded for in-app update detection: the release tag stays
         // v2.1.5, so updates are recognised by run number (asset …-runNNN-…).
-        buildConfigField("int", "BUILD_RUN", "135")
+        buildConfigField("int", "BUILD_RUN", "136")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -158,7 +158,7 @@ android {
             // (see THIRD_PARTY_NOTICES.md): it must ship byte-identical, so
             // AGP must not strip it either. Legacy packaging above also
             // extracts it as an executable file for the child process.
-            keepDebugSymbols += listOf("**/liblyrebird.so", "**/libconjure.so", "**/libaether.so")
+            keepDebugSymbols += listOf("**/liblyrebird.so", "**/libconjure.so", "**/libaether.so", "**/libamneziawg.so", "**/libovpn3.so")
             // Restored source-parts from pre-removal builds must never
             // reintroduce the removed Direct engine libraries, the old
             // in-house EoW core (libyosra, replaced by official Aether) or
@@ -354,6 +354,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
     implementation("com.google.zxing:core:3.5.3")
+    // OpenVPN3 personal-config engine (Apache-2.0); its bundled VpnService
+    // is removed in the manifest — YosraVpnService hosts the engine itself.
+    implementation("io.github.tim06:openvpn:1.1.3")
+    implementation("io.github.tim06:basevpnprotocols:1.1.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

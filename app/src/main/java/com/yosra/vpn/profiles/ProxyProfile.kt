@@ -7,6 +7,8 @@ enum class ProxyProtocol(val wireName: String) {
     VLESS("vless"),
     VMESS("vmess"),
     WIREGUARD("wireguard"),
+    AMNEZIAWG("amneziawg"),
+    OPENVPN("openvpn"),
 }
 
 
@@ -52,6 +54,12 @@ data class ProxyProfile(
     val wgMtu: Int = 1280,
     val wgAllowedIps: String = "",
     val wgKeepalive: Int = 25,
+    /** AmneziaWG obfuscation params as `jc=4,jmin=40,...` (AMNEZIAWG, or WIREGUARD with junk). */
+    val wgAmneziaParams: String = "",
+    /** OpenVPN personal config: full .ovpn text + credentials, on-device only. */
+    val ovpnConfig: String = "",
+    val ovpnUsername: String = "",
+    val ovpnPassword: String = "",
     val country: CountryMetadata = CountryMetadata.UNKNOWN,
     val rawUri: String = "",
     val isBuiltIn: Boolean = false,
@@ -219,13 +227,19 @@ data class RuntimeProxyIdentity(
     val wgMtu: Int = 1280,
     val wgAllowedIps: String = "",
     val wgKeepalive: Int = 25,
+    /** AmneziaWG obfuscation params as `jc=4,jmin=40,...` (AMNEZIAWG, or WIREGUARD with junk). */
+    val wgAmneziaParams: String = "",
+    /** OpenVPN personal config: full .ovpn text + credentials, on-device only. */
+    val ovpnConfig: String = "",
+    val ovpnUsername: String = "",
+    val ovpnPassword: String = "",
 ) {
     val usesTls: Boolean get() = security == "tls"
     val usesReality: Boolean get() = security == "reality"
     val usesEch: Boolean get() = usesTls && ech.isNotBlank()
 
     /** ECH and REALITY must dial the link's own address; clean-IP swaps break them. */
-    val pinnedToOwnAddress: Boolean get() = usesEch || usesReality || protocol == ProxyProtocol.WIREGUARD
+    val pinnedToOwnAddress: Boolean get() = usesEch || usesReality || protocol == ProxyProtocol.WIREGUARD || protocol == ProxyProtocol.AMNEZIAWG || protocol == ProxyProtocol.OPENVPN
 }
 
 data class ProfileLibrary(

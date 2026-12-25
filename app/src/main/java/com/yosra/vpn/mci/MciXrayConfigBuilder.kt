@@ -305,7 +305,7 @@ internal object MciXrayConfigBuilder {
                 },
                 packetEncoding = identity.packetEncoding,
             )
-            ProxyProtocol.WIREGUARD -> error("WireGuard handled above")
+            ProxyProtocol.WIREGUARD, ProxyProtocol.AMNEZIAWG, ProxyProtocol.OPENVPN -> error("Personal engine handled by PersonalConnectionCoordinator")
             ProxyProtocol.VMESS -> vnextSettings(
                 address = edge.address,
                 port = edge.port,
