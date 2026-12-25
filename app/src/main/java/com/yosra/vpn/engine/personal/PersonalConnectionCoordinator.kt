@@ -213,7 +213,26 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 server, proto, settings.protonUsername, settings.protonPassword,
             )
         }
-        return (listOf(first) + ranked).distinctBy { it.id }
+        val autoTcpFallback = if (
+            settings.protonProtocol == "auto" && first.network == "udp"
+        ) {
+            val server = servers.firstOrNull {
+                first.id == "proton:${it.hostname}:udp"
+            }
+            if (server != null && settings.protonUsername.isNotBlank()) {
+                listOf(
+                    ProtonOpenVpnCatalog.profile(
+                        server, "tcp",
+                        settings.protonUsername, settings.protonPassword,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+        return (listOf(first) + autoTcpFallback + ranked).distinctBy { it.id }
     }
 
     /** Download speed through the VPN network only; null = invalid. */
@@ -453,7 +472,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             delay(250)
         }
         throw IllegalStateException(
-            "OpenVPN connect timeout: ${profile.serverHost}:${profile.serverPort} did not answer",
+            "OpenVPN connect timeout at stage $ovpnState: " +
+                "${profile.serverHost}:${profile.serverPort}/${profile.network} did not answer",
         )
     }
 
@@ -559,6 +579,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         run {
             ovpnState = state
             AppLogRepository.info(LogSource.PERSONAL, "OpenVPN state=$state")
+            if (activeProfile?.id?.startsWith("proton:") == true) {
+                ProtonStepStore.note("Proton connecting · stage $state")
+            }
         }
     }
 
@@ -569,6 +592,6 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
 
     private companion object {
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
-        const val OPENVPN_TIMEOUT_MS = 60_000L
+        const val OPENVPN_TIMEOUT_MS = 30_000L
     }
 }

@@ -47,7 +47,7 @@ android {
         buildConfigField("boolean", "GPS_MOCK_TEST", "false")
         // Build run embedded for in-app update detection: the release tag stays
         // v2.1.5, so updates are recognised by run number (asset …-runNNN-…).
-        buildConfigField("int", "BUILD_RUN", "150")
+        buildConfigField("int", "BUILD_RUN", "151")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

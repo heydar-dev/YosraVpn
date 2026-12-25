@@ -463,7 +463,13 @@ fun MainScreen(
         } else {
             null
         } ?: ProfileEndpoint(settings.primaryAddress, settings.primaryPort)
-        homeCountry = countryRepository.resolve(nextProfile, endpoint).country
+        homeCountry = if (engineMode.isPersonal) {
+            // Personal/Proton country comes from the config itself;
+            // resolving via the Xray endpoint reported a wrong country.
+            nextProfile.country
+        } else {
+            countryRepository.resolve(nextProfile, endpoint).country
+        }
     }
 
     LaunchedEffect(drawerState.currentValue, selectedDestination, engineMode) {

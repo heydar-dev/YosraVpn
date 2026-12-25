@@ -159,18 +159,20 @@ object ProtonOpenVpnCatalog {
             appendLine("client")
             appendLine("dev tun")
             appendLine(if (tcp) "proto tcp" else "proto udp")
+            // Exactly the remotes of Heydar's uploaded Proton configs,
+            // canonical port first and no remote-random, so the engine
+            // starts on 443/1194 instead of a random filtered port.
             if (tcp) {
                 appendLine("remote ${server.ip} 443")
                 appendLine("remote ${server.ip} 8443")
                 appendLine("remote ${server.ip} 7770")
             } else {
-                appendLine("remote ${server.ip} 80")
-                appendLine("remote ${server.ip} 5060")
-                appendLine("remote ${server.ip} 51820")
                 appendLine("remote ${server.ip} 1194")
+                appendLine("remote ${server.ip} 51820")
+                appendLine("remote ${server.ip} 80")
                 appendLine("remote ${server.ip} 4569")
+                appendLine("remote ${server.ip} 5060")
             }
-            appendLine("remote-random")
             appendLine("resolv-retry infinite")
             appendLine("nobind")
             appendLine("cipher AES-256-GCM")
@@ -182,14 +184,14 @@ object ProtonOpenVpnCatalog {
             appendLine("reneg-sec 0")
             appendLine("remote-cert-tls server")
             appendLine("auth-user-pass")
-            appendLine("pull")
             appendLine("<ca>")
             appendLine(CA_CERT)
             appendLine("</ca>")
-            appendLine("key-direction 1")
-            appendLine("<tls-auth>")
+            // Proton configs use tls-crypt, not tls-auth: with tls-auth
+            // the server silently ignores the handshake (60s timeout).
+            appendLine("<tls-crypt>")
             appendLine(TLS_AUTH_KEY)
-            appendLine("</tls-auth>")
+            appendLine("</tls-crypt>")
         }
         return OpenVpnConfParser.parse(
             config,
@@ -198,7 +200,7 @@ object ProtonOpenVpnCatalog {
                 if (server.free) " · Free" else " · Plus",
             username = username,
             password = password,
-        )
+        ).copy(country = CountryMetadata.resolve(server.countryCode, server.country))
     }
 
     private const val CA_CERT = """-----BEGIN CERTIFICATE-----
