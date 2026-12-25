@@ -210,7 +210,7 @@ jobs:
           ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --stacktrace 2>&1 | tee unit-tests.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            grep -E "FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" unit-tests.log | tail -n 30 | while IFS= read -r line; do echo "::error::Unit tests: $line"; done
+            grep -E "^e: |FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" unit-tests.log | tail -n 30 | while IFS= read -r line; do echo "::error::Unit tests: $line"; done
             tail -n 20 unit-tests.log | while IFS= read -r line; do echo "::error::Unit tests tail: $line"; done
             df -h .; free -m || true
             exit "$status"
@@ -223,7 +223,7 @@ jobs:
           ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace 2>&1 | tee assemble-debug.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            grep -E "FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" assemble-debug.log | tail -n 30 | while IFS= read -r line; do echo "::error::Build debug APK: $line"; done
+            grep -E "^e: |FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" assemble-debug.log | tail -n 30 | while IFS= read -r line; do echo "::error::Build debug APK: $line"; done
             tail -n 20 assemble-debug.log | while IFS= read -r line; do echo "::error::Build debug APK tail: $line"; done
             df -h .; free -m || true
             exit "$status"
@@ -236,7 +236,7 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --stacktrace 2>&1 | tee assemble-release.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            grep -E "FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" assemble-release.log | tail -n 30 | while IFS= read -r line; do echo "::error::Build release APK: $line"; done
+            grep -E "^e: |FAILED|error:|Error|OutOfMemory|No space|Killed|daemon" assemble-release.log | tail -n 30 | while IFS= read -r line; do echo "::error::Build release APK: $line"; done
             tail -n 20 assemble-release.log | while IFS= read -r line; do echo "::error::Build release APK tail: $line"; done
             df -h .; free -m || true
             exit "$status"
