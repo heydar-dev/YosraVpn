@@ -164,8 +164,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     when {
         mode.isPow -> add(DrawerItem(DrawerDestination.POW_SETTINGS, "EoW settings", Icons.Outlined.Tune))
         mode.isTor -> add(DrawerItem(DrawerDestination.TOR_SETTINGS, "Tor settings", Icons.Outlined.Tune))
-        mode.isOpenVpn -> add(DrawerItem(DrawerDestination.OPENVPN_SETTINGS, "OpenVPN settings", Icons.Outlined.Tune))
-        mode.isWireGuard -> add(DrawerItem(DrawerDestination.WIREGUARD_SETTINGS, "WireGuard settings", Icons.Outlined.Tune))
+        mode.isOpenVpn -> add(DrawerItem(DrawerDestination.OPENVPN_SETTINGS, "Proton settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -505,7 +504,7 @@ private fun DrawerNavItem(
                         DrawerDestination.ADVANCED_SETTINGS -> "تنظیمات Xray"
                         DrawerDestination.POW_SETTINGS -> "تنظیمات EoW"
                         DrawerDestination.TOR_SETTINGS -> "تنظیمات Tor"
-                        DrawerDestination.OPENVPN_SETTINGS -> "تنظیمات OpenVPN"
+                        DrawerDestination.OPENVPN_SETTINGS -> "تنظیمات Proton"
                         DrawerDestination.WIREGUARD_SETTINGS -> "تنظیمات WireGuard"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                     },

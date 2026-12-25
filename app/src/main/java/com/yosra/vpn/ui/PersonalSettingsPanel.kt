@@ -70,7 +70,7 @@ private fun PersonalSettingsScreen(
             PowCompactHeader(
                 accent = accent,
                 onBack = onBack,
-                title = if (openVpn) "OpenVPN" else "WireGuard",
+                title = if (openVpn) "Proton" else "WireGuard",
                 subtitle = homeText("Personal config settings", "تنظیمات کانفیگ شخصی"),
                 icon = if (openVpn) Icons.Outlined.Lock else Icons.Outlined.Shield,
             )
@@ -183,6 +183,7 @@ private fun PersonalSettingsPanel(kind: PersonalKind, onManageConfigs: () -> Uni
 
     PowDirectional {
         Column(verticalArrangement = Arrangement.spacedBy(PowGap)) {
+            if (!openVpn) {
             PersonalSection(
                 title = if (openVpn) {
                     homeText("OpenVPN configs", "کانفیگ‌های OpenVPN")
@@ -270,6 +271,7 @@ private fun PersonalSettingsPanel(kind: PersonalKind, onManageConfigs: () -> Uni
                 }
             }
 
+            }
             if (openVpn) {
                 val protonServers = remember { ProtonOpenVpnCatalog.servers(context) }
                 val shown = protonServers.filter { server ->

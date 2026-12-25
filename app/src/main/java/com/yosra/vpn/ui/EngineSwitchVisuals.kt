@@ -115,7 +115,7 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
 internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.XRAY_CF -> homeText("Cloudflare SNI engine", "موتور کلودفلر")
     EngineMode.TOR_WEBTUNNEL -> homeText("Tor engine", "موتور تور")
-    EngineMode.OPENVPN -> homeText("OpenVPN engine", "موتور OpenVPN")
+    EngineMode.OPENVPN -> homeText("Proton engine", "موتور Proton")
     EngineMode.WIREGUARD -> homeText("WireGuard engine", "موتور WireGuard")
     EngineMode.Yosra_POW -> if (isAvailableOn(Build.VERSION.SDK_INT)) {
         homeText("EoW engine", "موتور خروجی روی وارپ (EoW)")
@@ -139,7 +139,7 @@ private fun EngineMode.shortName(): String = when (this) {
     EngineMode.XRAY_CF -> "Xray"
     EngineMode.TOR_WEBTUNNEL -> "Tor"
     EngineMode.Yosra_POW -> "EoW"
-    EngineMode.OPENVPN -> "OpenVPN"
+    EngineMode.OPENVPN -> "Proton"
     EngineMode.WIREGUARD -> "WG"
 }
 
@@ -157,7 +157,7 @@ internal fun EngineSwitchRail(
     modifier: Modifier = Modifier,
 ) {
     val active = pending ?: selected
-    val visibleModes = EngineMode.entries
+    val visibleModes = EngineMode.entries.filter { it != EngineMode.WIREGUARD }
     // EoW needs Android 10+ (official Aether core): below that its rail
     // item is greyed out and tapping it explains why, instead of
     // selecting an engine that can never connect. Xray/Tor stay normal.

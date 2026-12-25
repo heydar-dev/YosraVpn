@@ -33,8 +33,8 @@ enum class EngineMode(val id: String) {
         XRAY_CF -> TOR_WEBTUNNEL
         TOR_WEBTUNNEL -> Yosra_POW
         Yosra_POW -> OPENVPN
-        OPENVPN -> WIREGUARD
-        WIREGUARD -> XRAY_CF
+        OPENVPN -> XRAY_CF
+        WIREGUARD -> OPENVPN
     }
 
     fun toggled(): EngineMode = next()
@@ -49,6 +49,8 @@ enum class EngineMode(val id: String) {
             if (key.equals("yosra_direct", ignoreCase = true) ||
                 key.equals("act_hitch", ignoreCase = true)
             ) return Yosra_POW
+            // WireGuard/OpenVPN tabs removed: whole section is Proton now.
+            if (key.equals("wireguard", ignoreCase = true)) return OPENVPN
             return entries.firstOrNull { it.id.equals(key, ignoreCase = true) } ?: XRAY_CF
         }
     }

@@ -409,7 +409,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
             text = when {
                 engineMode.isTor -> "TOR BRIDGE"
                 engineMode.isPow -> "EoW ENGINE"
-                engineMode.isOpenVpn -> "OPENVPN"
+                engineMode.isOpenVpn -> "PROTON"
                 engineMode.isWireGuard -> "WIREGUARD"
                 else -> "SECURE TUNNEL"
             },
