@@ -15,6 +15,9 @@ data class PersonalEngineSettings(
     val junkCount: Int = 4,
     val junkMinSize: Int = 40,
     val junkMaxSize: Int = 70,
+    /** User's own Proton OpenVPN credentials; on-device only, never logged. */
+    val protonUsername: String = "",
+    val protonPassword: String = "",
 ) {
     fun validated(): PersonalEngineSettings = copy(
         junkCount = junkCount.coerceIn(1, 128),
@@ -43,6 +46,8 @@ class PersonalEngineStore(context: Context) {
         junkCount = prefs.getInt(KEY_JC, 4),
         junkMinSize = prefs.getInt(KEY_JMIN, 40),
         junkMaxSize = prefs.getInt(KEY_JMAX, 70),
+        protonUsername = prefs.getString(KEY_PROTON_USER, "").orEmpty(),
+        protonPassword = prefs.getString(KEY_PROTON_PASS, "").orEmpty(),
     ).validated()
 
     fun save(settings: PersonalEngineSettings) {
@@ -52,6 +57,8 @@ class PersonalEngineStore(context: Context) {
             .putInt(KEY_JC, v.junkCount)
             .putInt(KEY_JMIN, v.junkMinSize)
             .putInt(KEY_JMAX, v.junkMaxSize)
+            .putString(KEY_PROTON_USER, v.protonUsername.trim())
+            .putString(KEY_PROTON_PASS, v.protonPassword)
             .apply()
     }
 
@@ -61,5 +68,7 @@ class PersonalEngineStore(context: Context) {
         const val KEY_JC = "amnezia_jc"
         const val KEY_JMIN = "amnezia_jmin"
         const val KEY_JMAX = "amnezia_jmax"
+        const val KEY_PROTON_USER = "proton_ovpn_username"
+        const val KEY_PROTON_PASS = "proton_ovpn_password"
     }
 }

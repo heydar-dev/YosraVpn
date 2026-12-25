@@ -4,6 +4,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.yosra.vpn.engine.personal.PersonalEngineStore
 import com.yosra.vpn.profiles.OpenVpnConfParser
 import com.yosra.vpn.profiles.ProfileStore
+import com.yosra.vpn.profiles.ProtonOpenVpnCatalog
 import com.yosra.vpn.ui.theme.YosraColors
 
 /** Which personal-config engine a settings screen / config list belongs to. */
@@ -91,6 +96,11 @@ private fun PersonalSettingsPanel(kind: PersonalKind, onManageConfigs: () -> Uni
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var libraryTick by remember { mutableStateOf(0) }
+    var protonUser by remember { mutableStateOf(personalSettings.protonUsername) }
+    var protonPass by remember { mutableStateOf(personalSettings.protonPassword) }
+    var protonSearch by remember { mutableStateOf("") }
+    var protonTcp by remember { mutableStateOf(false) }
+    var protonFreeOnly by remember { mutableStateOf(true) }
     val selected = remember(libraryTick) { profileStore.selectedPersonalProfile(openVpn) }
     val count = remember(libraryTick) {
         profileStore.snapshot().customProfiles.count {
@@ -257,6 +267,145 @@ private fun PersonalSettingsPanel(kind: PersonalKind, onManageConfigs: () -> Uni
                         ) { pasteText = ""; pasteVisible = true }
                     }
                     result?.let { PowHint(it) }
+                }
+            }
+
+            if (openVpn) {
+                val protonServers = remember { ProtonOpenVpnCatalog.servers(context) }
+                val shown = protonServers.filter { server ->
+                    (!protonFreeOnly || server.free) &&
+                        (protonSearch.isBlank() ||
+                            server.country.contains(protonSearch, true) ||
+                            server.city.contains(protonSearch, true) ||
+                            server.name.contains(protonSearch, true))
+                }
+                PersonalSection(
+                    title = homeText("Proton servers", "سرورهای Proton"),
+                    summary = homeText(
+                        "${protonServers.size} bundled · ${protonServers.count { it.free }} free · own account needed",
+                        "${protonServers.size} سرور داخل اپ · ${protonServers.count { it.free }} رایگان · حساب خودت لازم است",
+                    ),
+                    accent = accent,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PowHint(
+                            homeText(
+                                "All Proton OpenVPN servers are bundled; no credentials are. " +
+                                    "Enter your own Proton OpenVPN username/password once " +
+                                    "(account downloads page, not your login password), pick a " +
+                                    "server, then connect from the OpenVPN tab. Free servers work " +
+                                    "with a free account; Plus servers need Plus.",
+                                "همهٔ سرورهای OpenVPN پروتون داخل اپ هستن؛ هیچ رمزی داخل اپ نیست. " +
+                                    "نام کاربری و رمز OpenVPN حساب خودت رو یک بار وارد کن " +
+                                    "(از صفحهٔ دانلود حساب، نه رمز ورود)، سرور رو انتخاب کن و از تب " +
+                                    "OpenVPN وصل شو. سرورهای رایگان با حساب رایگان کار می‌کنن؛ " +
+                                    "سرورهای Plus حساب Plus می‌خوان.",
+                            ),
+                        )
+                        OutlinedTextField(
+                            value = protonUser,
+                            onValueChange = { protonUser = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(homeText("Proton OpenVPN username", "نام کاربری OpenVPN پروتون")) },
+                        )
+                        OutlinedTextField(
+                            value = protonPass,
+                            onValueChange = { protonPass = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(homeText("Proton OpenVPN password", "رمز OpenVPN پروتون")) },
+                            visualTransformation = PasswordVisualTransformation(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PowButton(
+                                text = homeText("Save account", "ذخیرهٔ حساب"),
+                                enabled = protonUser.isNotBlank() && protonPass.isNotBlank(),
+                                accent = accent, filled = true,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                personalSettings = personalSettings.copy(
+                                    protonUsername = protonUser.trim(),
+                                    protonPassword = protonPass,
+                                )
+                                personalStore.save(personalSettings)
+                                result = homeTextFor(
+                                    persian, "Proton account saved on this phone",
+                                    "حساب پروتون روی همین گوشی ذخیره شد",
+                                )
+                            }
+                            PowButton(
+                                text = if (protonTcp) "TCP" else "UDP",
+                                enabled = true, accent = accent, filled = false,
+                                modifier = Modifier.weight(1f),
+                            ) { protonTcp = !protonTcp }
+                            PowButton(
+                                text = if (protonFreeOnly) {
+                                    homeText("Free only", "فقط رایگان")
+                                } else {
+                                    homeText("All servers", "همهٔ سرورها")
+                                },
+                                enabled = true, accent = accent, filled = false,
+                                modifier = Modifier.weight(1f),
+                            ) { protonFreeOnly = !protonFreeOnly }
+                        }
+                        OutlinedTextField(
+                            value = protonSearch,
+                            onValueChange = { protonSearch = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(homeText("Search country / city / server", "جستجوی کشور / شهر / سرور")) },
+                        )
+                        LazyColumn(modifier = Modifier.fillMaxWidth().height(320.dp)) {
+                            items(shown, key = { it.hostname + it.name }) { server ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable {
+                                            if (protonUser.isBlank() || protonPass.isBlank()) {
+                                                result = homeTextFor(
+                                                    persian,
+                                                    "Enter your Proton OpenVPN username/password first",
+                                                    "اول نام کاربری و رمز OpenVPN پروتون رو وارد کن",
+                                                )
+                                            } else {
+                                                personalSettings = personalSettings.copy(
+                                                    protonUsername = protonUser.trim(),
+                                                    protonPassword = protonPass,
+                                                )
+                                                personalStore.save(personalSettings)
+                                                val profile = ProtonOpenVpnCatalog.profile(
+                                                    server,
+                                                    if (protonTcp) "tcp" else "udp",
+                                                    protonUser.trim(), protonPass,
+                                                )
+                                                profileStore.importProfiles(listOf(profile))
+                                                profileStore.selectPersonal(profile.id)
+                                                libraryTick++
+                                                result = homeTextFor(
+                                                    persian,
+                                                    "Selected: ${profile.name} — connect from OpenVPN tab",
+                                                    "انتخاب شد: ${profile.name} — از تب OpenVPN وصل شو",
+                                                )
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        "${server.country} · ${server.city} · ${server.name}" +
+                                            if (server.free) " · Free" else " · Plus",
+                                        color = YosraColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

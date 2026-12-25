@@ -1,0 +1,1169 @@
+# Proton OpenVPN catalog from public gluetun-servers data (MIT), no credentials
+# country|city|name|hostname|ip|tcp|udp|free
+Canada|Montreal|CA-FREE#25|node-ca-71.protonvpn.net|195.242.214.66|1|1|1
+Canada|Montreal|CA-FREE#26|node-ca-72.protonvpn.net|195.242.214.82|1|1|1
+Canada|Montreal|CA-FREE#27|node-ca-73.protonvpn.net|195.242.214.98|1|1|1
+Canada|Montreal|CA-FREE#28|node-ca-74.protonvpn.net|195.242.214.114|1|1|1
+Canada|Montreal|CA-FREE#29|node-ca-75.protonvpn.net|195.242.214.130|1|1|1
+Canada|Toronto|CA-FREE#5|node-ca-25.protonvpn.net|149.88.97.122|1|1|1
+Canada|Toronto|CA-FREE#6|node-ca-26.protonvpn.net|149.88.97.110|1|1|1
+Canada|Toronto|CA-FREE#9|node-ca-31.protonvpn.net|149.22.82.1|1|1|1
+Canada|Vancouver|CA-FREE#12|node-ca-34.protonvpn.net|79.127.254.92|1|1|1
+Japan|Tokyo|JP-FREE#16|node-jp-31.protonvpn.net|45.87.213.226|1|1|1
+Japan|Tokyo|JP-FREE#17|node-jp-32.protonvpn.net|193.148.16.2|1|1|1
+Japan|Tokyo|JP-FREE#20|node-jp-35.protonvpn.net|212.102.51.1|1|1|1
+Japan|Tokyo|JP-FREE#21|node-jp-36.protonvpn.net|37.19.205.198|1|1|1
+Japan|Tokyo|JP-FREE#22|node-jp-37.protonvpn.net|212.102.51.82|1|1|1
+Japan|Tokyo|JP-FREE#23|node-jp-38.protonvpn.net|212.102.51.55|1|1|1
+Japan|Tokyo|JP-FREE#24|node-jp-39.protonvpn.net|212.102.51.28|1|1|1
+Japan|Tokyo|JP-FREE#25|node-jp-34.protonvpn.net|91.207.174.2|1|1|1
+Japan|Tokyo|JP-FREE#34|node-jp-59.protonvpn.net|149.88.103.162|1|1|1
+Mexico|Mexico City|MX-FREE#17|node-mx-25.protonvpn.net|84.20.27.58|1|1|1
+Mexico|Mexico City|MX-FREE#3|node-mx-07.protonvpn.net|149.102.224.33|1|1|1
+Mexico|Mexico City|MX-FREE#7|node-mx-11.protonvpn.net|149.88.17.182|1|1|1
+Netherlands|Amsterdam|NL-FREE#102|node-nl-138.protonvpn.net|212.8.243.7|1|1|1
+Netherlands|Amsterdam|NL-FREE#103|node-nl-139.protonvpn.net|212.8.253.154|1|1|1
+Netherlands|Amsterdam|NL-FREE#104|node-nl-140.protonvpn.net|212.8.253.137|1|1|1
+Netherlands|Amsterdam|NL-FREE#105|node-nl-141.protonvpn.net|185.182.193.5|1|1|1
+Netherlands|Amsterdam|NL-FREE#106|node-nl-142.protonvpn.net|185.182.193.107|1|1|1
+Netherlands|Amsterdam|NL-FREE#111|node-nl-147.protonvpn.net|138.199.7.181|1|1|1
+Netherlands|Amsterdam|NL-FREE#112|node-nl-148.protonvpn.net|149.34.244.129|1|1|1
+Netherlands|Amsterdam|NL-FREE#114|node-nl-150.protonvpn.net|149.34.244.139|1|1|1
+Netherlands|Amsterdam|NL-FREE#116|node-nl-152.protonvpn.net|149.34.244.149|1|1|1
+Netherlands|Amsterdam|NL-FREE#117|node-nl-153.protonvpn.net|149.34.244.154|1|1|1
+Netherlands|Amsterdam|NL-FREE#118|node-nl-154.protonvpn.net|149.34.244.159|1|1|1
+Netherlands|Amsterdam|NL-FREE#119|node-nl-155.protonvpn.net|149.34.244.164|1|1|1
+Netherlands|Amsterdam|NL-FREE#120|node-nl-156.protonvpn.net|149.34.244.169|1|1|1
+Netherlands|Amsterdam|NL-FREE#121|node-nl-157.protonvpn.net|149.34.244.174|1|1|1
+Netherlands|Amsterdam|NL-FREE#122|node-nl-158.protonvpn.net|149.34.244.179|1|1|1
+Netherlands|Amsterdam|NL-FREE#123|node-nl-159.protonvpn.net|185.107.56.28|1|1|1
+Netherlands|Amsterdam|NL-FREE#124|node-nl-160.protonvpn.net|185.107.56.44|1|1|1
+Netherlands|Amsterdam|NL-FREE#125|node-nl-161.protonvpn.net|185.107.56.49|1|1|1
+Netherlands|Amsterdam|NL-FREE#126|node-nl-162.protonvpn.net|185.107.56.69|1|1|1
+Netherlands|Amsterdam|NL-FREE#127|node-nl-163.protonvpn.net|185.107.56.75|1|1|1
+Netherlands|Amsterdam|NL-FREE#128|node-nl-164.protonvpn.net|185.107.56.235|1|1|1
+Netherlands|Amsterdam|NL-FREE#129|node-nl-169.protonvpn.net|89.38.99.72|1|1|1
+Netherlands|Amsterdam|NL-FREE#130|node-nl-170.protonvpn.net|185.107.56.133|1|1|1
+Netherlands|Amsterdam|NL-FREE#131|node-nl-171.protonvpn.net|185.107.56.138|1|1|1
+Netherlands|Amsterdam|NL-FREE#132|node-nl-172.protonvpn.net|185.107.56.123|1|1|1
+Netherlands|Amsterdam|NL-FREE#198|node-nl-224.protonvpn.net|185.165.241.179|1|1|1
+Netherlands|Amsterdam|NL-FREE#212|node-nl-238.protonvpn.net|185.132.178.52|1|1|1
+Netherlands|Amsterdam|NL-FREE#213|node-nl-239.protonvpn.net|185.184.192.216|1|1|1
+Netherlands|Amsterdam|NL-FREE#214|node-nl-240.protonvpn.net|185.132.178.104|1|1|1
+Netherlands|Amsterdam|NL-FREE#222|node-nl-248.protonvpn.net|185.165.243.20|1|1|1
+Netherlands|Amsterdam|NL-FREE#223|node-nl-249.protonvpn.net|185.132.133.79|1|1|1
+Netherlands|Amsterdam|NL-FREE#224|node-nl-250.protonvpn.net|190.2.154.217|1|1|1
+Netherlands|Amsterdam|NL-FREE#225|node-nl-251.protonvpn.net|185.132.134.35|1|1|1
+Netherlands|Amsterdam|NL-FREE#226|node-nl-252.protonvpn.net|190.2.152.224|1|1|1
+Netherlands|Amsterdam|NL-FREE#236|node-nl-262.protonvpn.net|185.100.234.7|1|1|1
+Netherlands|Amsterdam|NL-FREE#242|node-nl-268.protonvpn.net|190.2.151.161|1|1|1
+Netherlands|Amsterdam|NL-FREE#246|node-nl-272.protonvpn.net|212.8.243.27|1|1|1
+Netherlands|Amsterdam|NL-FREE#247|node-nl-273.protonvpn.net|185.185.50.27|1|1|1
+Netherlands|Amsterdam|NL-FREE#254|node-nl-280.protonvpn.net|185.100.235.117|1|1|1
+Netherlands|Amsterdam|NL-FREE#285|node-nl-232.protonvpn.net|89.105.214.201|1|1|1
+Netherlands|Amsterdam|NL-FREE#79|node-nl-108.protonvpn.net|185.177.124.84|1|1|1
+Norway|Oslo|NO-FREE#10|node-no-17.protonvpn.net|95.173.205.161|1|1|1
+Norway|Oslo|NO-FREE#5|node-no-12.protonvpn.net|95.173.205.167|1|1|1
+Norway|Oslo|NO-FREE#6|node-no-13.protonvpn.net|95.173.205.165|1|1|1
+Poland|Warsaw|PL-FREE#13|node-pl-12.protonvpn.net|149.102.244.112|1|1|1
+Romania|Bucharest|RO-FREE#23|node-ro-12.protonvpn.net|146.70.246.98|1|1|1
+Romania|Bucharest|RO-FREE#24|node-ro-13.protonvpn.net|146.70.246.114|1|1|1
+Romania|Bucharest|RO-FREE#25|node-ro-14.protonvpn.net|185.45.15.34|1|1|1
+Romania|Bucharest|RO-FREE#26|node-ro-15.protonvpn.net|185.252.220.146|1|1|1
+Singapore|Singapore|SG-FREE#14|node-sg-38.protonvpn.net|103.216.221.68|1|1|1
+Singapore|Singapore|SG-FREE#18|node-sg-42.protonvpn.net|103.216.221.72|1|1|1
+Singapore|Singapore|SG-FREE#24|node-sg-48.protonvpn.net|134.82.69.4|1|1|1
+Singapore|Singapore|SG-FREE#28|node-sg-52.protonvpn.net|134.82.69.8|1|1|1
+Singapore|Singapore|SG-FREE#33|node-sg-57.protonvpn.net|134.82.69.13|1|1|1
+Singapore|Singapore|SG-FREE#3|node-sg-19.protonvpn.net|149.50.211.139|1|1|1
+Singapore|Singapore|SG-FREE#6|node-sg-22.protonvpn.net|149.50.211.134|1|1|1
+Singapore|Singapore|SG-FREE#8|node-sg-24.protonvpn.net|149.88.23.112|1|1|1
+Switzerland|Zurich|CH-FREE#3|node-ch-11.protonvpn.net|138.199.6.178|1|1|1
+Switzerland|Zurich|CH-FREE#7|node-ch-21.protonvpn.net|149.88.27.234|1|1|1
+United States|Chicago|US-FREE#46|node-us-156.protonvpn.net|89.187.180.55|1|1|1
+United States|Houston|US-FREE#44|node-us-153.protonvpn.net|37.19.221.196|1|1|1
+United States|Houston|US-FREE#45|node-us-154.protonvpn.net|37.19.221.199|1|1|1
+United States|Houston|US-FREE#47|node-us-155.protonvpn.net|37.19.221.198|1|1|1
+United States|Los Angeles|US-FREE#112|node-us-454.protonvpn.net|149.34.251.138|1|1|1
+United States|Los Angeles|US-FREE#126|node-us-503.protonvpn.net|194.180.33.4|1|1|1
+United States|Los Angeles|US-FREE#127|node-us-504.protonvpn.net|194.180.33.7|1|1|1
+United States|Los Angeles|US-FREE#130|node-us-507.protonvpn.net|194.180.33.20|1|1|1
+United States|Los Angeles|US-FREE#131|node-us-508.protonvpn.net|194.180.33.6|1|1|1
+United States|Los Angeles|US-FREE#54|node-us-175.protonvpn.net|185.236.200.242|1|1|1
+United States|Los Angeles|US-FREE#66|node-us-354.protonvpn.net|149.88.30.88|1|1|1
+United States|Los Angeles|US-FREE#92|node-us-290.protonvpn.net|149.22.80.119|1|1|1
+United States|Los Angeles|US-FREE#93|node-us-291.protonvpn.net|149.22.80.109|1|1|1
+United States|Los Angeles|US-FREE#94|node-us-292.protonvpn.net|149.22.80.114|1|1|1
+United States|Miami|US-FREE#115|node-us-462.protonvpn.net|84.20.27.33|1|1|1
+United States|Miami|US-FREE#87|node-us-335.protonvpn.net|149.102.224.53|1|1|1
+United States|Miami|US-FREE#88|node-us-337.protonvpn.net|138.199.50.139|1|1|1
+United States|Miami|US-FREE#89|node-us-338.protonvpn.net|138.199.50.129|1|1|1
+United States|New York|US-FREE#121|node-us-477.protonvpn.net|195.86.56.193|1|1|1
+United States|New York|US-FREE#134|node-us-511.protonvpn.net|194.180.34.4|1|1|1
+United States|New York|US-FREE#138|node-us-515.protonvpn.net|194.180.34.9|1|1|1
+United States|New York|US-FREE#142|node-us-519.protonvpn.net|194.180.34.13|1|1|1
+United States|New York|US-FREE#154|node-us-162.protonvpn.net|138.199.52.193|1|1|1
+United States|New York|US-FREE#55|node-us-191.protonvpn.net|146.70.202.114|1|1|1
+United States|San Jose|US-FREE#77|node-us-285.protonvpn.net|149.22.84.144|1|1|1
+United States|San Jose|US-FREE#78|node-us-286.protonvpn.net|149.22.84.134|1|1|1
+United States|San Jose|US-FREE#79|node-us-287.protonvpn.net|149.22.84.139|1|1|1
+United States|San Jose|US-FREE#90|node-us-288.protonvpn.net|149.22.84.154|1|1|1
+United States|San Jose|US-FREE#91|node-us-289.protonvpn.net|149.22.84.155|1|1|1
+United States|Seattle|US-FREE#33|node-us-279.protonvpn.net|149.102.254.90|1|1|1
+United States|Seattle|US-FREE#34|node-us-280.protonvpn.net|149.102.254.89|1|1|1
+United States|Seattle|US-FREE#35|node-us-281.protonvpn.net|149.102.254.91|1|1|1
+United States|Secaucus|US-FREE#70|node-us-414.protonvpn.net|151.243.141.159|1|1|1
+United States|Secaucus|US-FREE#75|node-us-418.protonvpn.net|151.243.141.163|1|1|1
+United States|Secaucus|US-FREE#83|node-us-420.protonvpn.net|151.243.141.165|1|1|1
+United States|Washington|US-FREE#147|node-us-533.protonvpn.net|170.23.224.1|1|1|1
+Afghanistan|Kabul|AF#1|af-02.protonvpn.net|79.135.105.1|1|1|0
+Afghanistan|Kabul|AF#4|af-03.protonvpn.net|74.118.126.2|1|1|0
+Albania|Tirana|AL#25|al-02.protonvpn.net|79.135.105.4|1|1|0
+Albania|Tirana|AL#33|al-03.protonvpn.net|74.118.126.4|1|1|0
+Albania|Tirana|AL#37|node-al-01.protonvpn.net|31.171.153.98|1|1|0
+Albania|Tirana|AL#48|node-al-02.protonvpn.net|31.171.155.194|1|1|0
+Algeria|Algiers|DZ#10|dz-01.protonvpn.net|45.83.137.1|1|1|0
+Algeria|Algiers|DZ#1|dz-02.protonvpn.net|79.135.105.44|1|1|0
+Algeria|Algiers|DZ#29|dz-03.protonvpn.net|74.118.126.48|1|1|0
+Andorra|Andorra la Vella|AD#1|node-ad-01.protonvpn.net|135.136.16.2|1|1|0
+Andorra|Andorra la Vella|AD#31|ad-01.protonvpn.net|134.82.75.160|1|1|0
+Angola|Luanda|AO#1|ao-02.protonvpn.net|79.135.105.12|1|1|0
+Angola|Luanda|AO#5|ao-03.protonvpn.net|74.118.126.8|1|1|0
+Argentina|Buenos Aires|AR#100|node-ar-07.protonvpn.net|84.233.234.193|1|1|0
+Argentina|Buenos Aires|AR#1|node-ar-05.protonvpn.net|103.106.58.155|1|1|0
+Argentina|Buenos Aires|AR#25|node-ar-04.protonvpn.net|149.102.224.161|1|1|0
+Argentina|Buenos Aires|AR#53|node-ar-06.protonvpn.net|84.233.234.113|1|1|0
+Argentina|Buenos Aires|CH-AR#2|node-ar-04.protonvpn.net|62.169.136.105|1|1|0
+Armenia|Yerevan|AM#1|node-am-01.protonvpn.net|89.249.72.2|1|1|0
+Armenia|Yerevan|AM#29|am-01.protonvpn.net|134.82.75.32|1|1|0
+Australia|Adelaide|AU#109|node-au-17.protonvpn.net|103.214.20.210|1|1|0
+Australia|Adelaide|AU#187|node-au-15.protonvpn.net|103.214.20.98|1|1|0
+Australia|Adelaide|AU#315|node-au-27.protonvpn.net|103.25.57.50|1|1|0
+Australia|Adelaide|AU#327|node-au-28.protonvpn.net|103.25.57.130|1|1|0
+Australia|Brisbane|AU#166|node-au-18.protonvpn.net|144.48.39.226|1|1|0
+Australia|Brisbane|AU#213|node-au-19.protonvpn.net|103.216.220.98|1|1|0
+Australia|Brisbane|AU#339|node-au-29.protonvpn.net|103.216.220.178|1|1|0
+Australia|Brisbane|AU#351|node-au-30.protonvpn.net|103.216.220.162|1|1|0
+Australia|Brisbane|SE-AU#6|node-au-29.protonvpn.net|185.159.156.184|1|1|0
+Australia|Melbourne|AU#145|node-au-16.protonvpn.net|103.108.229.18|1|1|0
+Australia|Melbourne|AU#291|node-au-25.protonvpn.net|144.48.38.178|1|1|0
+Australia|Melbourne|AU#303|node-au-26.protonvpn.net|144.48.38.98|1|1|0
+Australia|Melbourne|AU#363|node-au-32.protonvpn.net|79.127.155.65|1|1|0
+Australia|Perth|AU#133|node-au-20.protonvpn.net|103.108.231.162|1|1|0
+Australia|Perth|AU#230|node-au-13.protonvpn.net|103.108.231.18|1|1|0
+Australia|Perth|AU#267|node-au-23.protonvpn.net|103.108.231.242|1|1|0
+Australia|Perth|AU#279|node-au-24.protonvpn.net|103.108.231.226|1|1|0
+Australia|Perth|IS-AU#2|node-au-13.protonvpn.net|185.159.158.205|1|1|0
+Australia|Sydney|AU#200|node-au-14.protonvpn.net|180.149.229.130|1|1|0
+Australia|Sydney|AU#243|node-au-21.protonvpn.net|180.149.228.66|1|1|0
+Australia|Sydney|AU#255|node-au-22.protonvpn.net|180.149.228.82|1|1|0
+Australia|Sydney|AU#390|node-au-33.protonvpn.net|37.120.234.194|1|1|0
+Australia|Sydney|CH-AU#2|node-au-15.protonvpn.net|62.169.136.211|1|1|0
+Australia|Sydney|CH-AU#2|node-au-16.protonvpn.net|62.169.136.212|1|1|0
+Australia|Sydney|CH-AU#2|node-au-17.protonvpn.net|62.169.136.252|1|1|0
+Australia|Sydney|CH-AU#2|node-au-19.protonvpn.net|62.169.136.253|1|1|0
+Australia|Sydney|CH-AU#2|node-au-20.protonvpn.net|79.135.104.60|1|1|0
+Austria|Vienna|AT#100|node-at-08.protonvpn.net|154.47.19.213|1|1|0
+Austria|Vienna|AT#113|node-at-09.protonvpn.net|154.47.19.212|1|1|0
+Austria|Vienna|AT#137|node-at-10.protonvpn.net|87.249.133.246|1|1|0
+Austria|Vienna|AT#167|node-at-11.protonvpn.net|87.249.133.248|1|1|0
+Austria|Vienna|AT#197|node-at-12.protonvpn.net|87.249.133.247|1|1|0
+Austria|Vienna|AT#33|node-at-07.protonvpn.net|91.132.139.2|1|1|0
+Austria|Vienna|CH-AT#3|node-at-08.protonvpn.net|79.135.104.92|1|1|0
+Azerbaijan|Baku|AZ#1|az-01.protonvpn.net|45.83.124.1|1|1|0
+Azerbaijan|Baku|AZ#25|az-02.protonvpn.net|79.135.105.16|1|1|0
+Azerbaijan|Baku|AZ#29|az-03.protonvpn.net|134.82.75.24|1|1|0
+Azerbaijan|Baku|AZ#30|node-az-03.protonvpn.net|217.138.89.2|1|1|0
+Bahrain|Manama|BH#1|bh-02.protonvpn.net|79.135.105.20|1|1|0
+Bahrain|Manama|BH#5|bh-03.protonvpn.net|74.118.126.16|1|1|0
+Bangladesh|Dhaka|BD#1|bd-01.protonvpn.net|72.251.222.1|1|1|0
+Belarus|Minsk|BY#1|by-04.protonvpn.net|134.82.75.240|1|1|0
+Belarus|Minsk|BY#25|by-02.protonvpn.net|79.135.105.24|1|1|0
+Belarus|Minsk|BY#41|by-03.protonvpn.net|74.118.126.24|1|1|0
+Belgium|Brussels|BE#100|node-be-07.protonvpn.net|79.127.164.94|1|1|0
+Belgium|Brussels|BE#129|node-be-08.protonvpn.net|79.127.164.95|1|1|0
+Belgium|Brussels|BE#29|node-be-05.protonvpn.net|91.90.123.50|1|1|0
+Belgium|Brussels|BE#41|node-be-04.protonvpn.net|91.90.123.178|1|1|0
+Belgium|Brussels|BE#58|node-be-02.protonvpn.net|45.128.133.226|1|1|0
+Belgium|Brussels|BE#71|node-be-06.protonvpn.net|79.127.164.65|1|1|0
+Belgium|Brussels|CH-BE#1|node-be-04.protonvpn.net|62.169.136.227|1|1|0
+Belgium|Brussels|IS-BE#1|node-be-02.protonvpn.net|185.159.158.138|1|1|0
+Belgium|Brussels|IS-BE#1|node-be-05.protonvpn.net|185.159.158.217|1|1|0
+Belgium|Brussels|SE-BE#2|node-be-06.protonvpn.net|185.159.156.146|1|1|0
+Bhutan|Thimphu|BT#10|bt-02.protonvpn.net|134.82.74.168|1|1|0
+Bhutan|Thimphu|BT#1|bt-01.protonvpn.net|94.190.195.24|1|1|0
+Bolivia|La Paz|BO#1|node-bo-01.protonvpn.net|66.234.154.2|1|1|0
+Bosnia and Herzegovina|Novi Travnik|BA#1|node-ba-01.protonvpn.net|185.212.111.98|1|1|0
+Bosnia and Herzegovina|Novi Travnik|CH-BA#1|node-ba-01.protonvpn.net|79.135.104.109|1|1|0
+Bosnia and Herzegovina|Sarajevo|BA#11|node-ba-02.protonvpn.net|79.127.144.159|1|1|0
+Brazil|São Paulo|BR#100|node-br-06.protonvpn.net|146.70.98.98|1|1|0
+Brazil|São Paulo|BR#102|node-br-07b.protonvpn.net|146.70.98.130|1|1|0
+Brazil|São Paulo|BR#10|node-br-03b.protonvpn.net|188.241.177.226|1|1|0
+Brazil|São Paulo|BR#130|node-br-08.protonvpn.net|95.177.96.177|1|1|0
+Brazil|São Paulo|BR#160|node-br-09.protonvpn.net|146.70.98.195|1|1|0
+Brazil|São Paulo|BR#189|node-br-10.protonvpn.net|146.70.98.194|1|1|0
+Brazil|São Paulo|BR#21|node-br-04.protonvpn.net|149.102.251.97|1|1|0
+Brazil|São Paulo|BR#46|node-br-05.protonvpn.net|146.70.98.162|1|1|0
+Brazil|São Paulo|CH-BR#1|node-br-05.protonvpn.net|79.135.104.94|1|1|0
+Brazil|São Paulo|IS-BR#4|node-br-06.protonvpn.net|185.159.158.239|1|1|0
+Brazil|São Paulo|SE-BR#1|node-br-03b.protonvpn.net|185.159.156.89|1|1|0
+Brunei Darussalam|Bandar Seri Begawan|BN#1|node-bn-01.protonvpn.net|109.111.197.130|1|1|0
+Bulgaria|Sofia|BG#13|node-bg-02.protonvpn.net|156.146.55.225|1|1|0
+Bulgaria|Sofia|BG#26|node-bg-03.protonvpn.net|146.70.245.130|1|1|0
+Bulgaria|Sofia|IS-BG#1|node-bg-03.protonvpn.net|185.159.158.240|1|1|0
+Bulgaria|Sofia|SE-BG#2|node-bg-02.protonvpn.net|185.159.156.95|1|1|0
+Cambodia|Phnom Penh|KH#13|kh-02.protonvpn.net|134.82.74.104|1|1|0
+Cambodia|Phnom Penh|KH#1|node-kh-01.protonvpn.net|188.215.235.82|1|1|0
+Cambodia|Phnom Penh|SE-KH#1|node-kh-01.protonvpn.net|185.159.156.83|1|1|0
+Cameroon|Yaoundé|CM#1|cm-02.protonvpn.net|79.135.105.40|1|1|0
+Cameroon|Yaoundé|CM#5|cm-03.protonvpn.net|74.118.126.36|1|1|0
+Canada|Montreal|CA#109|node-ca-18.protonvpn.net|146.70.198.18|1|1|0
+Canada|Montreal|CA#1209|node-ca-59.protonvpn.net|84.20.16.29|1|1|0
+Canada|Montreal|CA#121|node-ca-19.protonvpn.net|146.70.198.2|1|1|0
+Canada|Montreal|CA#1236|node-ca-60.protonvpn.net|84.20.16.1|1|1|0
+Canada|Montreal|CA#157|node-ca-24.protonvpn.net|176.113.74.82|1|1|0
+Canada|Montreal|CA#169|node-ca-27.protonvpn.net|139.28.218.2|1|1|0
+Canada|Montreal|CA#201|node-ca-28.protonvpn.net|139.28.218.130|1|1|0
+Canada|Montreal|CA#85|node-ca-16.protonvpn.net|146.70.198.50|1|1|0
+Canada|Montreal|CA#97|node-ca-17.protonvpn.net|146.70.198.34|1|1|0
+Canada|Montreal|CH-CA#4|node-ca-24.protonvpn.net|79.135.104.42|1|1|0
+Canada|Montreal|IS-CA#2|node-ca-17.protonvpn.net|185.159.158.219|1|1|0
+Canada|Toronto|CA#1000|node-ca-49.protonvpn.net|185.111.110.65|1|1|0
+Canada|Toronto|CA#1002|node-ca-50.protonvpn.net|185.111.110.66|1|1|0
+Canada|Toronto|CA#1024|node-ca-51.protonvpn.net|185.111.110.68|1|1|0
+Canada|Toronto|CA#1046|node-ca-52.protonvpn.net|185.111.110.67|1|1|0
+Canada|Toronto|CA#1170|node-ca-48.protonvpn.net|185.111.110.69|1|1|0
+Canada|Toronto|CA#576|node-ca-37.protonvpn.net|104.254.95.98|1|1|0
+Canada|Toronto|CA#604|node-ca-39.protonvpn.net|149.22.82.88|1|1|0
+Canada|Toronto|CA#637|node-ca-40.protonvpn.net|154.47.17.129|1|1|0
+Canada|Toronto|CA#813|node-ca-41.protonvpn.net|154.47.17.158|1|1|0
+Canada|Toronto|CA#836|node-ca-42.protonvpn.net|185.111.110.4|1|1|0
+Canada|Toronto|CA#858|node-ca-43.protonvpn.net|185.111.110.1|1|1|0
+Canada|Toronto|CA#880|node-ca-44.protonvpn.net|185.111.110.2|1|1|0
+Canada|Toronto|CA#902|node-ca-45.protonvpn.net|185.111.110.3|1|1|0
+Canada|Vancouver|CA#1068|node-ca-53.protonvpn.net|89.222.98.35|1|1|0
+Canada|Vancouver|CA#1085|node-ca-54.protonvpn.net|89.222.98.39|1|1|0
+Canada|Vancouver|CA#1102|node-ca-55.protonvpn.net|89.222.98.38|1|1|0
+Canada|Vancouver|CA#1119|node-ca-56.protonvpn.net|89.222.98.36|1|1|0
+Canada|Vancouver|CA#1136|node-ca-57.protonvpn.net|89.222.98.40|1|1|0
+Canada|Vancouver|CA#1192|node-ca-58.protonvpn.net|89.222.98.37|1|1|0
+Canada|Vancouver|CA#660|node-ca-14.protonvpn.net|79.127.254.119|1|1|0
+Canada|Vancouver|CA#924|node-ca-46.protonvpn.net|89.222.98.34|1|1|0
+Canada|Vancouver|CA#941|node-ca-47.protonvpn.net|89.222.98.33|1|1|0
+Canada|Vancouver|SE-CA#2|node-ca-14.protonvpn.net|185.159.156.179|1|1|0
+Chad|N'Djamena|TD#10|td-01.protonvpn.net|45.83.138.1|1|1|0
+Chad|N'Djamena|TD#26|td-02.protonvpn.net|79.135.105.176|1|1|0
+Chad|N'Djamena|TD#30|td-03.protonvpn.net|74.118.126.216|1|1|0
+Chile|Santiago|CL#25|node-cl-04.protonvpn.net|138.199.50.106|1|1|0
+Chile|Santiago|CL#33|node-cl-05.protonvpn.net|195.86.38.33|1|1|0
+Chile|Santiago|IS-CL#2|node-cl-04.protonvpn.net|185.159.158.208|1|1|0
+China|Shenzhen|CN#1|node-cn-01.protonvpn.net|135.136.62.2|1|1|0
+Colombia|Bogotá|CH-CO#2|node-co-03.protonvpn.net|62.169.136.149|1|1|0
+Colombia|Bogotá|CH-CO#2|node-co-04.protonvpn.net|62.169.136.108|1|1|0
+Colombia|Bogotá|CO#17|node-co-03.protonvpn.net|154.47.16.81|1|1|0
+Colombia|Bogotá|CO#25|co-01.protonvpn.net|146.70.136.35|1|1|0
+Colombia|Bogotá|CO#37|node-co-04.protonvpn.net|103.219.169.99|1|1|0
+Colombia|Bogotá|CO#57|node-co-05.protonvpn.net|62.93.177.97|1|1|0
+Comoros|Moroni|KM#25|km-02.protonvpn.net|79.135.105.72|1|1|0
+Comoros|Moroni|KM#29|km-03.protonvpn.net|74.118.126.112|1|1|0
+Costa Rica|San José|CH-CR#1|node-cr-02.protonvpn.net|62.169.136.209|1|1|0
+Costa Rica|San José|CR#147|cr-02.protonvpn.net|195.177.92.28|1|1|0
+Costa Rica|San José|CR#1|cr-01.protonvpn.net|195.177.92.58|1|1|0
+Costa Rica|San José|CR#30|node-cr-02.protonvpn.net|138.199.50.104|1|1|0
+Costa Rica|San José|CR#58|node-cr-03.protonvpn.net|192.144.22.2|1|1|0
+Cote d'Ivoire|Yamoussoukro|CI#1|ci-01.protonvpn.net|74.118.126.32|1|1|0
+Croatia|Zagreb|CH-HR#1|node-hr-01.protonvpn.net|62.169.136.35|1|1|0
+Croatia|Zagreb|HR#100|node-hr-05.protonvpn.net|79.127.144.160|1|1|0
+Croatia|Zagreb|HR#10|node-hr-02.protonvpn.net|45.139.48.242|1|1|0
+Croatia|Zagreb|HR#1|node-hr-01.protonvpn.net|178.218.167.210|1|1|0
+Croatia|Zagreb|HR#21|node-hr-03.protonvpn.net|79.127.144.130|1|1|0
+Croatia|Zagreb|HR#49|node-hr-04.protonvpn.net|79.127.144.158|1|1|0
+Croatia|Zagreb|IS-HR#2|node-hr-03.protonvpn.net|185.159.158.75|1|1|0
+Cuba|Havana|CU#1|node-cu-01.protonvpn.net|89.238.155.2|1|1|0
+Cuba|Havana|CU#30|cu-02.protonvpn.net|134.82.73.8|1|1|0
+Cyprus|Limassol|CH-CY#1|node-cy-01.protonvpn.net|62.169.136.165|1|1|0
+Cyprus|Limassol|CY#11|node-cy-02.protonvpn.net|66.205.84.242|1|1|0
+Cyprus|Limassol|CY#15|cy-01.protonvpn.net|134.82.75.136|1|1|0
+Cyprus|Limassol|CY#1|node-cy-01.protonvpn.net|85.132.252.34|1|1|0
+Czech Republic|Prague|CH-CZ#3|node-cz-06.protonvpn.net|79.135.104.104|1|1|0
+Czech Republic|Prague|CZ#100|node-cz-07.protonvpn.net|62.93.165.209|1|1|0
+Czech Republic|Prague|CZ#33|node-cz-05.protonvpn.net|146.70.129.18|1|1|0
+Czech Republic|Prague|CZ#45|node-cz-04.protonvpn.net|149.102.235.33|1|1|0
+Czech Republic|Prague|CZ#62|node-cz-06.protonvpn.net|79.127.154.1|1|1|0
+Czech Republic|Prague|IS-CZ#2|node-cz-05.protonvpn.net|185.159.158.225|1|1|0
+Democratic Republic of the Congo|Kinshasa|CD#10|node-cd-01.protonvpn.net|135.136.24.130|1|1|0
+Democratic Republic of the Congo|Kinshasa|CD#1|cd-01.protonvpn.net|74.118.126.28|1|1|0
+Denmark|Copenhagen|CH-DK#2|node-dk-05.protonvpn.net|62.169.136.239|1|1|0
+Denmark|Copenhagen|CH-DK#2|node-dk-06.protonvpn.net|62.169.136.238|1|1|0
+Denmark|Copenhagen|CH-DK#2|node-dk-08.protonvpn.net|79.135.104.93|1|1|0
+Denmark|Copenhagen|DK#100|node-dk-07.protonvpn.net|149.50.217.161|1|1|0
+Denmark|Copenhagen|DK#109|node-dk-08.protonvpn.net|185.111.109.1|1|1|0
+Denmark|Copenhagen|DK#135|node-dk-09.protonvpn.net|149.88.109.34|1|1|0
+Denmark|Copenhagen|DK#165|node-dk-10.protonvpn.net|149.88.109.33|1|1|0
+Denmark|Copenhagen|DK#49|node-dk-05.protonvpn.net|193.29.107.162|1|1|0
+Denmark|Copenhagen|DK#66|node-dk-06.protonvpn.net|193.29.107.98|1|1|0
+Denmark|Copenhagen|IS-DK#1|node-dk-07.protonvpn.net|185.159.158.237|1|1|0
+Dominican Republic|Santo Domingo|DO#1|node-do-01.protonvpn.net|89.238.155.130|1|1|0
+Dominican Republic|Santo Domingo|DO#30|do-02.protonvpn.net|134.82.73.88|1|1|0
+Ecuador|Quito|EC#100|ec-02.protonvpn.net|85.204.78.39|1|1|0
+Ecuador|Quito|EC#1|node-ec-01.protonvpn.net|138.199.50.103|1|1|0
+Ecuador|Quito|EC#69|ec-01.protonvpn.net|85.204.78.9|1|1|0
+Ecuador|Quito|IS-EC#1|node-ec-01.protonvpn.net|185.159.158.202|1|1|0
+Egypt|Cairo|EG#13|eg-02.protonvpn.net|79.135.105.212|1|1|0
+Egypt|Cairo|EG#17|eg-03.protonvpn.net|74.118.126.56|1|1|0
+Egypt|Cairo|EG#1|node-eg-01.protonvpn.net|188.214.122.82|1|1|0
+Egypt|Cairo|SE-EG#2|node-eg-01.protonvpn.net|185.159.156.84|1|1|0
+El Salvador|San Salvador|SV#1|sv-01.protonvpn.net|45.83.146.1|1|1|0
+El Salvador|San Salvador|SV#25|sv-02.protonvpn.net|89.45.224.2|1|1|0
+Eritrea|Asmara|ER#1|er-02.protonvpn.net|79.135.105.48|1|1|0
+Eritrea|Asmara|ER#5|er-03.protonvpn.net|74.118.126.60|1|1|0
+Estonia|Tallinn|CH-EE#1|node-ee-01.protonvpn.net|62.169.136.106|1|1|0
+Estonia|Tallinn|EE#10|node-ee-02.protonvpn.net|95.153.31.114|1|1|0
+Estonia|Tallinn|EE#21|node-ee-01.protonvpn.net|165.231.183.2|1|1|0
+Estonia|Tallinn|SE-EE#1|node-ee-01.protonvpn.net|185.159.156.49|1|1|0
+Ethiopia|Addis Ababa|ET#1|et-02.protonvpn.net|79.135.105.52|1|1|0
+Ethiopia|Addis Ababa|ET#5|et-03.protonvpn.net|74.118.126.64|1|1|0
+Finland|Helsinki|CH-FI#3|node-fi-03.protonvpn.net|79.135.104.69|1|1|0
+Finland|Helsinki|FI#13|node-fi-03.protonvpn.net|185.90.60.210|1|1|0
+Finland|Helsinki|FI#1|node-fi-01.protonvpn.net|194.34.132.55|1|1|0
+Finland|Helsinki|FI#30|node-fi-04.protonvpn.net|130.195.221.162|1|1|0
+Finland|Helsinki|FI#42|node-fi-05.protonvpn.net|193.187.151.98|1|1|0
+Finland|Helsinki|FI#70|node-fi-06.protonvpn.net|66.234.150.2|1|1|0
+Finland|Helsinki|SE-FI#2|node-fi-01.protonvpn.net|185.159.156.27|1|1|0
+France|Marseille|FR#182|node-fr-23.protonvpn.net|149.102.245.129|1|1|0
+France|Marseille|FR#1|node-fr-32.protonvpn.net|217.79.104.2|1|1|0
+France|Marseille|FR#208|node-fr-24.protonvpn.net|149.102.245.156|1|1|0
+France|Marseille|FR#440|node-fr-33.protonvpn.net|217.79.104.1|1|1|0
+France|Marseille|FR#460|node-fr-34.protonvpn.net|178.249.212.171|1|1|0
+France|Marseille|FR#480|node-fr-35.protonvpn.net|178.249.212.168|1|1|0
+France|Marseille|FR#500|node-fr-36.protonvpn.net|178.249.212.170|1|1|0
+France|Marseille|FR#520|node-fr-37.protonvpn.net|178.249.212.169|1|1|0
+France|Paris|CH-FR#1|node-fr-15.protonvpn.net|62.169.136.219|1|1|0
+France|Paris|FR#109|node-fr-17.protonvpn.net|146.70.194.34|1|1|0
+France|Paris|FR#121|node-fr-18.protonvpn.net|146.70.194.50|1|1|0
+France|Paris|FR#13-TOR|fr-13-tor.protonvpn.net|45.128.134.199|1|1|0
+France|Paris|FR#133|node-fr-19.protonvpn.net|146.70.194.66|1|1|0
+France|Paris|FR#146|node-fr-20.protonvpn.net|146.70.194.82|1|1|0
+France|Paris|FR#158|node-fr-21.protonvpn.net|146.70.194.98|1|1|0
+France|Paris|FR#170|node-fr-22.protonvpn.net|146.70.194.114|1|1|0
+France|Paris|FR#234|node-fr-07.protonvpn.net|45.128.134.194|1|1|0
+France|Paris|FR#251|node-fr-25.protonvpn.net|79.127.134.82|1|1|0
+France|Paris|FR#277|node-fr-26.protonvpn.net|79.127.134.55|1|1|0
+France|Paris|FR#303|node-fr-27.protonvpn.net|79.127.134.1|1|1|0
+France|Paris|FR#329|node-fr-28.protonvpn.net|79.127.134.28|1|1|0
+France|Paris|FR#355|node-fr-29.protonvpn.net|79.127.169.59|1|1|0
+France|Paris|FR#383|node-fr-30.protonvpn.net|79.127.169.1|1|1|0
+France|Paris|FR#411|node-fr-31.protonvpn.net|79.127.169.31|1|1|0
+France|Paris|FR#540|node-fr-38.protonvpn.net|79.127.169.88|1|1|0
+France|Paris|FR#570|node-fr-39.protonvpn.net|79.127.169.89|1|1|0
+France|Paris|FR#600|node-fr-40.protonvpn.net|79.127.169.90|1|1|0
+France|Paris|FR#61|node-fr-13.protonvpn.net|185.246.211.193|1|1|0
+France|Paris|FR#630|node-fr-41.protonvpn.net|79.127.169.91|1|1|0
+France|Paris|FR#660|node-fr-42.protonvpn.net|79.127.169.92|1|1|0
+France|Paris|FR#690|node-fr-43.protonvpn.net|79.127.169.93|1|1|0
+France|Paris|FR#73|node-fr-14.protonvpn.net|185.246.211.72|1|1|0
+France|Paris|FR#85|node-fr-15.protonvpn.net|146.70.194.2|1|1|0
+France|Paris|FR#97|node-fr-16.protonvpn.net|146.70.194.18|1|1|0
+France|Paris|IS-FR#2|node-fr-25.protonvpn.net|185.159.158.245|1|1|0
+France|Paris|SE-FR#4|node-fr-14.protonvpn.net|185.159.156.94|1|1|0
+Gabon|Libreville|GA#1|ga-01.protonvpn.net|74.118.126.68|1|1|0
+Georgia|Tbilisi|GE#1|node-ge-04.protonvpn.net|89.249.72.130|1|1|0
+Georgia|Tbilisi|GE#24|ge-01.protonvpn.net|134.82.75.40|1|1|0
+Georgia|Tbilisi|GE#30|node-ge-03.protonvpn.net|138.199.53.236|1|1|0
+Georgia|Tbilisi|IS-GE#2|node-ge-03.protonvpn.net|185.159.158.182|1|1|0
+Germany|Berlin|DE#13|node-de-27.protonvpn.net|193.29.106.18|1|1|0
+Germany|Berlin|DE#186|node-de-24.protonvpn.net|217.138.216.130|1|1|0
+Germany|Berlin|DE#1|node-de-26.protonvpn.net|217.138.216.162|1|1|0
+Germany|Berlin|DE#214|node-de-25.protonvpn.net|217.138.216.98|1|1|0
+Germany|Berlin|DE#510|node-de-15.protonvpn.net|89.36.76.130|1|1|0
+Germany|Berlin|DE#785|node-de-37.protonvpn.net|152.233.21.33|1|1|0
+Germany|Berlin|DE#815|node-de-38.protonvpn.net|152.233.21.34|1|1|0
+Germany|Frankfurt|CH-DE#6|node-de-20.protonvpn.net|79.135.104.30|1|1|0
+Germany|Frankfurt|DE#242|node-de-20.protonvpn.net|149.88.102.46|1|1|0
+Germany|Frankfurt|DE#260|node-de-21.protonvpn.net|149.88.102.33|1|1|0
+Germany|Frankfurt|DE#312|node-de-18.protonvpn.net|149.88.19.225|1|1|0
+Germany|Frankfurt|DE#329|node-de-19.protonvpn.net|149.88.19.238|1|1|0
+Germany|Frankfurt|DE#346|node-de-22.protonvpn.net|149.88.102.97|1|1|0
+Germany|Frankfurt|DE#368|node-de-23.protonvpn.net|149.88.102.110|1|1|0
+Germany|Frankfurt|DE#390|node-de-12.protonvpn.net|194.126.177.6|1|1|0
+Germany|Frankfurt|DE#414|node-de-13.protonvpn.net|194.126.177.7|1|1|0
+Germany|Frankfurt|DE#438|node-de-17.protonvpn.net|194.126.177.14|1|1|0
+Germany|Frankfurt|DE#462|node-de-16.protonvpn.net|194.126.177.13|1|1|0
+Germany|Frankfurt|DE#486|node-de-14.protonvpn.net|194.126.177.8|1|1|0
+Germany|Frankfurt|DE#527|node-de-28.protonvpn.net|149.88.24.180|1|1|0
+Germany|Frankfurt|DE#53-TOR|de-53-tor.protonvpn.net|194.126.177.9|1|1|0
+Germany|Frankfurt|DE#577|node-de-29.protonvpn.net|79.127.141.1|1|1|0
+Germany|Frankfurt|DE#627|node-de-30.protonvpn.net|149.88.24.129|1|1|0
+Germany|Frankfurt|DE#705|node-de-33.protonvpn.net|79.127.141.56|1|1|0
+Germany|Frankfurt|DE#725|node-de-34.protonvpn.net|79.127.141.55|1|1|0
+Germany|Frankfurt|DE#745|node-de-35.protonvpn.net|79.127.141.54|1|1|0
+Germany|Frankfurt|DE#765|node-de-36.protonvpn.net|79.127.141.53|1|1|0
+Germany|Frankfurt|DE#845|node-de-39.protonvpn.net|79.127.141.58|1|1|0
+Germany|Frankfurt|DE#875|node-de-40.protonvpn.net|79.127.141.59|1|1|0
+Germany|Frankfurt|DE#906|node-de-32.protonvpn.net|194.126.177.128|1|1|0
+Germany|Frankfurt|IS-DE#7|node-de-30.protonvpn.net|185.159.158.250|1|1|0
+Germany|Frankfurt|SE-DE#1|node-de-15.protonvpn.net|185.159.156.98|1|1|0
+Germany|Frankfurt|SE-DE#1|node-de-24.protonvpn.net|185.159.156.29|1|1|0
+Germany|Frankfurt|SE-DE#1|node-de-28.protonvpn.net|185.159.156.134|1|1|0
+Germany|Frankfurt|SE-DE#1|node-de-29.protonvpn.net|185.159.156.135|1|1|0
+Ghana|Accra|GH#1|gh-01.protonvpn.net|74.118.126.72|1|1|0
+Greece|Athens|CH-GR#1|node-gr-01.protonvpn.net|62.169.136.65|1|1|0
+Greece|Athens|GR#100|node-gr-05.protonvpn.net|149.22.85.223|1|1|0
+Greece|Athens|GR#10|node-gr-02.protonvpn.net|45.92.33.162|1|1|0
+Greece|Athens|GR#125|node-gr-01.protonvpn.net|45.138.86.194|1|1|0
+Greece|Athens|GR#37|node-gr-03.protonvpn.net|149.22.85.193|1|1|0
+Greece|Athens|GR#65|node-gr-04.protonvpn.net|149.22.85.222|1|1|0
+Greece|Athens|SE-GR#2|node-gr-03.protonvpn.net|185.159.156.147|1|1|0
+Greenland|Nuuk|GL#1|node-gl-01.protonvpn.net|135.136.17.2|1|1|0
+Guatemala|Guatemala City|GT#1|node-gt-01.protonvpn.net|89.238.174.2|1|1|0
+Guatemala|Guatemala City|GT#30|gt-02.protonvpn.net|134.82.73.24|1|1|0
+Guinea|Conakry|GN#1|node-gn-01.protonvpn.net|135.136.25.130|1|1|0
+Haiti|Port-au-Prince|HT#1|node-ht-01.protonvpn.net|66.234.154.130|1|1|0
+Haiti|Port-au-Prince|HT#31|ht-02.protonvpn.net|134.82.73.56|1|1|0
+Honduras|Tegucigalpa|HN#1|node-hn-01.protonvpn.net|89.238.174.130|1|1|0
+Honduras|Tegucigalpa|HN#30|hn-02.protonvpn.net|134.82.73.40|1|1|0
+Hong Kong|Hong Kong|CH-HK#1|node-hk-06.protonvpn.net|62.169.136.232|1|1|0
+Hong Kong|Hong Kong|HK#28|node-hk-05.protonvpn.net|146.70.113.114|1|1|0
+Hong Kong|Hong Kong|HK#40|node-hk-06.protonvpn.net|146.70.113.98|1|1|0
+Hong Kong|Hong Kong|HK#52|node-hk-04.protonvpn.net|156.146.45.129|1|1|0
+Hong Kong|Hong Kong|IS-HK#3|node-hk-05.protonvpn.net|185.159.158.220|1|1|0
+Hungary|Budapest|CH-HU#3|node-hu-04.protonvpn.net|62.169.136.241|1|1|0
+Hungary|Budapest|HU#13|node-hu-03.protonvpn.net|146.70.120.210|1|1|0
+Hungary|Budapest|HU#25|node-hu-04.protonvpn.net|146.70.120.146|1|1|0
+Hungary|Budapest|HU#37|node-hu-05.protonvpn.net|79.127.182.65|1|1|0
+Hungary|Budapest|IS-HU#1|node-hu-05.protonvpn.net|185.159.158.165|1|1|0
+Iceland|Reykjavik|IS#10|node-is-01.protonvpn.net|185.159.158.1|1|1|0
+Iceland|Reykjavik|IS#22|node-is-02.protonvpn.net|185.159.158.2|1|1|0
+India|Mumbai|CH-IN#3|node-in-06.protonvpn.net|62.169.136.56|1|1|0
+India|Mumbai|IN#13|node-in-05.protonvpn.net|146.70.142.18|1|1|0
+India|Mumbai|IN#26|node-in-06.protonvpn.net|146.70.142.82|1|1|0
+India|Mumbai|IS-IN#1|node-in-06.protonvpn.net|185.159.158.234|1|1|0
+India|Mumbai|SE-IN#1|node-in-05.protonvpn.net|185.159.156.128|1|1|0
+Indonesia|Jakarta|CH-ID#2|node-id-03.protonvpn.net|62.169.136.112|1|1|0
+Indonesia|Jakarta|ID#10|id-02.protonvpn.net|146.70.14.19|1|1|0
+Indonesia|Jakarta|ID#21|node-id-02.protonvpn.net|146.70.14.42|1|1|0
+Indonesia|Jakarta|ID#24|node-id-03.protonvpn.net|103.120.66.226|1|1|0
+Iraq|Baghdad|IQ#1|iq-02.protonvpn.net|79.135.105.56|1|1|0
+Iraq|Baghdad|IQ#5|iq-03.protonvpn.net|74.118.126.96|1|1|0
+Ireland|Dublin|CH-IE#2|node-ie-03.protonvpn.net|62.169.136.153|1|1|0
+Ireland|Dublin|CH-IE#2|node-ie-04.protonvpn.net|79.135.104.106|1|1|0
+Ireland|Dublin|IE#100|node-ie-06.protonvpn.net|79.127.145.95|1|1|0
+Ireland|Dublin|IE#10|node-ie-03.protonvpn.net|146.70.48.2|1|1|0
+Ireland|Dublin|IE#110|node-ie-07.protonvpn.net|146.70.130.130|1|1|0
+Ireland|Dublin|IE#138|node-ie-08.protonvpn.net|193.56.252.226|1|1|0
+Ireland|Dublin|IE#22|node-ie-04.protonvpn.net|79.127.145.65|1|1|0
+Ireland|Dublin|IE#50|node-ie-05.protonvpn.net|79.127.145.94|1|1|0
+Ireland|Dublin|IS-IE#2|node-ie-03.protonvpn.net|185.159.158.221|1|1|0
+Israel|Tel Aviv|IL#14|node-il-04.protonvpn.net|169.150.226.161|1|1|0
+Israel|Tel Aviv|IL#732|node-il-05.protonvpn.net|169.150.226.172|1|1|0
+Israel|Tel Aviv|SE-IL#1|node-il-04.protonvpn.net|185.159.156.124|1|1|0
+Italy|Milan|CH-IT#3|node-it-05.protonvpn.net|62.169.136.235|1|1|0
+Italy|Milan|IT#100|node-it-09.protonvpn.net|195.86.6.249|1|1|0
+Italy|Milan|IT#17|node-it-04.protonvpn.net|146.70.182.34|1|1|0
+Italy|Milan|IT#29|node-it-05.protonvpn.net|146.70.182.18|1|1|0
+Italy|Milan|IT#41|node-it-06.protonvpn.net|146.70.182.2|1|1|0
+Italy|Palermo|IT#65|node-it-08.protonvpn.net|149.22.91.161|1|1|0
+Jamaica|Kingston|JM#1|node-jm-01.protonvpn.net|66.234.155.130|1|1|0
+Jamaica|Kingston|JM#31|jm-02.protonvpn.net|134.82.73.64|1|1|0
+Japan|Osaka|JP#200|node-jp-14.protonvpn.net|45.14.71.6|1|1|0
+Japan|Tokyo|CH-JP#2|node-jp-12.protonvpn.net|62.169.136.80|1|1|0
+Japan|Tokyo|CH-JP#2|node-jp-29.protonvpn.net|62.169.136.208|1|1|0
+Japan|Tokyo|CH-JP#2|node-jp-30.protonvpn.net|79.135.104.40|1|1|0
+Japan|Tokyo|JP#151|node-jp-29.protonvpn.net|37.19.205.155|1|1|0
+Japan|Tokyo|JP#162|node-jp-30.protonvpn.net|45.87.213.210|1|1|0
+Japan|Tokyo|JP#174|node-jp-33.protonvpn.net|103.125.235.20|1|1|0
+Japan|Tokyo|JP#221|node-jp-12.protonvpn.net|103.125.235.19|1|1|0
+Japan|Tokyo|JP#244|node-jp-50.protonvpn.net|138.199.21.213|1|1|0
+Japan|Tokyo|JP#274|node-jp-51.protonvpn.net|138.199.21.214|1|1|0
+Japan|Tokyo|JP#304|node-jp-52.protonvpn.net|138.199.21.215|1|1|0
+Japan|Tokyo|JP#334|node-jp-53.protonvpn.net|212.102.51.120|1|1|0
+Japan|Tokyo|JP#364|node-jp-54.protonvpn.net|212.102.51.121|1|1|0
+Japan|Tokyo|JP#394|node-jp-55.protonvpn.net|212.102.51.122|1|1|0
+Japan|Tokyo|JP#424|node-jp-56.protonvpn.net|212.102.51.123|1|1|0
+Japan|Tokyo|JP#59|node-jp-17.protonvpn.net|37.19.205.223|1|1|0
+Japan|Tokyo|SE-JP#1|node-jp-12.protonvpn.net|185.159.156.37|1|1|0
+Japan|Tokyo|SE-JP#1|node-jp-14.protonvpn.net|185.159.156.56|1|1|0
+Jordan|Amman|JO#10|jo-03.protonvpn.net|74.118.126.104|1|1|0
+Jordan|Amman|JO#13|jo-04.protonvpn.net|134.82.75.8|1|1|0
+Jordan|Amman|JO#1|jo-02.protonvpn.net|79.135.105.60|1|1|0
+Kazakhstan|Astana|KZ#1|node-kz-03.protonvpn.net|217.138.11.2|1|1|0
+Kazakhstan|Astana|KZ#21|kz-04.protonvpn.net|134.82.74.8|1|1|0
+Kazakhstan|Astana|KZ#25|kz-02.protonvpn.net|79.135.105.80|1|1|0
+Kenya|Nairobi|KE#1|ke-02.protonvpn.net|79.135.105.68|1|1|0
+Kenya|Nairobi|KE#5|ke-03.protonvpn.net|74.118.126.108|1|1|0
+Korea|Seoul|KR#13|node-kr-03.protonvpn.net|79.110.55.2|1|1|0
+Korea|Seoul|KR#53|node-kr-05.protonvpn.net|84.233.167.225|1|1|0
+Korea|Seoul|SE-KR#2|node-kr-03.protonvpn.net|185.159.156.87|1|1|0
+Kosovo|Pristina|XK#1|node-xk-01.protonvpn.net|135.136.24.2|1|1|0
+Kuwait|Kuwait City|KW#10|kw-04.protonvpn.net|134.82.74.224|1|1|0
+Kuwait|Kuwait City|KW#1|kw-02.protonvpn.net|79.135.105.76|1|1|0
+Kuwait|Kuwait City|KW#5|kw-03.protonvpn.net|74.118.126.116|1|1|0
+Kyrgyzstan|Bishkek|KG#1|node-kg-01.protonvpn.net|66.234.157.2|1|1|0
+Lao People's Democratic Republic|Vientiane|LA#1|node-la-01.protonvpn.net|109.111.197.2|1|1|0
+Lao People's Democratic Republic|Vientiane|LA#30|la-02.protonvpn.net|134.82.74.136|1|1|0
+Latvia|Riga|CH-LV#3|node-lv-01.protonvpn.net|62.169.136.81|1|1|0
+Latvia|Riga|LV#10|node-lv-02.protonvpn.net|85.203.39.226|1|1|0
+Latvia|Riga|LV#1|node-lv-01.protonvpn.net|196.240.54.114|1|1|0
+Lebanon|Beirut|LB#1|node-lb-01.protonvpn.net|66.234.156.130|1|1|0
+Libya|Tripoli|LY#1|ly-02.protonvpn.net|79.135.105.84|1|1|0
+Libya|Tripoli|LY#5|ly-03.protonvpn.net|74.118.126.132|1|1|0
+Liechtenstein|Schaan|LI#1|node-li-01.protonvpn.net|135.136.18.2|1|1|0
+Lithuania|Siauliai|LT#38|node-lt-01b.protonvpn.net|45.151.45.4|1|1|0
+Lithuania|Siauliai|SE-LT#1|node-lt-01b.protonvpn.net|185.159.156.43|1|1|0
+Lithuania|Vilnius|CH-LT#4|node-lt-02.protonvpn.net|79.135.104.110|1|1|0
+Lithuania|Vilnius|LT#10|node-lt-02.protonvpn.net|130.195.243.2|1|1|0
+Luxembourg|Luxembourg|CH-LU#2|node-lu-04.protonvpn.net|62.169.136.9|1|1|0
+Luxembourg|Luxembourg|CH-LU#2|node-lu-04.protonvpn.net|79.135.104.48|1|1|0
+Luxembourg|Luxembourg|LU#17|node-lu-04.protonvpn.net|5.253.204.162|1|1|0
+Luxembourg|Luxembourg|LU#1|node-lu-05.protonvpn.net|5.253.204.194|1|1|0
+Luxembourg|Luxembourg|LU#45|node-lu-06.protonvpn.net|88.211.225.188|1|1|0
+Macao|Macau|MO#1|node-mo-01.protonvpn.net|66.234.153.2|1|1|0
+Macao|Macau|MO#31|mo-02.protonvpn.net|134.82.74.1|1|1|0
+Macedonia|Skopje|CH-MK#2|node-mk-01.protonvpn.net|62.169.136.150|1|1|0
+Macedonia|Skopje|MK#01|node-mk-01.protonvpn.net|185.229.25.116|1|1|0
+Malaysia|Johor Bahru|CH-MY#1|node-my-01.protonvpn.net|62.169.136.95|1|1|0
+Malaysia|Johor Bahru|MY#33|node-my-01.protonvpn.net|37.0.12.226|1|1|0
+Malaysia|Kuala Lumpur|MY#100|node-my-03.protonvpn.net|152.233.3.193|1|1|0
+Malaysia|Kuala Lumpur|MY#10|my-09.protonvpn.net|45.83.126.1|1|1|0
+Malaysia|Kuala Lumpur|MY#45|node-my-02.protonvpn.net|152.233.3.194|1|1|0
+Malta|Valletta|IS-MT#1|node-mt-01.protonvpn.net|185.159.158.204|1|1|0
+Malta|Valletta|MT#10|mt-01.protonvpn.net|134.82.75.112|1|1|0
+Malta|Valletta|MT#1|node-mt-01.protonvpn.net|178.249.212.161|1|1|0
+Mauritania|Nouakchott|MR#1|mr-01.protonvpn.net|45.83.139.1|1|1|0
+Mauritania|Nouakchott|MR#25|mr-02.protonvpn.net|79.135.105.92|1|1|0
+Mauritania|Nouakchott|MR#29|mr-03.protonvpn.net|74.118.126.144|1|1|0
+Mauritius|Port Louis|MU#25|mu-02.protonvpn.net|79.135.105.96|1|1|0
+Mauritius|Port Louis|MU#29|mu-03.protonvpn.net|74.118.126.152|1|1|0
+Mexico|Mexico City|CH-MX#4|node-mx-22.protonvpn.net|62.169.136.115|1|1|0
+Mexico|Mexico City|MX#100|node-mx-20.protonvpn.net|103.88.234.147|1|1|0
+Mexico|Mexico City|MX#129|node-mx-21.protonvpn.net|103.88.234.149|1|1|0
+Mexico|Mexico City|MX#158|node-mx-22.protonvpn.net|103.88.234.151|1|1|0
+Mexico|Mexico City|MX#187|node-mx-38.protonvpn.net|134.82.72.49|1|1|0
+Mexico|Mexico City|MX#1|node-mx-03.protonvpn.net|138.199.50.107|1|1|0
+Mexico|Mexico City|MX#216|node-mx-39.protonvpn.net|134.82.72.79|1|1|0
+Mexico|Mexico City|MX#77|node-mx-12.protonvpn.net|84.252.113.9|1|1|0
+Mexico|Querétaro|IS-MX#2|node-mx-04.protonvpn.net|185.159.158.167|1|1|0
+Mexico|Querétaro|MX#49|node-mx-04.protonvpn.net|79.127.180.1|1|1|0
+Moldova|Chisinau|CH-MD#1|node-md-02.protonvpn.net|62.169.136.111|1|1|0
+Moldova|Chisinau|MD#17|node-md-03.protonvpn.net|130.195.240.2|1|1|0
+Moldova|Chisinau|MD#45|node-md-02.protonvpn.net|185.163.44.137|1|1|0
+Monaco|Monaco|MC#1|node-mc-01.protonvpn.net|66.234.156.2|1|1|0
+Mongolia|Ulaanbaatar|MN#1|node-mn-01.protonvpn.net|37.191.127.2|1|1|0
+Montenegro|Podgorica|ME#1|me-03.protonvpn.net|134.82.75.64|1|1|0
+Montenegro|Podgorica|ME#25|me-02.protonvpn.net|79.135.105.88|1|1|0
+Morocco|Casablanca|MA#17|node-ma-02.protonvpn.net|130.195.217.2|1|1|0
+Morocco|Rabat|MA#13|ma-02.protonvpn.net|74.118.126.136|1|1|0
+Mozambique|Maputo|MZ#10|mz-01.protonvpn.net|193.9.36.1|1|1|0
+Mozambique|Maputo|MZ#1|mz-02.protonvpn.net|79.135.105.100|1|1|0
+Mozambique|Maputo|MZ#29|mz-03.protonvpn.net|74.118.126.156|1|1|0
+Myanmar|Yangon|CH-MM#2|node-mm-01.protonvpn.net|62.169.136.210|1|1|0
+Myanmar|Yangon|MM#01|node-mm-01.protonvpn.net|138.199.60.87|1|1|0
+Nepal|Kathmandu|NP#1|np-01.protonvpn.net|45.83.125.1|1|1|0
+Nepal|Kathmandu|NP#25|np-02.protonvpn.net|146.70.252.2|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-165.protonvpn.net|62.169.136.197|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-166.protonvpn.net|62.169.136.198|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-167.protonvpn.net|62.169.136.199|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-168.protonvpn.net|62.169.136.91|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-204.protonvpn.net|62.169.136.236|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-209.protonvpn.net|62.169.136.96|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-211.protonvpn.net|62.169.136.103|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-212.protonvpn.net|79.135.104.98|1|1|0
+Netherlands|Amsterdam|CH-NL#2|node-nl-215.protonvpn.net|79.135.104.99|1|1|0
+Netherlands|Amsterdam|IS-NL#2|node-nl-01.protonvpn.net|185.159.158.55|1|1|0
+Netherlands|Amsterdam|NL#1|node-nl-30.protonvpn.net|190.2.131.156|1|1|0
+Netherlands|Amsterdam|NL#227|node-nl-53.protonvpn.net|146.70.86.114|1|1|0
+Netherlands|Amsterdam|NL#255|node-nl-204.protonvpn.net|77.247.178.54|1|1|0
+Netherlands|Amsterdam|NL#315|node-nl-209.protonvpn.net|185.107.44.110|1|1|0
+Netherlands|Amsterdam|NL#339|node-nl-211.protonvpn.net|185.107.44.200|1|1|0
+Netherlands|Amsterdam|NL#350|node-nl-01.protonvpn.net|62.112.9.164|1|1|0
+Netherlands|Amsterdam|NL#357|node-nl-13.protonvpn.net|190.2.146.180|1|1|0
+Netherlands|Amsterdam|NL#364|node-nl-28.protonvpn.net|190.2.132.139|1|1|0
+Netherlands|Amsterdam|NL#371|node-nl-29.protonvpn.net|190.2.132.124|1|1|0
+Netherlands|Amsterdam|NL#378|node-nl-165.protonvpn.net|212.92.104.193|1|1|0
+Netherlands|Amsterdam|NL#388|node-nl-166.protonvpn.net|212.92.104.209|1|1|0
+Netherlands|Amsterdam|NL#398|node-nl-167.protonvpn.net|212.92.104.241|1|1|0
+Netherlands|Amsterdam|NL#408|node-nl-168.protonvpn.net|212.92.104.225|1|1|0
+Netherlands|Amsterdam|NL#418|node-nl-212.protonvpn.net|103.69.224.5|1|1|0
+Netherlands|Amsterdam|NL#448|node-nl-213.protonvpn.net|103.69.224.6|1|1|0
+Netherlands|Amsterdam|NL#478|node-nl-214.protonvpn.net|103.69.224.2|1|1|0
+Netherlands|Amsterdam|NL#508|node-nl-215.protonvpn.net|103.69.224.3|1|1|0
+Netherlands|Amsterdam|NL#538|node-nl-216.protonvpn.net|103.69.224.4|1|1|0
+Netherlands|Amsterdam|NL#568|node-nl-217.protonvpn.net|46.29.25.2|1|1|0
+Netherlands|Amsterdam|NL#597|node-nl-218.protonvpn.net|46.29.25.4|1|1|0
+Netherlands|Amsterdam|NL#628|node-nl-219.protonvpn.net|46.29.25.3|1|1|0
+Netherlands|Amsterdam|NL#658|node-nl-220.protonvpn.net|46.29.25.5|1|1|0
+Netherlands|Amsterdam|NL#688|node-nl-221.protonvpn.net|46.29.25.6|1|1|0
+Netherlands|Amsterdam|NL#718|node-nl-304.protonvpn.net|169.150.196.130|1|1|0
+Netherlands|Amsterdam|NL#742|node-nl-305.protonvpn.net|169.150.196.129|1|1|0
+Netherlands|Amsterdam|NL#766|node-nl-306.protonvpn.net|169.150.196.131|1|1|0
+Netherlands|Amsterdam|NL#790|node-nl-307.protonvpn.net|169.150.196.65|1|1|0
+Netherlands|Amsterdam|NL#814|node-nl-308.protonvpn.net|169.150.196.66|1|1|0
+Netherlands|Amsterdam|NL#838|node-nl-309.protonvpn.net|169.150.196.67|1|1|0
+Netherlands|Amsterdam|NL#85|node-nl-47.protonvpn.net|138.199.7.129|1|1|0
+Netherlands|Amsterdam|NL#862|node-nl-310.protonvpn.net|169.150.196.68|1|1|0
+Netherlands|Amsterdam|NL#886|node-nl-311.protonvpn.net|169.150.196.69|1|1|0
+Netherlands|Amsterdam|NL#910|node-nl-312.protonvpn.net|169.150.196.132|1|1|0
+Netherlands|Amsterdam|NL#934|node-nl-313.protonvpn.net|169.150.196.155|1|1|0
+Netherlands|Amsterdam|SE-NL#10|node-nl-53.protonvpn.net|185.159.156.91|1|1|0
+New Zealand|Auckland|CH-NZ#4|node-nz-05.protonvpn.net|79.135.104.101|1|1|0
+New Zealand|Auckland|IS-NZ#1|node-nz-07.protonvpn.net|185.159.158.28|1|1|0
+New Zealand|Auckland|NZ#13|node-nz-03.protonvpn.net|116.90.74.178|1|1|0
+New Zealand|Auckland|NZ#21|node-nz-04.protonvpn.net|103.75.11.18|1|1|0
+New Zealand|Auckland|NZ#34|node-nz-05.protonvpn.net|103.75.11.130|1|1|0
+New Zealand|Auckland|NZ#46|node-nz-06.protonvpn.net|103.75.11.178|1|1|0
+New Zealand|Auckland|NZ#58|node-nz-07.protonvpn.net|103.75.11.162|1|1|0
+New Zealand|Auckland|NZ#70|node-nz-08.protonvpn.net|62.93.164.65|1|1|0
+New Zealand|Auckland|SE-NZ#1|node-nz-06.protonvpn.net|185.159.156.185|1|1|0
+Nicaragua|Managua|NI#1|node-ni-01.protonvpn.net|66.234.155.2|1|1|0
+Nicaragua|Managua|NI#31|ni-02.protonvpn.net|134.82.73.1|1|1|0
+Nigeria|Abuja|NG#1|node-es-07.protonvpn.net|185.76.11.27|1|1|0
+Nigeria|Lagos|IS-NG#1|node-ng-01.protonvpn.net|185.159.158.123|1|1|0
+Nigeria|Lagos|NG#13|node-ng-01.protonvpn.net|79.127.149.65|1|1|0
+Nigeria|Lagos|SE-NG#1|node-es-07.protonvpn.net|185.159.156.88|1|1|0
+Norway|Oslo|CH-NO#3|node-no-06.protonvpn.net|62.169.136.240|1|1|0
+Norway|Oslo|NO#21|node-no-05.protonvpn.net|146.70.170.18|1|1|0
+Norway|Oslo|NO#33|node-no-06.protonvpn.net|146.70.170.2|1|1|0
+Norway|Oslo|NO#45|node-no-07.protonvpn.net|95.173.205.129|1|1|0
+Norway|Oslo|SE-NO#1|node-no-07.protonvpn.net|185.159.156.144|1|1|0
+Oman|Muscat|OM#10|om-03.protonvpn.net|74.118.126.172|1|1|0
+Oman|Muscat|OM#1|om-02.protonvpn.net|79.135.105.104|1|1|0
+Pakistan|Karachi|PK#1|pk-01.protonvpn.net|134.82.74.56|1|1|0
+Pakistan|Karachi|PK#27|node-pk-02.protonvpn.net|217.113.171.2|1|1|0
+Palestine, State of|Nablus|PS#1|ps-02.protonvpn.net|205.147.31.1|1|1|0
+Palestine, State of|Ramallah|CH-PS#2|node-ps-01b.protonvpn.net|62.169.136.117|1|1|0
+Palestine, State of|Ramallah|PS#27|node-ps-01b.protonvpn.net|213.244.113.194|1|1|0
+Panama|Panama City|PA#1|node-pa-01.protonvpn.net|51.179.177.2|1|1|0
+Panama|Panama City|PA#30|pa-02.protonvpn.net|134.82.73.104|1|1|0
+Papua New Guinea|Port Moresby|PG#1|node-pg-01.protonvpn.net|66.234.153.130|1|1|0
+Papua New Guinea|Port Moresby|PG#31|pg-02.protonvpn.net|134.82.74.248|1|1|0
+Paraguay|Asunción|PY#1|node-py-01.protonvpn.net|135.136.15.130|1|1|0
+Paraguay|Asunción|PY#31|py-02.protonvpn.net|134.82.73.184|1|1|0
+Peru|Lima|IS-PE#2|node-pe-04.protonvpn.net|185.159.158.209|1|1|0
+Peru|Lima|PE#25|node-pe-04.protonvpn.net|138.199.50.105|1|1|0
+Peru|Lima|PE#33|node-pe-05.protonvpn.net|79.127.176.29|1|1|0
+Philippines|Manila|PH#13|ph-02.protonvpn.net|134.82.74.72|1|1|0
+Philippines|Manila|PH#1|node-ph-01.protonvpn.net|188.214.125.162|1|1|0
+Philippines|Manila|SE-PH#2|node-ph-01.protonvpn.net|185.159.156.86|1|1|0
+Poland|Warsaw|CH-PL#1|node-pl-06.protonvpn.net|62.169.136.243|1|1|0
+Poland|Warsaw|IS-PL#1|node-pl-07.protonvpn.net|185.159.158.224|1|1|0
+Poland|Warsaw|IS-PL#1|node-pl-16.protonvpn.net|185.159.158.74|1|1|0
+Poland|Warsaw|PL#100|node-pl-15.protonvpn.net|79.127.186.193|1|1|0
+Poland|Warsaw|PL#101|node-pl-16.protonvpn.net|79.127.186.222|1|1|0
+Poland|Warsaw|PL#129|node-pl-19.protonvpn.net|79.127.186.251|1|1|0
+Poland|Warsaw|PL#159|node-pl-20.protonvpn.net|79.127.186.162|1|1|0
+Poland|Warsaw|PL#189|node-pl-21.protonvpn.net|79.127.186.161|1|1|0
+Poland|Warsaw|PL#219|node-pl-22.protonvpn.net|79.127.186.163|1|1|0
+Poland|Warsaw|PL#249|node-pl-23.protonvpn.net|79.127.186.165|1|1|0
+Poland|Warsaw|PL#279|node-pl-24.protonvpn.net|79.127.186.164|1|1|0
+Poland|Warsaw|PL#49|node-pl-06.protonvpn.net|146.70.161.178|1|1|0
+Poland|Warsaw|PL#61|node-pl-07.protonvpn.net|146.70.161.162|1|1|0
+Poland|Warsaw|SE-PL#1|node-pl-15.protonvpn.net|185.159.156.159|1|1|0
+Portugal|Lisbon|CH-PT#2|node-pt-02b.protonvpn.net|62.169.136.113|1|1|0
+Portugal|Lisbon|CH-PT#2|node-pt-03.protonvpn.net|79.135.104.39|1|1|0
+Portugal|Lisbon|IS-PT#1|node-pt-04.protonvpn.net|185.159.158.168|1|1|0
+Portugal|Lisbon|PT#13|node-pt-03.protonvpn.net|149.88.20.129|1|1|0
+Portugal|Lisbon|PT#25|node-pt-04.protonvpn.net|79.127.131.193|1|1|0
+Portugal|Lisbon|PT#53|node-pt-05.protonvpn.net|79.127.131.222|1|1|0
+Portugal|Lisbon|PT#5|node-pt-02b.protonvpn.net|195.158.248.226|1|1|0
+Portugal|Lisbon|SE-PT#2|node-pt-02b.protonvpn.net|185.159.156.58|1|1|0
+Puerto Rico|San Juan|IS-PR#2|node-pr-01.protonvpn.net|185.159.158.181|1|1|0
+Puerto Rico|San Juan|PR#100|pr-02.protonvpn.net|93.113.202.39|1|1|0
+Puerto Rico|San Juan|PR#1|node-pr-01.protonvpn.net|138.199.50.97|1|1|0
+Puerto Rico|San Juan|PR#69|pr-01.protonvpn.net|93.113.202.9|1|1|0
+Qatar|Doha|QA#1|qa-01.protonvpn.net|45.83.136.1|1|1|0
+Qatar|Doha|QA#25|qa-02.protonvpn.net|79.135.105.112|1|1|0
+Qatar|Doha|QA#37|qa-03.protonvpn.net|74.118.126.180|1|1|0
+Romania|Bucharest|CH-RO#2|node-ro-08.protonvpn.net|62.169.136.11|1|1|0
+Romania|Bucharest|CH-RO#2|node-ro-08.protonvpn.net|79.135.104.49|1|1|0
+Romania|Bucharest|RO#100|node-ro-20.protonvpn.net|185.163.110.98|1|1|0
+Romania|Bucharest|RO#114|node-ro-22.protonvpn.net|169.150.199.73|1|1|0
+Romania|Bucharest|RO#134|node-ro-23.protonvpn.net|169.150.199.72|1|1|0
+Romania|Bucharest|RO#154|node-ro-24.protonvpn.net|169.150.199.68|1|1|0
+Romania|Bucharest|RO#174|node-ro-25.protonvpn.net|169.150.199.71|1|1|0
+Romania|Bucharest|RO#194|node-ro-26.protonvpn.net|169.150.199.70|1|1|0
+Romania|Bucharest|RO#19|node-ro-08.protonvpn.net|185.181.100.178|1|1|0
+Romania|Bucharest|RO#214|node-ro-27.protonvpn.net|169.150.199.69|1|1|0
+Romania|Bucharest|RO#31|node-ro-19.protonvpn.net|149.102.239.34|1|1|0
+Romania|Bucharest|RO#59|node-ro-21.protonvpn.net|149.102.239.33|1|1|0
+Romania|Bucharest|RO#9|node-ro-02.protonvpn.net|138.199.53.225|1|1|0
+Romania|Bucharest|SE-RO#3|node-ro-20.protonvpn.net|185.159.156.157|1|1|0
+Russian Federation|Moscow|CH-RU#1|node-ru-04.protonvpn.net|62.169.136.12|1|1|0
+Russian Federation|Moscow|CH-RU#1|node-ru-04.protonvpn.net|79.135.104.25|1|1|0
+Russian Federation|Moscow|CH-RU#1|node-ru-06.protonvpn.net|62.169.136.114|1|1|0
+Russian Federation|Moscow|IS-RU#2|node-ru-04.protonvpn.net|185.159.158.233|1|1|0
+Russian Federation|Moscow|RU#41|node-ru-06.protonvpn.net|146.70.231.2|1|1|0
+Russian Federation|Moscow|RU#70|node-ru-04.protonvpn.net|192.159.101.226|1|1|0
+Russian Federation|Moscow|RU#82|node-ru-05.protonvpn.net|192.159.101.242|1|1|0
+Russian Federation|Moscow|SE-RU#1|node-ru-05.protonvpn.net|185.159.156.127|1|1|0
+Rwanda|Kigali|RW#10|rw-01.protonvpn.net|193.9.37.1|1|1|0
+Rwanda|Kigali|RW#1|rw-02.protonvpn.net|79.135.105.129|1|1|0
+Saudi Arabia|Riyadh|SA#17|sa-03.protonvpn.net|74.118.126.184|1|1|0
+Saudi Arabia|Riyadh|SA#1|sa-02.protonvpn.net|79.135.105.132|1|1|0
+Saudi Arabia|Riyadh|SA#21|sa-04.protonvpn.net|134.82.74.200|1|1|0
+Senegal|Dakar|SN#10|sn-01.protonvpn.net|45.83.144.1|1|1|0
+Senegal|Dakar|SN#1|sn-02.protonvpn.net|79.135.105.152|1|1|0
+Senegal|Dakar|SN#33|sn-03.protonvpn.net|74.118.126.200|1|1|0
+Serbia|Belgrade|CH-RS#2|node-rs-01b.protonvpn.net|62.169.136.27|1|1|0
+Serbia|Belgrade|CH-RS#2|node-rs-02.protonvpn.net|79.135.104.34|1|1|0
+Serbia|Belgrade|RS#10|node-rs-02.protonvpn.net|45.146.222.226|1|1|0
+Serbia|Belgrade|RS#1|node-rs-01b.protonvpn.net|37.46.115.5|1|1|0
+Serbia|Belgrade|RS#21|node-rs-03.protonvpn.net|146.70.221.130|1|1|0
+Serbia|Belgrade|SE-RS#1|node-rs-03.protonvpn.net|185.159.156.129|1|1|0
+Singapore|Singapore|CH-SG#3|node-sg-15.protonvpn.net|79.135.104.21|1|1|0
+Singapore|Singapore|SE-SG#1|node-sg-15.protonvpn.net|185.159.156.126|1|1|0
+Singapore|Singapore|SG#100|node-sg-30.protonvpn.net|149.50.211.165|1|1|0
+Singapore|Singapore|SG#129|node-sg-31.protonvpn.net|149.50.211.164|1|1|0
+Singapore|Singapore|SG#13|node-sg-29.protonvpn.net|103.216.223.34|1|1|0
+Singapore|Singapore|SG#159|node-sg-32.protonvpn.net|149.50.211.167|1|1|0
+Singapore|Singapore|SG#189|node-sg-33.protonvpn.net|149.50.211.166|1|1|0
+Singapore|Singapore|SG#1|node-sg-28.protonvpn.net|103.216.223.50|1|1|0
+Singapore|Singapore|SG#219|node-sg-34.protonvpn.net|149.50.211.169|1|1|0
+Singapore|Singapore|SG#249|node-sg-35.protonvpn.net|149.50.211.168|1|1|0
+Singapore|Singapore|SG#69|node-sg-14.protonvpn.net|37.19.201.130|1|1|0
+Singapore|Singapore|SG#77|node-sg-15.protonvpn.net|138.199.60.85|1|1|0
+Singapore|Singapore|SG#87|node-sg-16.protonvpn.net|146.70.29.194|1|1|0
+Slovakia|Bratislava|CH-SK#3|node-sk-01.protonvpn.net|62.169.136.62|1|1|0
+Slovakia|Bratislava|SK#10|node-sk-02.protonvpn.net|185.245.85.130|1|1|0
+Slovakia|Bratislava|SK#1|node-sk-01.protonvpn.net|196.245.151.210|1|1|0
+Slovakia|Bratislava|SK#35|node-sk-03.protonvpn.net|138.199.34.193|1|1|0
+Slovenia|Ljubljana|CH-SI#2|node-si-01.protonvpn.net|62.169.136.93|1|1|0
+Slovenia|Ljubljana|SI#10|node-si-02.protonvpn.net|130.195.245.3|1|1|0
+Slovenia|Ljubljana|SI#1|node-si-01.protonvpn.net|195.80.150.226|1|1|0
+Slovenia|Ljubljana|SI#37|node-si-03.protonvpn.net|130.195.245.2|1|1|0
+Somalia|Mogadishu|SO#25|so-02.protonvpn.net|79.135.105.160|1|1|0
+Somalia|Mogadishu|SO#29|so-03.protonvpn.net|74.118.126.204|1|1|0
+South Africa|Johannesburg|CH-ZA#2|node-za-02.protonvpn.net|79.135.104.24|1|1|0
+South Africa|Johannesburg|ZA#1|za-03.protonvpn.net|188.214.158.34|1|1|0
+South Africa|Johannesburg|ZA#25|node-za-02.protonvpn.net|178.249.212.163|1|1|0
+South Africa|Johannesburg|ZA#36|node-za-03.protonvpn.net|196.197.28.130|1|1|0
+South Africa|Johannesburg|ZA#48|node-za-04.protonvpn.net|213.139.10.129|1|1|0
+South Sudan|Juba|SS#1|ss-01.protonvpn.net|193.9.38.1|1|1|0
+South Sudan|Juba|SS#25|ss-02.protonvpn.net|79.135.105.164|1|1|0
+South Sudan|Juba|SS#29|ss-03.protonvpn.net|74.118.126.208|1|1|0
+Spain|Barcelona|ES#100|node-es-08.protonvpn.net|130.195.250.66|1|1|0
+Spain|Barcelona|ES#116|node-es-09.protonvpn.net|130.195.250.98|1|1|0
+Spain|Madrid|CH-ES#2|node-es-03.protonvpn.net|62.169.136.43|1|1|0
+Spain|Madrid|CH-ES#2|node-es-08.protonvpn.net|79.135.104.85|1|1|0
+Spain|Madrid|CH-ES#2|node-es-09.protonvpn.net|79.135.104.86|1|1|0
+Spain|Madrid|ES#144|node-es-10.protonvpn.net|79.127.139.129|1|1|0
+Spain|Madrid|ES#172|node-es-11.protonvpn.net|149.102.236.222|1|1|0
+Spain|Madrid|ES#200|node-es-12.protonvpn.net|79.127.139.162|1|1|0
+Spain|Madrid|ES#220|node-es-13.protonvpn.net|79.127.139.159|1|1|0
+Spain|Madrid|ES#240|node-es-14.protonvpn.net|79.127.139.160|1|1|0
+Spain|Madrid|ES#260|node-es-15.protonvpn.net|79.127.139.161|1|1|0
+Spain|Madrid|ES#280|node-es-16.protonvpn.net|79.127.139.158|1|1|0
+Spain|Madrid|ES#300|node-es-17.protonvpn.net|79.127.139.163|1|1|0
+Spain|Madrid|ES#30|node-es-04.protonvpn.net|185.76.11.17|1|1|0
+Spain|Madrid|ES#44|node-es-05.protonvpn.net|185.76.11.22|1|1|0
+Spain|Madrid|ES#58|node-es-06.protonvpn.net|37.19.214.1|1|1|0
+Spain|Madrid|ES#72|node-es-03.protonvpn.net|195.181.167.193|1|1|0
+Spain|Madrid|IS-ES#3|node-es-05.protonvpn.net|185.159.158.149|1|1|0
+Spain|Madrid|SE-ES#3|node-es-10.protonvpn.net|185.159.156.162|1|1|0
+Sri Lanka|Colombo|LK#1|lk-01.protonvpn.net|45.83.127.1|1|1|0
+Sri Lanka|Colombo|LK#25|lk-02.protonvpn.net|146.70.229.3|1|1|0
+Sudan|Khartoum|SD#25|sd-02.protonvpn.net|79.135.105.148|1|1|0
+Sudan|Khartoum|SD#29|sd-03.protonvpn.net|74.118.126.188|1|1|0
+Sweden|Stockholm|IS-SE#2|node-se-05.protonvpn.net|185.159.158.183|1|1|0
+Sweden|Stockholm|SE#100|node-se-10.protonvpn.net|146.70.237.130|1|1|0
+Sweden|Stockholm|SE#118|node-se-11.protonvpn.net|31.13.191.66|1|1|0
+Sweden|Stockholm|SE#146|node-se-12.protonvpn.net|31.13.191.98|1|1|0
+Sweden|Stockholm|SE#174|node-se-13.protonvpn.net|169.150.208.158|1|1|0
+Sweden|Stockholm|SE#17|node-se-05.protonvpn.net|138.199.55.33|1|1|0
+Sweden|Stockholm|SE#202|node-se-14.protonvpn.net|169.150.208.216|1|1|0
+Sweden|Stockholm|SE#230|node-se-15.protonvpn.net|169.150.208.187|1|1|0
+Sweden|Stockholm|SE#258|node-se-16.protonvpn.net|169.150.208.129|1|1|0
+Sweden|Stockholm|SE#286|node-se-17.protonvpn.net|62.93.166.123|1|1|0
+Sweden|Stockholm|SE#31-TOR|se-09-tor.protonvpn.net|185.159.156.90|1|1|0
+Sweden|Stockholm|SE#316|node-se-18.protonvpn.net|62.93.166.121|1|1|0
+Sweden|Stockholm|SE#32|node-se-06.protonvpn.net|149.50.216.225|1|1|0
+Sweden|Stockholm|SE#346|node-se-19.protonvpn.net|169.150.208.245|1|1|0
+Sweden|Stockholm|SE#376|node-se-20.protonvpn.net|62.93.166.122|1|1|0
+Sweden|Stockholm|SE#406|node-se-21.protonvpn.net|169.150.208.246|1|1|0
+Sweden|Stockholm|SE#436|node-se-22.protonvpn.net|169.150.208.247|1|1|0
+Sweden|Stockholm|SE#44|node-se-07.protonvpn.net|149.50.216.238|1|1|0
+Sweden|Stockholm|SE#56|node-se-08.protonvpn.net|149.50.216.193|1|1|0
+Sweden|Stockholm|SE#67|node-se-09.protonvpn.net|149.50.216.205|1|1|0
+Switzerland|Zurich|CH#1011|node-ch-47.protonvpn.net|66.234.146.2|1|1|0
+Switzerland|Zurich|CH#1039|node-ch-48.protonvpn.net|66.234.146.34|1|1|0
+Switzerland|Zurich|CH#1067|node-ch-49.protonvpn.net|66.234.146.66|1|1|0
+Switzerland|Zurich|CH#1095|node-ch-50.protonvpn.net|66.234.146.98|1|1|0
+Switzerland|Zurich|CH#1124|node-ch-45.protonvpn.net|37.120.137.194|1|1|0
+Switzerland|Zurich|CH#1151|node-ch-46.protonvpn.net|37.120.137.226|1|1|0
+Switzerland|Zurich|CH#18-TOR|ch-09-tor.protonvpn.net|185.159.157.176|1|1|0
+Switzerland|Zurich|CH#242|node-ch-18.protonvpn.net|149.88.27.219|1|1|0
+Switzerland|Zurich|CH#262|node-ch-17.protonvpn.net|149.88.27.206|1|1|0
+Switzerland|Zurich|CH#282|node-ch-16.protonvpn.net|149.88.27.193|1|1|0
+Switzerland|Zurich|CH#350|node-ch-08.protonvpn.net|185.159.157.23|1|1|0
+Switzerland|Zurich|CH#359|node-ch-07.protonvpn.net|185.159.157.24|1|1|0
+Switzerland|Zurich|CH#378|node-ch-13.protonvpn.net|79.135.104.11|1|1|0
+Switzerland|Zurich|CH#384|node-ch-14.protonvpn.net|79.135.104.12|1|1|0
+Switzerland|Zurich|CH#3|node-ch-41.protonvpn.net|62.169.136.4|1|1|0
+Switzerland|Zurich|CH#402|node-ch-24.protonvpn.net|146.70.226.226|1|1|0
+Switzerland|Zurich|CH#430|node-ch-25.protonvpn.net|185.230.125.34|1|1|0
+Switzerland|Zurich|CH#458|node-ch-26.protonvpn.net|146.70.226.194|1|1|0
+Switzerland|Zurich|CH#486|node-ch-27.protonvpn.net|185.230.125.2|1|1|0
+Switzerland|Zurich|CH#4|node-ch-42.protonvpn.net|62.169.136.14|1|1|0
+Switzerland|Zurich|CH#514|node-ch-28.protonvpn.net|79.127.184.129|1|1|0
+Switzerland|Zurich|CH#542|node-ch-29.protonvpn.net|79.127.184.158|1|1|0
+Switzerland|Zurich|CH#570|node-ch-30.protonvpn.net|79.127.184.187|1|1|0
+Switzerland|Zurich|CH#598|node-ch-31.protonvpn.net|79.127.184.216|1|1|0
+Switzerland|Zurich|CH#5|node-ch-05.protonvpn.net|62.169.136.5|1|1|0
+Switzerland|Zurich|CH#654|node-ch-33.protonvpn.net|89.222.97.30|1|1|0
+Switzerland|Zurich|CH#678|node-ch-34.protonvpn.net|89.222.96.158|1|1|0
+Switzerland|Zurich|CH#6|node-ch-06.protonvpn.net|62.169.136.6|1|1|0
+Switzerland|Zurich|CH#702|node-ch-35.protonvpn.net|89.222.97.1|1|1|0
+Switzerland|Zurich|CH#726|node-ch-36.protonvpn.net|89.222.96.187|1|1|0
+Switzerland|Zurich|CH#750|node-ch-37.protonvpn.net|89.222.96.1|1|1|0
+Switzerland|Zurich|CH#774|node-ch-38.protonvpn.net|89.222.96.216|1|1|0
+Switzerland|Zurich|CH#798|node-ch-39.protonvpn.net|79.127.184.31|1|1|0
+Switzerland|Zurich|CH#822|node-ch-40.protonvpn.net|89.222.96.129|1|1|0
+Switzerland|Zurich|CH#846|node-ch-43.protonvpn.net|89.222.96.30|1|1|0
+Switzerland|Zurich|CH#870|node-ch-44.protonvpn.net|89.222.96.59|1|1|0
+Switzerland|Zurich|CH#895|node-ch-02.protonvpn.net|62.169.136.2|1|1|0
+Switzerland|Zurich|CH#925|node-ch-03.protonvpn.net|62.169.136.3|1|1|0
+Syrian Arab Republic|Damascus|SY#10|sy-03.protonvpn.net|74.118.126.212|1|1|0
+Syrian Arab Republic|Damascus|SY#13|sy-04.protonvpn.net|134.82.75.16|1|1|0
+Syrian Arab Republic|Damascus|SY#1|sy-02.protonvpn.net|79.135.105.168|1|1|0
+Taiwan|Taichung|TW#13|node-tw-03.protonvpn.net|2.58.241.66|1|1|0
+Taiwan|Taipei|CH-TW#2|node-tw-03.protonvpn.net|62.169.136.141|1|1|0
+Taiwan|Taipei|SE-TW#01|node-tw-04.protonvpn.net|185.159.156.82|1|1|0
+Taiwan|Taipei|TW#21|node-tw-04.protonvpn.net|188.214.106.178|1|1|0
+Tajikistan|Dushanbe|TJ#1|tj-02.protonvpn.net|79.135.105.184|1|1|0
+Tanzania|Dodoma|TZ#1|tz-02.protonvpn.net|79.135.105.196|1|1|0
+Tanzania|Dodoma|TZ#5|tz-03.protonvpn.net|74.118.126.228|1|1|0
+Thailand|Bangkok|CH-TH#3|node-th-02.protonvpn.net|62.169.136.13|1|1|0
+Thailand|Bangkok|IS-TH#2|node-th-01.protonvpn.net|185.159.158.191|1|1|0
+Thailand|Bangkok|TH#10|node-th-02.protonvpn.net|130.195.242.2|1|1|0
+Thailand|Bangkok|TH#1|node-th-01.protonvpn.net|37.19.201.129|1|1|0
+Togo|Lomé|TG#1|tg-01.protonvpn.net|193.9.39.1|1|1|0
+Togo|Lomé|TG#25|tg-02.protonvpn.net|79.135.105.180|1|1|0
+Togo|Lomé|TG#29|tg-03.protonvpn.net|74.118.126.220|1|1|0
+Tunisia|Tunis|TN#1|tn-02.protonvpn.net|79.135.105.192|1|1|0
+Tunisia|Tunis|TN#5|tn-03.protonvpn.net|74.118.126.224|1|1|0
+Turkey|Istanbul|SE-TR#2|node-tr-03.protonvpn.net|185.159.156.97|1|1|0
+Turkey|Istanbul|TR#100|node-tr-04.protonvpn.net|130.195.216.66|1|1|0
+Turkey|Istanbul|TR#17|node-tr-03.protonvpn.net|87.249.139.170|1|1|0
+Turkmenistan|Ashgabat|TM#25|tm-02.protonvpn.net|79.135.105.188|1|1|0
+Uganda|Kampala|UG#1|ug-02.protonvpn.net|79.135.105.200|1|1|0
+Uganda|Kampala|UG#5|ug-03.protonvpn.net|74.118.126.236|1|1|0
+Ukraine|Kyiv|CH-UA#2|node-ua-02.protonvpn.net|62.169.136.60|1|1|0
+Ukraine|Kyiv|CH-UA#2|node-ua-03.protonvpn.net|79.135.104.45|1|1|0
+Ukraine|Kyiv|SE-UA#1|node-ua-04.protonvpn.net|185.159.156.130|1|1|0
+Ukraine|Kyiv|UA#100|node-ua-05.protonvpn.net|156.146.50.17|1|1|0
+Ukraine|Kyiv|UA#111|node-ua-06.protonvpn.net|156.146.50.18|1|1|0
+Ukraine|Kyiv|UA#17|node-ua-03.protonvpn.net|149.88.110.33|1|1|0
+Ukraine|Kyiv|UA#43|node-ua-02.protonvpn.net|156.146.50.5|1|1|0
+Ukraine|Kyiv|UA#53|node-ua-04.protonvpn.net|130.195.241.2|1|1|0
+United Arab Emirates|Dubai|AE#21|node-ae-04.protonvpn.net|178.249.212.162|1|1|0
+United Arab Emirates|Dubai|AE#29|node-ae-05.protonvpn.net|217.79.104.3|1|1|0
+United Arab Emirates|Dubai|IS-AE#2|node-ae-04.protonvpn.net|185.159.158.232|1|1|0
+United Arab Emirates|Dubai|SE-AE#2|node-ae-04.protonvpn.net|185.159.156.119|1|1|0
+United Arab Emirates|Fujairah|AE#59|node-ae-06.protonvpn.net|195.86.23.81|1|1|0
+United Kingdom|Belfast|UK#665|node-uk-32.protonvpn.net|130.195.223.2|1|1|0
+United Kingdom|Cardiff|UK#694|node-uk-33.protonvpn.net|185.130.187.2|1|1|0
+United Kingdom|Edinburgh|UK#637|node-uk-31.protonvpn.net|188.240.57.226|1|1|0
+United Kingdom|Glasgow|UK#903|node-uk-40.protonvpn.net|185.28.254.2|1|1|0
+United Kingdom|Glasgow|UK#931|node-uk-41.protonvpn.net|185.28.254.34|1|1|0
+United Kingdom|London|CH-UK#5|node-uk-21.protonvpn.net|79.135.104.43|1|1|0
+United Kingdom|London|IS-UK#6|node-uk-19.protonvpn.net|185.159.158.223|1|1|0
+United Kingdom|London|SE-UK#6|node-uk-29.protonvpn.net|185.159.156.140|1|1|0
+United Kingdom|London|UK#179|node-uk-21.protonvpn.net|149.40.48.65|1|1|0
+United Kingdom|London|UK#1|node-uk-19.protonvpn.net|154.47.24.193|1|1|0
+United Kingdom|London|UK#205|node-uk-22.protonvpn.net|149.40.63.129|1|1|0
+United Kingdom|London|UK#261|node-uk-09.protonvpn.net|146.70.204.162|1|1|0
+United Kingdom|London|UK#278|node-uk-10.protonvpn.net|146.70.204.178|1|1|0
+United Kingdom|London|UK#295|node-uk-12.protonvpn.net|146.70.83.66|1|1|0
+United Kingdom|London|UK#312|node-uk-23.protonvpn.net|149.40.48.225|1|1|0
+United Kingdom|London|UK#338|node-uk-13.protonvpn.net|146.70.96.66|1|1|0
+United Kingdom|London|UK#355|node-uk-15.protonvpn.net|146.70.179.50|1|1|0
+United Kingdom|London|UK#372|node-uk-18.protonvpn.net|146.70.179.98|1|1|0
+United Kingdom|London|UK#389|node-uk-16.protonvpn.net|146.70.179.34|1|1|0
+United Kingdom|London|UK#406|node-uk-17.protonvpn.net|146.70.179.18|1|1|0
+United Kingdom|London|UK#443|node-uk-24.protonvpn.net|149.40.48.106|1|1|0
+United Kingdom|London|UK#470|node-uk-25.protonvpn.net|149.40.48.107|1|1|0
+United Kingdom|London|UK#497|node-uk-26.protonvpn.net|79.127.146.101|1|1|0
+United Kingdom|London|UK#525|node-uk-27.protonvpn.net|79.127.146.1|1|1|0
+United Kingdom|London|UK#553|node-uk-28.protonvpn.net|79.127.146.206|1|1|0
+United Kingdom|London|UK#581|node-uk-29.protonvpn.net|79.127.146.51|1|1|0
+United Kingdom|London|UK#609|node-uk-30.protonvpn.net|79.127.146.156|1|1|0
+United Kingdom|London|UK#723|node-uk-34.protonvpn.net|84.20.17.193|1|1|0
+United Kingdom|London|UK#753|node-uk-35.protonvpn.net|84.20.17.194|1|1|0
+United Kingdom|London|UK#783|node-uk-36.protonvpn.net|84.20.17.195|1|1|0
+United Kingdom|London|UK#813|node-uk-37.protonvpn.net|84.20.17.196|1|1|0
+United Kingdom|London|UK#843|node-uk-38.protonvpn.net|84.20.17.197|1|1|0
+United Kingdom|London|UK#873|node-uk-39.protonvpn.net|84.20.17.198|1|1|0
+United Kingdom|Manchester|UK#1000|node-uk-43.protonvpn.net|84.233.251.33|1|1|0
+United Kingdom|Manchester|UK#959|node-uk-42.protonvpn.net|84.233.251.34|1|1|0
+United States|Ashburn|US-VA#100|node-us-207.protonvpn.net|154.47.22.65|1|1|0
+United States|Ashburn|US-VA#127|node-us-224.protonvpn.net|154.47.22.90|1|1|0
+United States|Ashburn|US-VA#142|node-us-390.protonvpn.net|89.222.100.65|1|1|0
+United States|Ashburn|US-VA#159|node-us-391.protonvpn.net|89.222.100.66|1|1|0
+United States|Ashburn|US-VA#16|node-us-325.protonvpn.net|149.102.227.1|1|1|0
+United States|Ashburn|US-VA#175|node-us-406.protonvpn.net|89.222.100.67|1|1|0
+United States|Ashburn|US-VA#191|node-us-455.protonvpn.net|89.222.100.68|1|1|0
+United States|Ashburn|US-VA#1|node-us-119.protonvpn.net|185.156.46.33|1|1|0
+United States|Ashburn|US-VA#44|node-us-326.protonvpn.net|149.102.227.30|1|1|0
+United States|Ashburn|US-VA#72|node-us-254.protonvpn.net|149.88.18.193|1|1|0
+United States|Atlanta|SE-US#30|node-us-314.protonvpn.net|185.159.156.143|1|1|0
+United States|Atlanta|US-GA#133|node-us-247.protonvpn.net|149.22.94.28|1|1|0
+United States|Atlanta|US-GA#159|node-us-248.protonvpn.net|149.22.94.55|1|1|0
+United States|Atlanta|US-GA#185|node-us-249.protonvpn.net|149.22.94.1|1|1|0
+United States|Atlanta|US-GA#211|node-us-69.protonvpn.net|89.187.170.135|1|1|0
+United States|Atlanta|US-GA#225|node-us-59.protonvpn.net|89.187.171.239|1|1|0
+United States|Atlanta|US-GA#239|node-us-121.protonvpn.net|45.134.140.33|1|1|0
+United States|Atlanta|US-GA#253|node-us-225.protonvpn.net|45.134.140.46|1|1|0
+United States|Atlanta|US-GA#267|node-us-314.protonvpn.net|149.22.94.86|1|1|0
+United States|Atlanta|US-GA#29-TOR|us-ga-29-tor.protonvpn.net|89.187.171.248|1|1|0
+United States|Atlanta|US-GA#293|node-us-315.protonvpn.net|45.134.140.59|1|1|0
+United States|Atlanta|US-GA#319|node-us-316.protonvpn.net|149.22.94.113|1|1|0
+United States|Atlanta|US-GA#345|node-us-327.protonvpn.net|149.102.242.30|1|1|0
+United States|Atlanta|US-GA#373|node-us-328.protonvpn.net|149.102.242.59|1|1|0
+United States|Atlanta|US-GA#401|node-us-329.protonvpn.net|149.102.242.1|1|1|0
+United States|Atlanta|US-GA#429|node-us-392.protonvpn.net|89.222.103.1|1|1|0
+United States|Atlanta|US-GA#446|node-us-393.protonvpn.net|89.222.103.7|1|1|0
+United States|Atlanta|US-GA#463|node-us-394.protonvpn.net|89.222.103.5|1|1|0
+United States|Atlanta|US-GA#480|node-us-395.protonvpn.net|89.222.103.4|1|1|0
+United States|Atlanta|US-GA#497|node-us-396.protonvpn.net|89.222.103.6|1|1|0
+United States|Atlanta|US-GA#514|node-us-397.protonvpn.net|89.222.103.2|1|1|0
+United States|Atlanta|US-GA#548|node-us-399.protonvpn.net|89.222.103.3|1|1|0
+United States|Atlanta|US-GA#565|node-us-398.protonvpn.net|89.222.103.8|1|1|0
+United States|Boston|US-MA#100|node-us-408.protonvpn.net|79.127.160.216|1|1|0
+United States|Boston|US-MA#116|node-us-409.protonvpn.net|62.93.176.129|1|1|0
+United States|Boston|US-MA#147|node-us-410.protonvpn.net|62.93.176.130|1|1|0
+United States|Boston|US-MA#178|node-us-411.protonvpn.net|79.127.160.244|1|1|0
+United States|Boston|US-MA#1|node-us-317.protonvpn.net|79.127.160.187|1|1|0
+United States|Boston|US-MA#209|node-us-412.protonvpn.net|62.93.176.131|1|1|0
+United States|Boston|US-MA#29|node-us-318.protonvpn.net|79.127.160.158|1|1|0
+United States|Boston|US-MA#57|node-us-319.protonvpn.net|79.127.160.129|1|1|0
+United States|Charlotte|US-NC#1|node-us-375.protonvpn.net|192.144.20.2|1|1|0
+United States|Chicago|US-IL#1000|node-us-498.protonvpn.net|66.234.152.2|1|1|0
+United States|Chicago|US-IL#1015|node-us-500.protonvpn.net|66.234.159.2|1|1|0
+United States|Chicago|US-IL#127|node-us-240.protonvpn.net|87.249.134.138|1|1|0
+United States|Chicago|US-IL#153|node-us-241.protonvpn.net|87.249.134.139|1|1|0
+United States|Chicago|US-IL#1|node-us-320.protonvpn.net|79.127.136.46|1|1|0
+United States|Chicago|US-IL#200|node-us-204.protonvpn.net|154.47.25.129|1|1|0
+United States|Chicago|US-IL#225|node-us-206.protonvpn.net|154.47.25.161|1|1|0
+United States|Chicago|US-IL#248|node-us-130.protonvpn.net|89.187.180.27|1|1|0
+United States|Chicago|US-IL#261|node-us-135.protonvpn.net|89.187.180.40|1|1|0
+United States|Chicago|US-IL#274|node-us-205.protonvpn.net|154.47.25.145|1|1|0
+United States|Chicago|US-IL#296|node-us-300.protonvpn.net|79.127.220.251|1|1|0
+United States|Chicago|US-IL#322|node-us-301.protonvpn.net|79.127.220.243|1|1|0
+United States|Chicago|US-IL#348|node-us-304.protonvpn.net|79.127.136.65|1|1|0
+United States|Chicago|US-IL#374|node-us-305.protonvpn.net|79.127.136.92|1|1|0
+United States|Chicago|US-IL#428|node-us-321.protonvpn.net|154.47.25.206|1|1|0
+United States|Chicago|US-IL#456|node-us-322.protonvpn.net|79.127.136.58|1|1|0
+United States|Chicago|US-IL#45|node-us-129.protonvpn.net|89.187.180.14|1|1|0
+United States|Chicago|US-IL#484|node-us-364.protonvpn.net|79.127.187.156|1|1|0
+United States|Chicago|US-IL#512|node-us-365.protonvpn.net|79.127.136.193|1|1|0
+United States|Chicago|US-IL#540|node-us-366.protonvpn.net|79.127.187.185|1|1|0
+United States|Chicago|US-IL#568|node-us-367.protonvpn.net|79.127.187.214|1|1|0
+United States|Chicago|US-IL#596|node-us-389.protonvpn.net|79.127.136.222|1|1|0
+United States|Chicago|US-IL#624|node-us-480.protonvpn.net|79.127.187.245|1|1|0
+United States|Chicago|US-IL#651|node-us-481.protonvpn.net|79.127.187.244|1|1|0
+United States|Chicago|US-IL#678|node-us-482.protonvpn.net|79.127.187.243|1|1|0
+United States|Chicago|US-IL#705|node-us-483.protonvpn.net|79.127.187.246|1|1|0
+United States|Chicago|US-IL#732|node-us-448.protonvpn.net|66.234.152.34|1|1|0
+United States|Chicago|US-IL#760|node-us-492.protonvpn.net|66.234.152.66|1|1|0
+United States|Chicago|US-IL#788|node-us-493.protonvpn.net|66.234.152.98|1|1|0
+United States|Chicago|US-IL#816|node-us-494.protonvpn.net|66.234.152.130|1|1|0
+United States|Chicago|US-IL#844|node-us-495.protonvpn.net|66.234.152.162|1|1|0
+United States|Chicago|US-IL#872|node-us-496.protonvpn.net|66.234.152.194|1|1|0
+United States|Chicago|US-IL#900|node-us-497.protonvpn.net|66.234.159.34|1|1|0
+United States|Chicago|US-IL#958|node-us-499.protonvpn.net|66.234.152.226|1|1|0
+United States|Columbus|US-OH#1|node-us-313.protonvpn.net|146.70.84.2|1|1|0
+United States|Dallas|US-TX#100|node-us-239.protonvpn.net|146.70.217.98|1|1|0
+United States|Dallas|US-TX#128|node-us-108.protonvpn.net|89.187.164.241|1|1|0
+United States|Dallas|US-TX#147|node-us-75.protonvpn.net|89.187.175.129|1|1|0
+United States|Dallas|US-TX#161|node-us-109.protonvpn.net|89.187.164.246|1|1|0
+United States|Dallas|US-TX#175|node-us-203.protonvpn.net|37.19.200.26|1|1|0
+United States|Dallas|US-TX#190|node-us-57.protonvpn.net|89.187.175.132|1|1|0
+United States|Dallas|US-TX#203|node-us-222.protonvpn.net|37.19.200.27|1|1|0
+United States|Dallas|US-TX#217|node-us-298.protonvpn.net|95.173.217.2|1|1|0
+United States|Dallas|US-TX#243|node-us-299.protonvpn.net|95.173.217.29|1|1|0
+United States|Dallas|US-TX#29|node-us-125.protonvpn.net|146.70.58.130|1|1|0
+United States|Dallas|US-TX#354|node-us-378.protonvpn.net|95.173.217.158|1|1|0
+United States|Dallas|US-TX#382|node-us-379.protonvpn.net|95.173.217.129|1|1|0
+United States|Dallas|US-TX#410|node-us-377.protonvpn.net|95.173.217.187|1|1|0
+United States|Dallas|US-TX#438|node-us-441.protonvpn.net|95.173.217.219|1|1|0
+United States|Dallas|US-TX#468|node-us-442.protonvpn.net|95.173.217.217|1|1|0
+United States|Dallas|US-TX#498|node-us-443.protonvpn.net|95.173.217.216|1|1|0
+United States|Dallas|US-TX#528|node-us-444.protonvpn.net|95.173.217.218|1|1|0
+United States|Dallas|US-TX#558|node-us-445.protonvpn.net|95.173.217.220|1|1|0
+United States|Dallas|US-TX#588|node-us-463.protonvpn.net|95.173.217.221|1|1|0
+United States|Dallas|US-TX#618|node-us-464.protonvpn.net|95.173.217.222|1|1|0
+United States|Dallas|US-TX#63|node-us-238.protonvpn.net|146.70.217.66|1|1|0
+United States|Denver|US-CO#100|node-us-93.protonvpn.net|212.102.44.161|1|1|0
+United States|Denver|US-CO#109|node-us-302.protonvpn.net|95.173.221.33|1|1|0
+United States|Denver|US-CO#135|node-us-306.protonvpn.net|95.173.221.92|1|1|0
+United States|Denver|US-CO#161|node-us-307.protonvpn.net|95.173.221.65|1|1|0
+United States|Denver|US-CO#187|node-us-361.protonvpn.net|95.173.221.129|1|1|0
+United States|Denver|US-CO#21-TOR|us-co-21-tor.protonvpn.net|84.17.63.17|1|1|0
+United States|Denver|US-CO#215|node-us-362.protonvpn.net|95.173.221.187|1|1|0
+United States|Denver|US-CO#243|node-us-363.protonvpn.net|95.173.221.158|1|1|0
+United States|Denver|US-CO#271|node-us-440.protonvpn.net|95.173.221.216|1|1|0
+United States|Denver|US-CO#301|node-us-439.protonvpn.net|95.173.221.217|1|1|0
+United States|Denver|US-CO#331|node-us-484.protonvpn.net|95.173.221.221|1|1|0
+United States|Denver|US-CO#361|node-us-485.protonvpn.net|95.173.221.218|1|1|0
+United States|Denver|US-CO#391|node-us-486.protonvpn.net|95.173.221.220|1|1|0
+United States|Denver|US-CO#421|node-us-487.protonvpn.net|95.173.221.219|1|1|0
+United States|Denver|US-CO#44|node-us-94.protonvpn.net|212.102.44.166|1|1|0
+United States|Denver|US-CO#62|node-us-74.protonvpn.net|84.17.63.54|1|1|0
+United States|Denver|US-CO#76|node-us-58.protonvpn.net|84.17.63.8|1|1|0
+United States|Detroit|US-MI#1|node-us-376.protonvpn.net|192.144.21.2|1|1|0
+United States|Houston|US-TX#648|node-us-449.protonvpn.net|79.127.183.234|1|1|0
+United States|Houston|US-TX#678|node-us-450.protonvpn.net|79.127.183.236|1|1|0
+United States|Houston|US-TX#708|node-us-451.protonvpn.net|79.127.183.238|1|1|0
+United States|Houston|US-TX#738|node-us-452.protonvpn.net|79.127.183.237|1|1|0
+United States|Houston|US-TX#768|node-us-453.protonvpn.net|79.127.183.233|1|1|0
+United States|Houston|US-TX#798|node-us-491.protonvpn.net|79.127.183.235|1|1|0
+United States|Los Angeles|IS-US#53|node-us-387.protonvpn.net|185.159.158.163|1|1|0
+United States|Los Angeles|US-CA#1000|node-us-433.protonvpn.net|149.34.251.132|1|1|0
+United States|Los Angeles|US-CA#1029|node-us-434.protonvpn.net|149.34.251.135|1|1|0
+United States|Los Angeles|US-CA#1059|node-us-435.protonvpn.net|149.34.251.130|1|1|0
+United States|Los Angeles|US-CA#1089|node-us-436.protonvpn.net|149.34.251.131|1|1|0
+United States|Los Angeles|US-CA#143|node-us-164.protonvpn.net|89.45.4.2|1|1|0
+United States|Los Angeles|US-CA#155|node-us-165.protonvpn.net|146.70.174.130|1|1|0
+United States|Los Angeles|US-CA#167|node-us-166.protonvpn.net|146.70.174.146|1|1|0
+United States|Los Angeles|US-CA#179|node-us-167.protonvpn.net|146.70.174.162|1|1|0
+United States|Los Angeles|US-CA#191|node-us-168.protonvpn.net|146.70.174.178|1|1|0
+United States|Los Angeles|US-CA#203|node-us-169.protonvpn.net|146.70.174.194|1|1|0
+United States|Los Angeles|US-CA#215|node-us-171.protonvpn.net|146.70.174.82|1|1|0
+United States|Los Angeles|US-CA#227|node-us-172.protonvpn.net|146.70.174.210|1|1|0
+United States|Los Angeles|US-CA#239|node-us-173.protonvpn.net|146.70.174.226|1|1|0
+United States|Los Angeles|US-CA#251|node-us-174.protonvpn.net|146.70.174.242|1|1|0
+United States|Los Angeles|US-CA#283|node-us-209.protonvpn.net|146.70.195.82|1|1|0
+United States|Los Angeles|US-CA#295|node-us-210.protonvpn.net|146.70.195.34|1|1|0
+United States|Los Angeles|US-CA#307|node-us-211.protonvpn.net|146.70.127.242|1|1|0
+United States|Los Angeles|US-CA#319|node-us-212.protonvpn.net|146.70.195.98|1|1|0
+United States|Los Angeles|US-CA#331|node-us-242.protonvpn.net|149.22.80.1|1|1|0
+United States|Los Angeles|US-CA#357|node-us-243.protonvpn.net|149.22.80.28|1|1|0
+United States|Los Angeles|US-CA#383|node-us-244.protonvpn.net|149.22.80.55|1|1|0
+United States|Los Angeles|US-CA#487|node-us-253.protonvpn.net|149.22.80.82|1|1|0
+United States|Los Angeles|US-CA#554|node-us-66.protonvpn.net|185.230.126.146|1|1|0
+United States|Los Angeles|US-CA#567|node-us-357.protonvpn.net|149.88.30.1|1|1|0
+United States|Los Angeles|US-CA#595|node-us-358.protonvpn.net|149.88.30.59|1|1|0
+United States|Los Angeles|US-CA#623|node-us-359.protonvpn.net|149.88.30.30|1|1|0
+United States|Los Angeles|US-CA#651|node-us-383.protonvpn.net|149.102.228.221|1|1|0
+United States|Los Angeles|US-CA#678|node-us-384.protonvpn.net|149.102.228.193|1|1|0
+United States|Los Angeles|US-CA#705|node-us-385.protonvpn.net|149.102.228.85|1|1|0
+United States|Los Angeles|US-CA#732|node-us-386.protonvpn.net|149.102.228.1|1|1|0
+United States|Los Angeles|US-CA#759|node-us-387.protonvpn.net|149.102.228.29|1|1|0
+United States|Los Angeles|US-CA#786|node-us-388.protonvpn.net|149.102.228.57|1|1|0
+United States|Los Angeles|US-CA#89|node-us-122.protonvpn.net|138.199.35.97|1|1|0
+United States|Los Angeles|US-CA#909|node-us-430.protonvpn.net|149.34.251.137|1|1|0
+United States|Los Angeles|US-CA#939|node-us-431.protonvpn.net|149.34.251.129|1|1|0
+United States|Los Angeles|US-CA#969|node-us-432.protonvpn.net|149.34.251.133|1|1|0
+United States|McAllen|US-TX#269|node-us-308.protonvpn.net|79.127.147.3|1|1|0
+United States|McAllen|US-TX#297|node-us-309.protonvpn.net|79.127.147.1|1|1|0
+United States|McAllen|US-TX#325|node-us-310.protonvpn.net|79.127.147.2|1|1|0
+United States|Memphis|US-TN#1|node-us-311.protonvpn.net|146.70.8.2|1|1|0
+United States|Miami|CH-US#10|node-us-178.protonvpn.net|62.169.136.215|1|1|0
+United States|Miami|US-FL#101|node-us-181.protonvpn.net|146.70.147.114|1|1|0
+United States|Miami|US-FL#109|node-us-456.protonvpn.net|84.20.27.39|1|1|0
+United States|Miami|US-FL#112|node-us-457.protonvpn.net|84.20.27.38|1|1|0
+United States|Miami|US-FL#141|node-us-458.protonvpn.net|84.20.27.37|1|1|0
+United States|Miami|US-FL#175|node-us-459.protonvpn.net|84.20.27.36|1|1|0
+United States|Miami|US-FL#176|node-us-213.protonvpn.net|146.70.183.162|1|1|0
+United States|Miami|US-FL#188|node-us-214.protonvpn.net|146.70.183.146|1|1|0
+United States|Miami|US-FL#1|node-us-229.protonvpn.net|149.88.17.129|1|1|0
+United States|Miami|US-FL#200|node-us-215b.protonvpn.net|146.70.183.130|1|1|0
+United States|Miami|US-FL#236|node-us-227.protonvpn.net|149.102.224.162|1|1|0
+United States|Miami|US-FL#259|node-us-228.protonvpn.net|149.102.224.175|1|1|0
+United States|Miami|US-FL#282|node-us-182.protonvpn.net|146.70.51.210|1|1|0
+United States|Miami|US-FL#299|node-us-183.protonvpn.net|45.87.214.18|1|1|0
+United States|Miami|US-FL#316|node-us-185.protonvpn.net|146.70.45.114|1|1|0
+United States|Miami|US-FL#333|node-us-446.protonvpn.net|138.199.50.150|1|1|0
+United States|Miami|US-FL#363|node-us-447.protonvpn.net|138.199.50.149|1|1|0
+United States|Miami|US-FL#398|node-us-490.protonvpn.net|84.20.27.40|1|1|0
+United States|Miami|US-FL#53|node-us-176.protonvpn.net|146.70.45.226|1|1|0
+United States|Miami|US-FL#65|node-us-177.protonvpn.net|37.221.112.194|1|1|0
+United States|Miami|US-FL#77|node-us-178.protonvpn.net|37.221.112.210|1|1|0
+United States|Miami|US-FL#89|node-us-179.protonvpn.net|146.70.183.18|1|1|0
+United States|New York|US-NY#166|node-us-187.protonvpn.net|146.70.202.178|1|1|0
+United States|New York|US-NY#178|node-us-188.protonvpn.net|146.70.202.162|1|1|0
+United States|New York|US-NY#190|node-us-189.protonvpn.net|146.70.202.146|1|1|0
+United States|New York|US-NY#286|node-us-218.protonvpn.net|146.70.115.162|1|1|0
+United States|New York|US-NY#435|node-us-201.protonvpn.net|149.102.226.193|1|1|0
+United States|New York|US-NY#465|node-us-134.protonvpn.net|89.187.178.173|1|1|0
+United States|New York|US-NY#482|node-us-118.protonvpn.net|146.70.72.162|1|1|0
+United States|New York|US-NY#499|node-us-190.protonvpn.net|146.70.202.130|1|1|0
+United States|New York|US-NY#516|node-us-144.protonvpn.net|146.70.72.130|1|1|0
+United States|New York|US-NY#533|node-us-192.protonvpn.net|146.70.202.98|1|1|0
+United States|New York|US-NY#550|node-us-216.protonvpn.net|31.13.189.226|1|1|0
+United States|New York|US-NY#567|node-us-194.protonvpn.net|146.70.202.66|1|1|0
+United States|New York|US-NY#584|node-us-195.protonvpn.net|146.70.202.50|1|1|0
+United States|New York|US-NY#601|node-us-67.protonvpn.net|193.148.18.82|1|1|0
+United States|New York|US-NY#614|node-us-197.protonvpn.net|146.70.202.18|1|1|0
+United States|New York|US-NY#631|node-us-217.protonvpn.net|31.13.189.242|1|1|0
+United States|New York|US-NY#648|node-us-360.protonvpn.net|149.88.21.1|1|1|0
+United States|New York|US-NY#676|node-us-380.protonvpn.net|149.40.49.1|1|1|0
+United States|New York|US-NY#704|node-us-381.protonvpn.net|149.40.49.30|1|1|0
+United States|New York|US-NY#732|node-us-382.protonvpn.net|149.88.21.30|1|1|0
+United States|New York|US-NY#760|node-us-468.protonvpn.net|149.88.21.122|1|1|0
+United States|New York|US-NY#790|node-us-469.protonvpn.net|149.88.21.121|1|1|0
+United States|New York|US-NY#820|node-us-470.protonvpn.net|149.88.21.120|1|1|0
+United States|New York|US-NY#850|node-us-472.protonvpn.net|149.88.21.118|1|1|0
+United States|Philadelphia|US-PA#1|node-us-312.protonvpn.net|146.70.156.2|1|1|0
+United States|Phoenix|US-AZ#100|node-us-126.protonvpn.net|193.37.254.66|1|1|0
+United States|Phoenix|US-AZ#105|node-us-260.protonvpn.net|72.14.148.2|1|1|0
+United States|Phoenix|US-AZ#127|node-us-261.protonvpn.net|72.14.148.25|1|1|0
+United States|Phoenix|US-AZ#150|node-us-208.protonvpn.net|193.37.254.178|1|1|0
+United States|Salt Lake City|US-UT#100|node-us-548.protonvpn.net|198.44.139.83|1|1|0
+United States|Salt Lake City|US-UT#41|node-us-226.protonvpn.net|74.63.204.210|1|1|0
+United States|Salt Lake City|US-UT#53|node-us-547.protonvpn.net|198.44.139.75|1|1|0
+United States|San Jose|US-CA#21|node-us-323.protonvpn.net|79.127.185.193|1|1|0
+United States|San Jose|US-CA#409|node-us-250.protonvpn.net|149.36.48.153|1|1|0
+United States|San Jose|US-CA#435|node-us-251.protonvpn.net|149.36.48.154|1|1|0
+United States|San Jose|US-CA#461|node-us-252.protonvpn.net|149.36.48.155|1|1|0
+United States|San Jose|US-CA#49|node-us-324.protonvpn.net|79.127.185.222|1|1|0
+United States|San Jose|US-CA#513|node-us-255.protonvpn.net|149.22.84.89|1|1|0
+United States|San Jose|US-CA#77|node-us-120.protonvpn.net|156.146.54.97|1|1|0
+United States|San Jose|US-CA#813|node-us-400.protonvpn.net|79.127.185.251|1|1|0
+United States|San Jose|US-CA#829|node-us-401.protonvpn.net|79.127.185.162|1|1|0
+United States|San Jose|US-CA#845|node-us-402.protonvpn.net|79.127.185.161|1|1|0
+United States|San Jose|US-CA#861|node-us-403.protonvpn.net|79.127.185.165|1|1|0
+United States|San Jose|US-CA#877|node-us-404.protonvpn.net|79.127.185.164|1|1|0
+United States|San Jose|US-CA#893|node-us-405.protonvpn.net|79.127.185.166|1|1|0
+United States|Seattle|US-WA#100|node-us-246.protonvpn.net|149.102.254.78|1|1|0
+United States|Seattle|US-WA#109|node-us-123.protonvpn.net|156.146.51.78|1|1|0
+United States|Seattle|US-WA#126|node-us-124.protonvpn.net|156.146.51.65|1|1|0
+United States|Seattle|US-WA#143|node-us-223.protonvpn.net|149.102.254.65|1|1|0
+United States|Seattle|US-WA#160|node-us-355.protonvpn.net|149.40.62.62|1|1|0
+United States|Seattle|US-WA#188|node-us-356.protonvpn.net|149.40.62.91|1|1|0
+United States|Seattle|US-WA#216|node-us-368.protonvpn.net|149.22.88.149|1|1|0
+United States|Seattle|US-WA#244|node-us-422.protonvpn.net|149.40.51.227|1|1|0
+United States|Seattle|US-WA#304|node-us-424.protonvpn.net|149.40.51.226|1|1|0
+United States|Seattle|US-WA#334|node-us-425.protonvpn.net|149.40.51.232|1|1|0
+United States|Seattle|US-WA#364|node-us-426.protonvpn.net|149.40.51.228|1|1|0
+United States|Seattle|US-WA#394|node-us-427.protonvpn.net|149.40.51.225|1|1|0
+United States|Seattle|US-WA#424|node-us-428.protonvpn.net|149.40.51.233|1|1|0
+United States|Seattle|US-WA#57|node-us-245.protonvpn.net|149.102.254.77|1|1|0
+United States|Secaucus|US-NJ#100|node-us-258.protonvpn.net|163.5.171.56|1|1|0
+United States|Secaucus|US-NJ#101|node-us-259.protonvpn.net|163.5.171.83|1|1|0
+United States|Secaucus|US-NJ#126|node-us-230.protonvpn.net|205.142.240.210|1|1|0
+United States|Secaucus|US-NJ#152|node-us-369.protonvpn.net|151.243.141.2|1|1|0
+United States|Secaucus|US-NJ#182|node-us-370.protonvpn.net|151.243.141.3|1|1|0
+United States|Secaucus|US-NJ#212|node-us-371.protonvpn.net|151.243.141.4|1|1|0
+United States|Secaucus|US-NJ#242|node-us-372.protonvpn.net|151.243.141.5|1|1|0
+United States|Secaucus|US-NJ#25|node-us-256.protonvpn.net|163.5.171.2|1|1|0
+United States|Secaucus|US-NJ#272|node-us-373.protonvpn.net|151.243.141.6|1|1|0
+United States|Secaucus|US-NJ#50|node-us-257.protonvpn.net|163.5.171.29|1|1|0
+United States|Washington|US-DC#100|node-us-237.protonvpn.net|217.138.198.246|1|1|0
+United States|Washington|US-DC#242|node-us-535.protonvpn.net|170.23.224.3|1|1|0
+United States|Washington|US-DC#26|node-us-127.protonvpn.net|185.247.68.50|1|1|0
+United States|Washington|US-DC#271|node-us-536.protonvpn.net|170.23.224.29|1|1|0
+United States|Washington|US-DC#38|node-us-221.protonvpn.net|104.234.212.26|1|1|0
+Uruguay|Montevideo|UY#1|node-uy-01.protonvpn.net|135.136.15.2|1|1|0
+Uruguay|Montevideo|UY#31|uy-02.protonvpn.net|134.82.73.176|1|1|0
+Uzbekistan|Tashkent|UZ#1|uz-05.protonvpn.net|134.82.74.16|1|1|0
+Uzbekistan|Tashkent|UZ#25|uz-02.protonvpn.net|79.135.105.204|1|1|0
+Uzbekistan|Tashkent|UZ#30|node-uz-03.protonvpn.net|217.138.10.130|1|1|0
+Venezuela|Caracas|VE#100|ve-09.protonvpn.net|86.106.121.3|1|1|0
+Venezuela|Caracas|VE#1|ve-01.protonvpn.net|45.83.145.1|1|1|0
+Venezuela|Caracas|VE#25|ve-02.protonvpn.net|45.83.145.25|1|1|0
+Venezuela|Caracas|VE#48|ve-03.protonvpn.net|45.83.145.50|1|1|0
+Vietnam|Hanoi|SE-VN#1|node-vn-01.protonvpn.net|185.159.156.85|1|1|0
+Vietnam|Hanoi|VN#1|node-vn-01.protonvpn.net|188.214.152.226|1|1|0
+Yemen|Sana'a|YE#1|ye-02.protonvpn.net|79.135.105.208|1|1|0
+Yemen|Sana'a|YE#5|ye-03.protonvpn.net|74.118.126.240|1|1|0
+Zimbabwe|Harare|ZW#1|node-zw-01.protonvpn.net|135.136.25.2|1|1|0

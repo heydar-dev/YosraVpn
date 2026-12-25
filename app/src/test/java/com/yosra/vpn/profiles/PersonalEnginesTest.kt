@@ -103,6 +103,20 @@ class PersonalEnginesTest {
     }
 
     @Test
+    fun protonCatalogProfileParses() {
+        val server = ProtonServer(
+            country = "Netherlands", city = "Amsterdam", name = "NL-FREE#1",
+            hostname = "node-nl-01.protonvpn.net", ip = "1.2.3.4",
+            tcp = true, udp = true, free = true,
+        )
+        val profile = ProtonOpenVpnCatalog.profile(server, "udp", "user1", "secret1")
+        assertEquals(ProxyProtocol.OPENVPN, profile.protocol)
+        assertEquals("1.2.3.4", profile.serverHost)
+        assertTrue(profile.name.contains("Free"))
+        assertFalse(ProfileUriParser.canonicalUri(profile).contains("secret1"))
+    }
+
+    @Test
     fun tcpRemoteAndCredentialRequirement() {
         val tcp = protonOvpn.replace("proto udp", "proto tcp").replace("1194", "443")
         val profile = OpenVpnConfParser.parse(tcp, username = "u", password = "p")
