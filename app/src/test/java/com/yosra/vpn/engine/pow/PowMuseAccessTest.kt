@@ -130,6 +130,31 @@ class PowMuseAccessTest {
     }
 
     @Test
+    fun `rotation tries twelve distinct servers`() {
+        assertEquals(12, PowMuseAccess.MAX_ATTEMPTS)
+        assertTrue(PowMuseAccess.MAX_ROTATION_RESTARTS > PowMuseAccess.MAX_ATTEMPTS)
+    }
+
+    @Test
+    fun `repeat blocked server is not distinct`() {
+        val ids = setOf("srv1")
+        val ips = setOf("1.2.3.4")
+        assertFalse(PowMuseAccess.isDistinctServer("srv1", "5.6.7.8", ids, ips))
+        assertFalse(PowMuseAccess.isDistinctServer("srv2", "1.2.3.4", ids, ips))
+        assertTrue(PowMuseAccess.isDistinctServer("srv2", "5.6.7.8", ids, ips))
+        assertTrue(PowMuseAccess.isDistinctServer("", "", ids, ips))
+    }
+
+    @Test
+    fun `automatic rotation cycles launch countries strict stays`() {
+        assertEquals("DE", PowMuseAccess.rotationRegion("DE", 3))
+        assertEquals(null, PowMuseAccess.rotationRegion(null, 0))
+        val seen = (1..12).map { PowMuseAccess.rotationRegion(null, it) }
+        assertTrue(seen.all { it != null && PowMuseAccess.isSupportedCountry(it) })
+        assertTrue(seen.distinct().size >= 10)
+    }
+
+    @Test
     fun `supported country set matches launch reporting`() {
         assertTrue(PowMuseAccess.isSupportedCountry("US"))
         assertTrue(PowMuseAccess.isSupportedCountry("gb"))

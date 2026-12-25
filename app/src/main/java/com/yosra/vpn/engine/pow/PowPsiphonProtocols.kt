@@ -279,6 +279,7 @@ internal object PowPsiphonProtocols {
         regionBias: Boolean = false,
         warpChain: Boolean = false,
         noIranTrace: Boolean = false,
+        disableReplay: Boolean = false,
     ): String {
         val config = JSONObject().apply {
             put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
@@ -313,7 +314,14 @@ internal object PowPsiphonProtocols {
             }
             put("InproxyEnabled", false)
             put("InproxyAllowClient", false)
-            put("EstablishTunnelServerAffinityGracePeriodMilliseconds", SERVER_AFFINITY_GRACE_MS)
+            // Muse rotation: a blocked server must not be replayed
+            // or affinity-moved to the front on the next start
+            // (run-131 log: same server 3 of 4 attempts).
+            if (disableReplay) put("DisableReplay", true)
+            put(
+                "EstablishTunnelServerAffinityGracePeriodMilliseconds",
+                if (disableReplay) 0 else SERVER_AFFINITY_GRACE_MS,
+            )
             if (direct && !noIranTrace) {
                 // Untunneled dials use UpstreamProxyURL when one is set, so
                 // behind WARP this would turn into a WARP-only exit. Only the

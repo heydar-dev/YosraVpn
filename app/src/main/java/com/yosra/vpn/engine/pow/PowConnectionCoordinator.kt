@@ -158,6 +158,12 @@ class PowConnectionCoordinator(
     @Volatile private var chainEntryMode = false
     @Volatile private var museAcceptedExitIp = ""
     @Volatile private var museAcceptedExitCountry = ""
+    /** Diagnostic ID of the Psiphon server currently connected. */
+    @Volatile private var activePsiphonServerId = ""
+    /** Muse rotation: region asked of the next Psiphon start. */
+    @Volatile private var museRotationRegion: String? = null
+    /** Muse rotation serial; >0 = fresh data dir + no replay. */
+    @Volatile private var museRotationSerial = 0
     @Volatile private var xrayExitActive = false
     @Volatile private var fastSwitchExitActive = false
     @Volatile private var xrayExitCountry = ""
@@ -296,10 +302,20 @@ class PowConnectionCoordinator(
         // «دسترسی به میوس» leaves no Iran trace: the .ir domestic
         // direct split is off for the whole session, so nothing
         // resolves or connects on the phone network.
-        val iranOn = NetworkGuardStore.get(appContext).snapshot().iranDirect &&
-            !store.snapshot().museAccess
+        val museOn = store.snapshot().validated().museAccess
+        val iranOn = NetworkGuardStore.get(appContext).snapshot().iranDirect && !museOn
         DomesticDirect.applyEnabled(iranOn)
         PowSocksConnectOnly.setDomesticDirect(iranOn)
+        museRotationRegion = null
+        museRotationSerial = 0
+        activePsiphonServerId = ""
+        if (museOn) {
+            AppLogRepository.info(
+                LogSource.POW,
+                "Muse access on: .ir domestic direct split OFF for the whole " +
+                    "session, Psiphon DeviceRegion=exit country, no SplitTunnelRegions",
+            )
+        }
         stopRequested.set(false)
         sessionGeneration.incrementAndGet()
         txBytes.set(0L)
@@ -2773,15 +2789,17 @@ class PowConnectionCoordinator(
         val generation = sessionGeneration.get()
         val ladder = activeLadder()
         val strategy = ladder.getOrElse(ladderIndex) { ladder.first() }
-        val bias = regionPhase && regionPhaseBias
+        val rotationRegion = museRotationRegion
+        val bias = rotationRegion == null && regionPhase && regionPhaseBias
         val preferred = when {
+            rotationRegion != null -> rotationRegion
             bias -> PowRegions.egressRegion(regionPhaseTried)
             regionPhase || keepExit -> PowRegions.egressRegion(currentSettings.exitCountryCode)
             else -> null
         }
         val configJson = PowPsiphonProtocols.buildConfig(
             socksPort = socksPort,
-            dataDirectory = innerDataDirectory(),
+            dataDirectory = innerDataDirectory(museRotationSerial),
             preferredRegion = preferred,
             strategy = strategy,
             optimizedMode = currentSettings.optimizedMode,
@@ -2789,7 +2807,18 @@ class PowConnectionCoordinator(
             regionBias = bias,
             warpChain = !directPsiphon,
             noIranTrace = currentSettings.museAccess,
+            disableReplay = museRotationSerial > 0,
         )
+        if (currentSettings.museAccess) {
+            val cfg = runCatching { JSONObject(configJson) }.getOrNull()
+            AppLogRepository.info(
+                LogSource.POW,
+                "Muse access config: DeviceRegion=${cfg?.optString("DeviceRegion")} " +
+                    "SplitTunnelRegions=${cfg?.has("SplitTunnelRegions")} " +
+                    "DisableReplay=${cfg?.optBoolean("DisableReplay")} " +
+                    "domesticDirect=${DomesticDirect.enabled} rotationSerial=$museRotationSerial",
+            )
+        }
         psiphonGeneration.set(generation)
         lastPsiphonConfig = configJson
         if (!innerClient().start(configJson, mayStart)) return false
@@ -2817,9 +2846,18 @@ class PowConnectionCoordinator(
         return true
     }
 
-    private fun innerDataDirectory(): String {
-        val dir = appContext.getDir("yosra-pow-inner", 0)
-        return dir.absolutePath
+    private fun innerDataDirectory(rotationSerial: Int = 0): String {
+        // Rotation starts get a fresh data directory: the persisted
+        // datastore holds server affinity / moved-to-front replay
+        // state that returned the same blocked server (run-131).
+        // Bootstrap entries are supplied on every start, so a fresh
+        // directory still has the full server list.
+        val name = if (rotationSerial > 0) {
+            "yosra-pow-inner-muse-$rotationSerial"
+        } else {
+            "yosra-pow-inner"
+        }
+        return appContext.getDir(name, 0).absolutePath
     }
 
     private class InnerAttempt(val path: PowMasquePath.Lease?) {
@@ -2855,17 +2893,36 @@ class PowConnectionCoordinator(
         if (!connectPsiphonThroughLadder(keepExit, retune)) return false
         if (!currentSettings.museAccess || warpOnly || chainEntryMode) return true
         val strictCountry = PowRegions.egressRegion(currentSettings.exitCountryCode)
-        var attempt = 1
+        if (strictCountry != null && !PowMuseAccess.isSupportedCountry(strictCountry)) {
+            PowStatusStore.note(
+                "Muse access: chosen exit country $strictCountry " +
+                    "is not a Muse launch country; pick a supported " +
+                    "country or Automatic",
+                true,
+            )
+            return true
+        }
+        // Distinct servers only count (Heydar 25 Dec: why only 4,
+        // and run-131 replayed one server 3 of 4 times). Up to
+        // MAX_ATTEMPTS distinct blocked servers, cycling Muse
+        // launch countries when Automatic, then the Xray hunt.
+        val blockedServerIds = mutableSetOf<String>()
+        val blockedExitIps = mutableSetOf<String>()
+        var distinctBlocked = 0
+        var restarts = 0
         while (true) {
             if (stopRequested.get()) return false
+            val attempt = distinctBlocked + 1
             PowStatusStore.note(
                 "Muse access: checking Muse through the exit " +
-                    "(server $attempt of ${PowMuseAccess.MAX_ATTEMPTS})",
+                    "(distinct server $attempt of ${PowMuseAccess.MAX_ATTEMPTS})",
             )
             val probe = PowMuseAccess.probe(socksPort)
+            val serverId = activePsiphonServerId
             AppLogRepository.info(
                 LogSource.POW,
-                "Muse access probe attempt=$attempt/${PowMuseAccess.MAX_ATTEMPTS} " +
+                "Muse access probe distinct=$attempt/${PowMuseAccess.MAX_ATTEMPTS} " +
+                    "restarts=$restarts server=$serverId " +
                     "verdict=${probe.verdict} http=${probe.httpStatus} " +
                     "exitCountry=${probe.exitCountry.ifBlank { "unknown" }} " +
                     "proxy=${probe.proxyFlag} hosting=${probe.hostingFlag} " +
@@ -2873,90 +2930,107 @@ class PowConnectionCoordinator(
             )
             when (probe.verdict) {
                 PowMuseAccess.Verdict.ACCEPTED -> {
-                    // Cache the accepted exit identity for this
-                    // session so recovery can recognise it.
                     museAcceptedExitIp = probe.exitIp
                     museAcceptedExitCountry = probe.exitCountry
                     PowStatusStore.note(
                         "Muse access: exit IP reputation is clean" +
                             if (probe.exitCountry.isNotBlank()) {
                                 " (exit country ${probe.exitCountry}, " +
-                                    "not proxy/hosting)"
+                                    "not proxy/hosting, distinct server $attempt)"
                             } else {
                                 ""
                             },
                     )
+                    museRotationRegion = null
                     return true
                 }
                 PowMuseAccess.Verdict.NETWORK_ERROR -> {
-                    // Not proof of a block: keep this server, never loop.
                     PowStatusStore.note(
                         "Muse access: exit IP reputation could not be " +
                             "verified (muse.ai answering is not proof); " +
                             "keeping this exit without rotating",
                     )
+                    museRotationRegion = null
                     return true
                 }
                 PowMuseAccess.Verdict.BLOCKED -> {
-                    if (!PowMuseAccess.shouldRotate(probe.verdict, attempt)) {
-                        // Psiphon pool is limited and may be entirely
-                        // flagged: move to the larger Xray pool.
+                    val distinct = PowMuseAccess.isDistinctServer(
+                        serverId, probe.exitIp, blockedServerIds, blockedExitIps,
+                    )
+                    if (distinct) {
+                        distinctBlocked += 1
+                        if (serverId.isNotBlank()) blockedServerIds += serverId
+                        if (probe.exitIp.isNotBlank()) blockedExitIps += probe.exitIp
+                    } else {
+                        AppLogRepository.warning(
+                            LogSource.POW,
+                            "Muse access: same blocked server returned " +
+                                "(server=$serverId); not counted, rotating again " +
+                                "with replay disabled and a fresh data directory",
+                        )
+                        PowStatusStore.note(
+                            "Muse access: same blocked server returned; " +
+                                "not counted, trying a different server " +
+                                "($distinctBlocked distinct blocked so far)",
+                            true,
+                        )
+                    }
+                    if (distinctBlocked >= PowMuseAccess.MAX_ATTEMPTS ||
+                        restarts >= PowMuseAccess.MAX_ROTATION_RESTARTS
+                    ) {
+                        AppLogRepository.info(
+                            LogSource.POW,
+                            "Muse access: Psiphon rotation exhausted " +
+                                "(distinctBlocked=$distinctBlocked restarts=$restarts); " +
+                                "starting Xray chained-exit hunt",
+                        )
+                        PowStatusStore.note(
+                            "Muse access: $distinctBlocked distinct Psiphon servers " +
+                                "blocked; trying Xray exits behind WARP",
+                            true,
+                        )
                         if (tryMuseXrayExit(strictCountry)) return true
                         PowStatusStore.note(
                             "Muse access: still blocked after " +
-                                "${PowMuseAccess.MAX_ATTEMPTS} Psiphon servers " +
+                                "$distinctBlocked distinct Psiphon servers " +
                                 "and the Xray hunt; staying connected on Psiphon",
                             true,
                         )
+                        museRotationRegion = null
                         return true
                     }
-                    if (strictCountry != null &&
-                        !PowMuseAccess.isSupportedCountry(strictCountry)
-                    ) {
-                        // Rotating inside a country Muse has not
-                        // launched in cannot help, and the strict
-                        // choice is never changed silently.
-                        PowStatusStore.note(
-                            "Muse access: chosen exit country $strictCountry " +
-                                "is not a Muse launch country; pick a supported " +
-                                "country or Automatic",
-                            true,
-                        )
-                        return true
-                    }
-                    attempt += 1
+                    restarts += 1
+                    museRotationSerial = restarts
+                    museRotationRegion = PowMuseAccess.rotationRegion(
+                        strictCountry, distinctBlocked,
+                    )
                     PowStatusStore.note(
                         "Muse access: exit IP is flagged proxy/hosting or " +
-                            "blocked; trying another " +
-                            "Psiphon server ($attempt of ${PowMuseAccess.MAX_ATTEMPTS})" +
-                            if (strictCountry != null) {
-                                " in the same country $strictCountry"
-                            } else {
-                                ""
+                            "blocked; trying another distinct Psiphon server " +
+                            "(${distinctBlocked + 1} of ${PowMuseAccess.MAX_ATTEMPTS})" +
+                            when {
+                                strictCountry != null -> " in the same country $strictCountry"
+                                museRotationRegion != null -> " in ${museRotationRegion}"
+                                else -> ""
                             },
                         true,
                     )
-                    // Exit-only restart: carrier stays, traffic stays
-                    // pointed at the (briefly down) Psiphon SOCKS.
                     PowSocksConnectOnly.setFailFast(true)
                     try {
                         discardPsiphonClient()
+                        activePsiphonServerId = ""
                         if (stopRequested.get()) return false
                         delay(600)
                         armRegionPhase(retune = true)
                         ladderIndex = rememberedLadderStart()
                         ladderAttempts = 0
-                        val keep = PowRegions.egressRegion(
-                            PowMuseAccess.rotationCountry(
-                                currentSettings.exitCountryCode, attempt,
-                            ),
-                        ) != null
-                        if (!connectPsiphonThroughLadder(keep, retune = true)) {
+                        if (!connectPsiphonThroughLadder(keepExit = true, retune = true)) {
                             PowStatusStore.note(
                                 "Muse access: replacement Psiphon server did not " +
                                     "connect in time",
                                 true,
                             )
+                            museRotationRegion = null
                             return false
                         }
                     } finally {
@@ -2978,8 +3052,26 @@ class PowConnectionCoordinator(
         if (directPsiphon || psiphonOnly || warpOnly || chainEntryMode ||
             stopRequested.get() || !aetherCore.isRunning() || !aetherCore.isReady()
         ) {
+            // Never skip the hunt silently (run-131 log showed no
+            // hunt at all): name the exact guard that stopped it.
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Muse Xray hunt skipped: directPsiphon=$directPsiphon " +
+                    "psiphonOnly=$psiphonOnly warpOnly=$warpOnly " +
+                    "chainEntry=$chainEntryMode stop=${stopRequested.get()} " +
+                    "coreRunning=${aetherCore.isRunning()} coreReady=${aetherCore.isReady()}",
+            )
+            PowStatusStore.note(
+                "Muse access: Xray hunt cannot run on this path; staying on Psiphon",
+                true,
+            )
             return false
         }
+        AppLogRepository.info(
+            LogSource.POW,
+            "Muse Xray hunt starting: strictCountry=${strictCountry ?: "auto"} " +
+                "proxyMode=$proxyMode currentExitSocks=$socksPort",
+        )
         val exitPort = if (proxyMode) socksPort else PowCoreConfig.XRAY_EXIT_SOCKS_PORT
         val exitAddress = if (proxyMode) {
             runCatching {
@@ -2996,6 +3088,7 @@ class PowConnectionCoordinator(
                 discardPsiphonClient()
                 delay(600)
                 val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress, socksPort) { msg, warn ->
+                    AppLogRepository.info(LogSource.POW, msg)
                     PowStatusStore.note(msg, warn)
                 }
                 if (winner == null) {
@@ -3014,6 +3107,7 @@ class PowConnectionCoordinator(
             }
         }
         val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress, socksPort) { msg, warn ->
+            AppLogRepository.info(LogSource.POW, msg)
             PowStatusStore.note(msg, warn)
         } ?: return false
         // Switch relay to the verified Xray exit, drop old splices
@@ -3304,6 +3398,9 @@ class PowConnectionCoordinator(
         AppLogRepository.info(
             LogSource.POW,
             when {
+                currentSettings.museAccess ->
+                    "Split: OFF in Muse access mode (.ir names go through the tunnel, " +
+                        "no SplitTunnelRegions, DeviceRegion=exit country)"
                 directPsiphon && proxyMode -> "Split: Psiphon sends IR destinations direct (SplitTunnelRegions=IR)"
                 directPsiphon -> "Split: Psiphon sends IR destinations direct; .ir names go direct from the TUN relay"
                 proxyMode -> "Split: off in proxy mode behind WARP (Psiphon own-region split would exit via WARP)"
@@ -3505,8 +3602,10 @@ class PowConnectionCoordinator(
             }
             if (text.startsWith("ActiveTunnel:")) {
                 runCatching {
-                    activeTunnelProtocol = JSONObject(text.substringAfter("ActiveTunnel:").trim())
-                        .optString("protocol")
+                    val active = JSONObject(text.substringAfter("ActiveTunnel:").trim())
+                    activeTunnelProtocol = active.optString("protocol")
+                    active.optString("diagnosticID").takeIf { it.isNotBlank() }
+                        ?.let { activePsiphonServerId = it }
                     PowLiveExit.updatePath { it.copy(psiphonProtocol = activeTunnelProtocol) }
                 }
             }

@@ -71,6 +71,11 @@ internal class PowMuseXrayExit(context: Context) {
         note: (String, Boolean) -> Unit,
     ): Winner? {
         var candidates = candidates(strictCountry)
+        AppLogRepository.info(
+            LogSource.POW,
+            "Muse Xray hunt pool: ${candidates.size} cached candidates " +
+                "strictCountry=${strictCountry ?: "auto"}",
+        )
         // Pre-filter: known exit IPs already flagged proxy/hosting
         // are dropped before connecting (Heydar 25 Dec: a single
         // Xray US exit was still blocked — datacenter IP). Unknown
@@ -230,6 +235,11 @@ internal class PowMuseXrayExit(context: Context) {
     /** Cache-only candidates: verified catalog first, provisional second. */
     private fun candidates(strictCountry: String?): List<Candidate> {
         val store = AutoConfigStore(appContext)
+        AppLogRepository.info(
+            LogSource.POW,
+            "Muse Xray cache: verifiedCatalog=${store.countryCatalog().size} " +
+                "cachedFeedUris=${store.cachedFeedUris().size}",
+        )
         val now = System.currentTimeMillis()
         fun wanted(country: String): Boolean =
             PowMuseAccess.isSupportedCountry(country) &&

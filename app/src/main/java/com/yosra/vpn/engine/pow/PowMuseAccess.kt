@@ -30,10 +30,23 @@ import kotlinx.coroutines.withContext
  * the exit — the steps say so honestly instead of looping forever.
  */
 internal object PowMuseAccess {
-    /** Psiphon servers probed per connect (first included). Heydar
-     * 25 Dec: Psiphon pool is limited and may be entirely flagged
-     * by Muse, so cap low and move to the larger Xray pool sooner. */
-    const val MAX_ATTEMPTS = 4
+    /** Distinct Psiphon servers probed per connect (first included).
+     * Heydar 25 Dec: why only 4? Try distinct servers until the
+     * pool is exhausted or this bound, then the Xray hunt. Repeats
+     * of an already-blocked server never count toward it. */
+    const val MAX_ATTEMPTS = 12
+
+    /** Hard bound on rotation restarts incl. repeat servers, so a
+     * pool that keeps replaying one server cannot loop forever. */
+    const val MAX_ROTATION_RESTARTS = 24
+
+    /** Muse launch countries Psiphon advertises, cycled during
+     * rotation when no strict country is chosen (DE first attempt
+     * is the nearby bias; rotation then moves country to country). */
+    val ROTATION_COUNTRIES = listOf(
+        "GB", "NL", "FR", "US", "CA", "CH", "SE", "FI",
+        "JP", "SG", "AU", "DE", "IE", "ES", "IT", "NO",
+    )
 
     /** Xray chained-exit configs probed after Psiphon, bounded. */
     const val MAX_XRAY_ATTEMPTS = 30
@@ -142,6 +155,30 @@ internal object PowMuseAccess {
         require(attempt >= 1) { "attempt is 1-based" }
         return PowRegions.normalize(selectedCountry)
     }
+
+    /**
+     * Region asked of the next rotation start. A strict user choice
+     * is kept on every attempt; Automatic cycles Muse launch
+     * countries so 12 distinct servers are not all drawn from one
+     * flagged national pool. [distinctBlocked] is how many distinct
+     * servers have been blocked so far (1-based next attempt - 1).
+     */
+    fun rotationRegion(strictCountry: String?, distinctBlocked: Int): String? {
+        if (strictCountry != null) return strictCountry
+        if (distinctBlocked <= 0) return null
+        return ROTATION_COUNTRIES[(distinctBlocked - 1) % ROTATION_COUNTRIES.size]
+    }
+
+    /** A server is distinct only if neither its diagnostic ID nor
+     * its measured exit IP was already blocked this connect. */
+    fun isDistinctServer(
+        serverId: String,
+        exitIp: String,
+        blockedServerIds: Set<String>,
+        blockedExitIps: Set<String>,
+    ): Boolean =
+        (serverId.isBlank() || serverId !in blockedServerIds) &&
+            (exitIp.isBlank() || exitIp !in blockedExitIps)
 
     /**
      * Probe through the Psiphon exit SOCKS only: muse.ai (no
