@@ -225,6 +225,7 @@ internal fun SettingsScreen(
                 onAdvancedSettingsClick = onAdvancedSettingsClick,
                 onPowSettingsClick = onPowSettingsClick,
                 onTorSettingsClick = onTorSettingsClick,
+                onPersonalSettingsClick = onPersonalSettingsClick,
                 onDomainsClick = { domainsOpen = true },
             )
         }
@@ -240,6 +241,7 @@ private fun GeneralSettingsContent(
     onAdvancedSettingsClick: () -> Unit,
     onPowSettingsClick: () -> Unit,
     onTorSettingsClick: () -> Unit,
+    onPersonalSettingsClick: () -> Unit = {},
     onDomainsClick: () -> Unit,
 ) {
     val context = LocalContext.current

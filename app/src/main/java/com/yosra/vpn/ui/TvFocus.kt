@@ -82,6 +82,8 @@ internal class HomeRemoteFocus {
     val engineXray = FocusRequester()
     val engineTor = FocusRequester()
     val enginePow = FocusRequester()
+    val engineOpenVpn = FocusRequester()
+    val engineWireGuard = FocusRequester()
     val connect = FocusRequester()
     val profile = FocusRequester()
     val ping = FocusRequester()
@@ -103,6 +105,8 @@ internal class HomeRemoteFocus {
         HomeRemoteSlot.EngineXray -> engineXray
         HomeRemoteSlot.EngineTor -> engineTor
         HomeRemoteSlot.EnginePow -> enginePow
+        HomeRemoteSlot.EngineOpenVpn -> engineOpenVpn
+        HomeRemoteSlot.EngineWireGuard -> engineWireGuard
         HomeRemoteSlot.Connect -> connect
         HomeRemoteSlot.Profile -> profile
         HomeRemoteSlot.Ping -> ping
