@@ -132,6 +132,10 @@ private fun XraySettingsPanel() {
     var ovpnPassword by remember { mutableStateOf("") }
     val profileStore = remember(context) { ProfileStore(context) }
     fun importWireGuard(text: String) {
+        if (!text.contains("[Interface]", ignoreCase = true) || !text.contains("[Peer]", ignoreCase = true)) {
+            wgResult = homeTextFor(persian, "This is not a WireGuard .conf file (no [Interface]/[Peer]).", "این فایل کانفیگ WireGuard نیست (بخش [Interface]/[Peer] ندارد).")
+            return
+        }
         val result = profileStore.importText(text)
         wgResult = if (result.importedCount > 0) {
             val newest = result.library.customProfiles.first()
@@ -142,6 +146,11 @@ private fun XraySettingsPanel() {
         }
     }
     fun importOpenVpn(text: String, username: String = "", password: String = "") {
+        val lower = text.lowercase()
+        if (!lower.contains("remote ") && !lower.contains("<ca>") && !lower.contains("dev tun")) {
+            wgResult = homeTextFor(persian, "This is not an OpenVPN .ovpn file.", "این فایل کانفیگ OpenVPN نیست.")
+            return
+        }
         if (OpenVpnConfParser.needsCredentials(text) && username.isBlank()) {
             ovpnPendingText = text
             return
@@ -453,7 +462,7 @@ PowSwitchRow(
             XraySection(
                 icon = Icons.Outlined.FileOpen,
                 title = homeText("Personal WireGuard / OpenVPN", "کانفیگ شخصی WireGuard و OpenVPN"),
-                summary = homeText("Personal .conf, e.g. Proton free", "کانفیگ شخصی ‎.conf‎، مثل پروتون رایگان"),
+                summary = if (personalSettings.amneziaJunkEnabled) homeText("AmneziaWG obfuscation ON", "مبهم‌سازی AmneziaWG روشن است") else homeText("AmneziaWG obfuscation OFF", "مبهم‌سازی AmneziaWG خاموش است"),
                 accent = accent,
             ) {
                 Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
@@ -465,7 +474,7 @@ PowSwitchRow(
                         PowButton(
                             text = homeText("Choose .conf file", "انتخاب فایل ‎.conf‎"),
                             enabled = true, accent = accent, filled = true, modifier = Modifier.weight(1f),
-                        ) { wgFilePicker.launch(arrayOf("text/*", "application/octet-stream")) }
+                        ) { wgFilePicker.launch(arrayOf("*/*")) }
                         PowButton(
                             text = homeText("Paste text", "چسباندن متن"),
                             enabled = true, accent = accent, filled = false, modifier = Modifier.weight(1f),
@@ -475,10 +484,10 @@ PowSwitchRow(
                 }
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,
-                    title = homeText("Amnezia obfuscation", "مبهم‌سازی Amnezia"),
+                    title = homeText("AmneziaWG obfuscation", "مبهم‌سازی AmneziaWG"),
                     subtitle = homeText(
-                        "Plain WireGuard is recognised and dropped on filtered networks. Junk packets before the handshake let the same config connect through the AmneziaWG engine. AmneziaWG configs always use their own parameters.",
-                        "وایرگارد ساده روی شبکهٔ فیلترشده شناخته و قطع می‌شود. بسته‌های اضافی قبل از هندشیک می‌گذارند همان کانفیگ با موتور AmneziaWG وصل شود. کانفیگ‌های AmneziaWG همیشه پارامترهای خودشان را دارند.",
+                        "ON by default — this is how Amnezia is activated: turn this switch on, then connect your WireGuard profile. Junk packets before the handshake let a plain config connect through the AmneziaWG engine on filtered networks. AmneziaWG configs always use their own parameters.",
+                        "به‌صورت پیش‌فرض روشن است — فعال کردن Amnezia همین است: این کلید را روشن کن و بعد پروفایل WireGuard را وصل کن. بسته‌های اضافی قبل از هندشیک می‌گذارند کانفیگ ساده روی شبکهٔ فیلترشده با موتور AmneziaWG وصل شود. کانفیگ‌های AmneziaWG همیشه پارامترهای خودشان را دارند.",
                     ),
                     checked = personalSettings.amneziaJunkEnabled,
                     accent = accent,
@@ -487,6 +496,17 @@ PowSwitchRow(
                         personalStore.save(personalSettings)
                     },
                 )
+                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 4.dp)) {
+                    PowHint(
+                        if (personalSettings.amneziaJunkEnabled) homeText(
+                            "AmneziaWG is ON (Jc=${personalSettings.junkCount} Jmin=${personalSettings.junkMinSize} Jmax=${personalSettings.junkMaxSize}). Connecting a WireGuard profile uses it automatically.",
+                            "AmneziaWG روشن است (Jc=${personalSettings.junkCount} Jmin=${personalSettings.junkMinSize} Jmax=${personalSettings.junkMaxSize}). اتصال پروفایل WireGuard خودکار از آن استفاده می‌کند.",
+                        ) else homeText(
+                            "AmneziaWG is OFF. Plain WireGuard may be dropped on filtered networks.",
+                            "AmneziaWG خاموش است. وایرگارد ساده روی شبکهٔ فیلترشده ممکن است قطع شود.",
+                        ),
+                    )
+                }
                 if (personalSettings.amneziaJunkEnabled) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = PowPad, vertical = 4.dp),
@@ -515,7 +535,7 @@ PowSwitchRow(
                         PowButton(
                             text = homeText("Choose .ovpn file", "انتخاب فایل ‎.ovpn‎"),
                             enabled = true, accent = accent, filled = true, modifier = Modifier.weight(1f),
-                        ) { ovpnFilePicker.launch(arrayOf("text/*", "application/octet-stream")) }
+                        ) { ovpnFilePicker.launch(arrayOf("*/*")) }
                         PowButton(
                             text = homeText("Paste text", "چسباندن متن"),
                             enabled = true, accent = accent, filled = false, modifier = Modifier.weight(1f),

@@ -1046,7 +1046,12 @@ class YosraVpnService : VpnService() {
             AutoBootstrapStore.reset()
             activeAutoUri = null
             com.yosra.vpn.auto.XrayLiveFlow.beginManual(profile.name)
-            com.yosra.vpn.auto.XrayLiveFlow.start(com.yosra.vpn.auto.XrayFlowStageId.CONNECT, profile.name)
+            com.yosra.vpn.auto.XrayLiveFlow.start(
+                com.yosra.vpn.auto.XrayFlowStageId.CONNECT, profile.name,
+                if (profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.WIREGUARD) {
+                    listOf("amnezia" to "off")
+                } else emptyList(),
+            )
             connectRoutes(token, settings, profile)
             return
         }

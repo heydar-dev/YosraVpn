@@ -518,7 +518,7 @@ internal fun ConfigsScreen(
             } else {
                 null
             },
-            onImport = { importer.launch(arrayOf("text/*", "application/octet-stream")) },
+            onImport = { importer.launch(arrayOf("*/*")) },
             onSave = {
                 runCatching {
                     val id = editingId

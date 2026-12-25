@@ -114,13 +114,19 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             "$engineLabel · ${profile.serverHost}:${profile.serverPort}",
             listOf(
                 "engine" to engineLabel,
-                "junk" to (params["jc"]?.let { "Jc=$it Jmin=${params["jmin"]} Jmax=${params["jmax"]}" } ?: "off"),
+                "amnezia" to when {
+                    ownParams.isNotEmpty() -> "on (config params: " + params.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}=${it.value}" } + ")"
+                    params.isNotEmpty() -> "on (Jc=${params["jc"]} Jmin=${params["jmin"]} Jmax=${params["jmax"]})"
+                    else -> "off"
+                },
             ),
         )
         AppLogRepository.info(
             LogSource.PERSONAL,
             "$engineLabel starting endpoint=${profile.serverHost}:${profile.serverPort} " +
-                "params=${params.keys.sorted().joinToString(",").ifBlank { "none" }}",
+                "amnezia=${if (params.isEmpty()) "off" else "on"} " +
+                "source=${if (ownParams.isNotEmpty()) "config" else if (params.isEmpty()) "none" else "settings"} " +
+                "params=${params.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}=${it.value}" }.ifBlank { "none" }}",
         )
         val addresses = profile.wgAddresses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         check(addresses.isNotEmpty()) { "WireGuard config has no interface address" }
