@@ -52,6 +52,8 @@ internal object PowGatewaySpeedProbe {
         val valid: Boolean,
         /** Endpoint used, or why it failed (raw log detail). */
         val reason: String = "",
+        /** HTTP status when the endpoint answered non-200; 0 = no answer. */
+        val httpStatus: Int = 0,
     )
 
     enum class Decision {
@@ -157,6 +159,11 @@ internal object PowGatewaySpeedProbe {
             )
             if (result.valid && result.bytes > 0L && !result.stalled) {
                 ""
+            } else if (result.httpStatus in 400..499) {
+                // TLS handshake + a real HTTP answer (e.g. 403 from
+                // speed.cloudflare.com) proves the carrier passes data;
+                // the endpoint refusing the probe is not a dead gateway.
+                ""
             } else {
                 "zero-data gateway: bytes=${result.bytes} " +
                     "stalled=${result.stalled} ${result.reason}"
@@ -220,6 +227,7 @@ internal object PowGatewaySpeedProbe {
                 return Result(
                     kbps = 0, bytes = 0L, stalled = false, valid = false,
                     reason = "${endpoint.host}: HTTP $status",
+                    httpStatus = status,
                 )
             }
             skipHeaders(input, deadlineMs)

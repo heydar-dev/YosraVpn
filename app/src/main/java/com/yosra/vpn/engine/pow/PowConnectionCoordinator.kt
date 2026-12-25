@@ -1209,13 +1209,15 @@ class PowConnectionCoordinator(
                         "Bigger-pool scan: fast scan returned only rejected gateways",
                     )
                 }
-                return gatewayRescanPlan(
+                val turboPlan = gatewayRescanPlan(
                     ready,
                     budgetMs = 0L,
-                    scanMode = PowCoreConfig.SCAN_BALANCED,
-                ).copy(
-                    balancedPoolScan = true,
-                    budgetMs = BALANCED_POOL_SCAN_BUDGET_MS,
+                    scanMode = PowCoreConfig.SCAN_TURBO,
+                )
+                return turboPlan.copy(
+                    budgetMs = OfficialAetherCore.defaultAttemptTimeoutMs(
+                        turboPlan.settings,
+                    ),
                 )
             }
             if (attemptsUsed < maxAttempts && turboScan && !balancedEscalationUsed &&
@@ -1502,13 +1504,15 @@ class PowConnectionCoordinator(
                     nextBestPlan(ready)
                 } else {
                     balancedEscalationUsed = true
-                    gatewayRescanPlan(
+                    val turboPlan = gatewayRescanPlan(
                         ready,
                         budgetMs = 0L,
-                        scanMode = PowCoreConfig.SCAN_BALANCED,
-                    ).copy(
-                        balancedPoolScan = true,
-                        budgetMs = BALANCED_POOL_SCAN_BUDGET_MS,
+                        scanMode = currentSettings.scanMode,
+                    )
+                    turboPlan.copy(
+                        budgetMs = OfficialAetherCore.defaultAttemptTimeoutMs(
+                            turboPlan.settings,
+                        ),
                     )
                 }) ?: run {
                     outerGateFailed = true
@@ -1661,7 +1665,10 @@ class PowConnectionCoordinator(
                         return null
                     }
                 } else {
-                    gatewayRescanPlan(ready, FAST_RANK_SCAN_BUDGET_MS)
+                    gatewayRescanPlan(
+                        ready,
+                        OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
+                    )
                 }
                 continue
             }
@@ -1954,9 +1961,9 @@ class PowConnectionCoordinator(
 
     /**
      * Fresh-scan plan for this attempt only (never saved), no cached
-     * gateway, budget capped by the caller. Fast keeps its thorough
-     * scan (default); Best's one scan after a cached gateway passes
-     * the user's chosen mode exactly. The carrier is pinned to the
+     * gateway, budget capped by the caller. The user's selected scan
+     * mode governs every attempt, retry and fallback: turbo stays
+     * turbo, never a silent thorough scan (Heydar 25 Dec). The carrier is pinned to the
      * one that just worked so an Auto session does not waste the
      * scan re-trying the other carrier; a manual user pin is kept
      * exactly and never flipped.
@@ -1964,7 +1971,7 @@ class PowConnectionCoordinator(
     private fun gatewayRescanPlan(
         ready: OfficialAetherCore.Ready,
         budgetMs: Long,
-        scanMode: String = PowCoreConfig.SCAN_THOROUGH,
+        scanMode: String = currentSettings.scanMode,
     ): OuterAttemptPlan {
         val pinnedChoice = when (currentSettings.carrierChoice) {
             // Manual pins and the gool carrier stay exactly as chosen;
@@ -2256,6 +2263,8 @@ class PowConnectionCoordinator(
                 // never the full ~50s thorough walk per candidate.
                 // Carrier pinned to the one carrying the live leg
                 // (manual pin/gool kept exactly by the plan).
+                val backgroundPoolScan =
+                    currentSettings.scanMode != PowCoreConfig.SCAN_TURBO
                 val plan = gatewayRescanPlan(
                     OfficialAetherCore.Ready(
                         label = "MASQUE",
@@ -2264,7 +2273,11 @@ class PowConnectionCoordinator(
                         exitLocation = null,
                         elapsedMs = 0L,
                     ),
-                    FAST_RANK_SCAN_BUDGET_MS,
+                    if (backgroundPoolScan) {
+                        FAST_RANK_SCAN_BUDGET_MS
+                    } else {
+                        OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings)
+                    },
                 )
                 val poolReady = try {
                     // Own identity only: a seeded copy of the live
@@ -2279,7 +2292,7 @@ class PowConnectionCoordinator(
                         plan.settings,
                         plan.budgetMs,
                         quickReconnect = false,
-                        balancedPoolScan = true,
+                        balancedPoolScan = backgroundPoolScan,
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
