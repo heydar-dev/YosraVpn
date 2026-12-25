@@ -6,6 +6,8 @@ internal enum class HomeRemoteSlot {
     EngineXray,
     EngineTor,
     EnginePow,
+    EngineOpenVpn,
+    EngineWireGuard,
     Connect,
     Profile,
     Ping,
@@ -63,6 +65,16 @@ internal object HomeRemoteNavigation {
         HomeRemoteSlot.EnginePow -> engineRailAction(
             dpad = dpad,
             up = HomeRemoteSlot.EngineTor,
+            down = HomeRemoteSlot.EngineOpenVpn,
+        )
+        HomeRemoteSlot.EngineOpenVpn -> engineRailAction(
+            dpad = dpad,
+            up = HomeRemoteSlot.EnginePow,
+            down = HomeRemoteSlot.EngineWireGuard,
+        )
+        HomeRemoteSlot.EngineWireGuard -> engineRailAction(
+            dpad = dpad,
+            up = HomeRemoteSlot.EngineOpenVpn,
             down = HomeRemoteSlot.Connect,
         )
         HomeRemoteSlot.Connect -> when (dpad) {

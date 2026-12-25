@@ -151,6 +151,7 @@ internal fun ConfigsScreen(
     activeProfileId: String? = null,
     activeEndpoint: ProfileEndpoint? = null,
     onSwitchProfile: () -> Unit = {},
+    personalKind: PersonalKind? = null,
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -261,7 +262,13 @@ internal fun ConfigsScreen(
         val selectionChanged = library.selectedId != profile.id
         val activeChanged = activeProfileId != profile.id
         if (!selectionChanged && (connectionState != ConnectionState.CONNECTED || !activeChanged)) return
-        if (selectionChanged) library = store.select(profile.id)
+        if (selectionChanged) {
+            library = if (personalKind == null) {
+                store.select(profile.id)
+            } else {
+                store.selectPersonal(profile.id)
+            }
+        }
         if (connectionState == ConnectionState.CONNECTED && activeChanged) {
             notify(if (isPersian) "در حال تغییر به ${profile.name}…" else "Switching to ${profile.name}...")
             onSwitchProfile()
@@ -361,8 +368,18 @@ internal fun ConfigsScreen(
     val latencyValues = delayStates.mapNotNull { (id, delay) ->
         (delay as? DelayUiState.Ready)?.millis?.let { id to it }
     }.toMap()
+    val scopedProfiles = when (personalKind) {
+        PersonalKind.OPENVPN -> library.customProfiles.filter {
+            it.protocol == ProxyProtocol.OPENVPN
+        }
+        PersonalKind.WIREGUARD -> library.customProfiles.filter {
+            it.protocol == ProxyProtocol.WIREGUARD ||
+                it.protocol == ProxyProtocol.AMNEZIAWG
+        }
+        null -> library.allProfiles
+    }
     val displayedProfiles = sortProfilesByLatency(
-        library.allProfiles,
+        scopedProfiles,
         latencyValues,
         sortOrder,
         resolvedCountries,
@@ -387,14 +404,18 @@ internal fun ConfigsScreen(
                     header = {
                         Spacer(Modifier.height(8.dp))
                         ConfigsTopBar(
-                    count = library.customProfiles.size,
+                    count = if (personalKind == null) {
+                        library.customProfiles.size
+                    } else {
+                        scopedProfiles.size
+                    },
                     selectionMode = selectionMode,
                     selectedCount = markedIds.size,
                     testing = delayTesting,
                     sortOrder = sortOrder,
                     onSortOrderChange = { sortOrder = it },
                     onMenuClick = onMenuClick,
-                    onTestAll = { testDelay(library.allProfiles) },
+                    onTestAll = { testDelay(scopedProfiles) },
                     onEnterSelection = { selectionMode = true; markedIds = emptySet() },
                     onPhoneImport = if (wideShell) {
                         { phoneImportVisible = true }
@@ -402,7 +423,10 @@ internal fun ConfigsScreen(
                         null
                     },
                     onCancelSelection = { selectionMode = false; markedIds = emptySet() },
-                    onSelectAll = { markedIds = library.customProfiles.mapTo(linkedSetOf(), ProxyProfile::id) },
+                    onSelectAll = {
+                        markedIds = scopedProfiles.filterNot { it.isBuiltIn }
+                            .mapTo(linkedSetOf(), ProxyProfile::id)
+                    },
                     onExportSelected = ::exportMarkedProfiles,
                     onDeleteSelected = { if (markedIds.isNotEmpty()) bulkDeletePending = true },
                 )
@@ -420,7 +444,13 @@ internal fun ConfigsScreen(
                         ProfileRow(
                             profile = profile,
                             country = resolvedCountries[profile.id] ?: profile.country,
-                            selected = profile.id == library.selectedId,
+                            selected = profile.id == if (personalKind == null) {
+                                library.selectedId
+                            } else {
+                                store.selectedPersonalProfile(
+                                    personalKind == PersonalKind.OPENVPN,
+                                )?.id
+                            },
                             active = connectionState == ConnectionState.CONNECTED && profile.id == activeProfileId,
                             selectionMode = selectionMode,
                             marked = profile.id in markedIds,
@@ -450,8 +480,8 @@ internal fun ConfigsScreen(
                         )
                     }
 
-                    if (library.customProfiles.isEmpty()) {
-                        item { EmptyProfileHint() }
+                    if (scopedProfiles.isEmpty() || library.customProfiles.isEmpty()) {
+                        item { EmptyProfileHint(personalKind) }
                     }
                 }
                 }
@@ -963,7 +993,7 @@ private fun ProtocolBadge(protocol: ProxyProtocol, selected: Boolean, country: C
 }
 
 @Composable
-private fun EmptyProfileHint() {
+private fun EmptyProfileHint(personalKind: PersonalKind? = null) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -971,10 +1001,20 @@ private fun EmptyProfileHint() {
         Text(homeText("No custom profiles", "هنوز کانفیگ شخصی اضافه نشده"), color = Color(0xFFB8C5D5), fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
         Text(
-            homeText(
-                emptyProfileImportHintEnglish(LocalWideShell.current),
-                emptyProfileImportHintPersian(LocalWideShell.current),
-            ),
+            when (personalKind) {
+                PersonalKind.OPENVPN -> homeText(
+                    "Tap + to import an OpenVPN .ovpn file",
+                    "برای وارد کردن فایل ‎.ovpn‎ روی + بزن",
+                )
+                PersonalKind.WIREGUARD -> homeText(
+                    "Tap + to import a WireGuard .conf file",
+                    "برای وارد کردن فایل ‎.conf‎ روی + بزن",
+                )
+                null -> homeText(
+                    emptyProfileImportHintEnglish(LocalWideShell.current),
+                    emptyProfileImportHintPersian(LocalWideShell.current),
+                )
+            },
             color = YosraColors.TextSecondary,
             fontSize = 10.5.sp,
         )

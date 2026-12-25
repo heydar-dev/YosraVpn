@@ -576,7 +576,7 @@ class YosraVpnService : VpnService() {
             LogSource.SERVICE,
             "Connection requested engine=${activeEngine.id} mode=$activeConnectionMode",
         )
-        if (activeEngine.isXray) {
+        if (activeEngine.isXray || activeEngine.isPersonal) {
             profileStore.clearActive()
         }
         ConnectionStateStore.markConnecting()
@@ -601,6 +601,19 @@ class YosraVpnService : VpnService() {
                     when {
                         activeEngine.isTor -> connectTorEngine(token, settings)
                         activeEngine.isPow -> connectPowEngine(token, settings)
+                        activeEngine.isPersonal -> {
+                            val profile = profileStore.selectedPersonalProfile(
+                                activeEngine.isOpenVpn,
+                            ) ?: error(
+                                if (activeEngine.isOpenVpn) {
+                                    "No OpenVPN config imported yet"
+                                } else {
+                                    "No WireGuard config imported yet"
+                                },
+                            )
+                            com.yosra.vpn.auto.XrayLiveFlow.beginManual(profile.name)
+                            connectPersonalEngine(token, settings, profile)
+                        }
                         else -> {
                             val profile = profileStore.selectedProfile()
                             connectXray(token, settings, profile)
@@ -674,6 +687,15 @@ class YosraVpnService : VpnService() {
         PowSocksConnectOnly.setTrafficPaused(paused)
         DomesticSocksSplit.setTrafficPaused(paused)
         when {
+            activeEngine.isPersonal || personalActive -> {
+                // Personal engines own the TUN directly; there is no SOCKS
+                // layer to pause through. Keep the tunnel and say so.
+                if (paused) VpnPauseStore.setPaused(false)
+                AppLogRepository.info(
+                    LogSource.SERVICE,
+                    "Pause is not available for OpenVPN/WireGuard; tunnel kept",
+                )
+            }
             activeEngine.isPow || activeEngine.isTor -> {
                 // SOCKS split already honors the flag; live sockets were dropped in setTrafficPaused.
                 AppLogRepository.info(
@@ -733,6 +755,12 @@ class YosraVpnService : VpnService() {
             "Applying domestic-direct whitelist (${hosts.size}): ${hosts.take(8).joinToString()}",
         )
         when {
+            activeEngine.isPersonal || personalActive -> {
+                AppLogRepository.info(
+                    LogSource.SERVICE,
+                    "Whitelist applies on next OpenVPN/WireGuard connection (no live reload)",
+                )
+            }
             activeEngine.isPow || activeEngine.isTor -> {
                 // SOCKS match is live; nothing to rebuild.
                 AppLogRepository.info(LogSource.SERVICE, "Whitelist live for EoW/Tor SOCKS (no reload)")
@@ -856,7 +884,13 @@ class YosraVpnService : VpnService() {
             AppLogRepository.info(LogSource.SERVICE, "Profile switch ignored while a dedicated engine is selected")
             return
         }
-        val selected = profileStore.selectedProfile()
+        val engine = engineModeStore.snapshot()
+        val selected = if (engine.isPersonal) {
+            profileStore.selectedPersonalProfile(engine.isOpenVpn)
+                ?: profileStore.selectedProfile()
+        } else {
+            profileStore.selectedProfile()
+        }
         val active = profileStore.activeProfile()
         if (active?.id == selected.id) {
             AppLogRepository.info(LogSource.SERVICE, "Profile switch skipped; ${selected.name} is already active")
@@ -894,9 +928,19 @@ class YosraVpnService : VpnService() {
                     resourcesActive = false
                     profileStore.clearActive()
                     val settings = advancedSettingsStore.snapshot()
-                    val latestSelection = profileStore.selectedProfile()
+                    val latestSelection = if (engine.isPersonal) {
+                        profileStore.selectedPersonalProfile(engine.isOpenVpn)
+                            ?: profileStore.selectedProfile()
+                    } else {
+                        profileStore.selectedProfile()
+                    }
                     AppLogRepository.info(LogSource.SERVICE, "Reconnecting with ${latestSelection.name}")
-                    connectXray(token, settings, latestSelection)
+                    if (engine.isPersonal) {
+                        com.yosra.vpn.auto.XrayLiveFlow.beginManual(latestSelection.name)
+                        connectPersonalEngine(token, settings, latestSelection)
+                    } else {
+                        connectXray(token, settings, latestSelection)
+                    }
                 }
             } catch (_: CancellationException) {
                 
@@ -1035,7 +1079,10 @@ class YosraVpnService : VpnService() {
         profile: ProxyProfile,
         recovering: Boolean = false,
     ) {
-        if (!profile.isAuto && personalCoordinator.isPersonal(profile)) {
+        if (!profile.isAuto && (personalCoordinator.isPersonal(profile) ||
+                (activeEngine.isWireGuard &&
+                    profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.WIREGUARD))
+        ) {
             AutoBootstrapStore.reset()
             activeAutoUri = null
             com.yosra.vpn.auto.XrayLiveFlow.beginManual(profile.name)
@@ -2221,7 +2268,7 @@ class YosraVpnService : VpnService() {
 
     private fun maybePrewarm(reason: String) {
         if (!resourcesActive || ConnectionStateStore.state.value != ConnectionState.CONNECTED) return
-        if (activeEngine.isTor || activeEngine.isPow) return
+        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isPersonal) return
         if (!advancedSettingsStore.snapshot().prewarm) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastPrewarmAt < PREWARM_MIN_GAP_MS) return
@@ -2783,6 +2830,8 @@ class YosraVpnService : VpnService() {
         return when {
             engine.isTor -> "Tor"
             engine.isPow -> "EoW"
+            engine.isOpenVpn -> "OpenVPN"
+            engine.isWireGuard -> "WireGuard"
             else -> "Xray"
         }
     }
@@ -2812,6 +2861,8 @@ class YosraVpnService : VpnService() {
                 powEngineStore.snapshot().requestedExitCountry
             }
             engine.isTor -> torEngineStore.snapshot().exitCountryCode
+            engine.isPersonal -> profileStore.selectedPersonalProfile(engine.isOpenVpn)
+                ?.country?.countryCode
             else -> profileStore.selectedProfile().country.countryCode
         }
         return CountryMetadata.resolve(raw, null).takeIf { it.isKnown }

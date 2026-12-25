@@ -514,6 +514,8 @@ internal fun HomePingDialog(
 internal fun HomeConfigsDialog(
     visible: Boolean,
     library: ProfileLibrary,
+    profilesOverride: List<ProxyProfile>? = null,
+    titleOverride: String? = null,
     activeProfileId: String?,
     latencies: Map<String, Long>,
     onSelect: (ProxyProfile) -> Unit,
@@ -523,13 +525,14 @@ internal fun HomeConfigsDialog(
     val isPersian = LocalHomePersian.current
     val localizedFont = homeLocalizedFont()
     val firstRowFocus = remember { FocusRequester() }
+    val shownProfiles = profilesOverride ?: library.allProfiles
     AnimatedHomeMetricDialog(
         visible = visible,
-        title = homeText("Configurations", "کانفیگ‌ها"),
+        title = titleOverride ?: homeText("Configurations", "کانفیگ‌ها"),
         subtitle = if (isPersian) {
-            "${library.allProfiles.size} کانفیگ • برای انتخاب ضربه بزن"
+            "${shownProfiles.size} کانفیگ • برای انتخاب ضربه بزن"
         } else {
-            "${library.allProfiles.size} available • tap to select"
+            "${shownProfiles.size} available • tap to select"
         },
         icon = Icons.Outlined.Description,
         onDismissRequest = onDismissRequest,
@@ -546,7 +549,21 @@ internal fun HomeConfigsDialog(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            itemsIndexed(library.allProfiles, key = { _, profile -> profile.id }) { index, profile ->
+            if (shownProfiles.isEmpty()) {
+                item {
+                    Text(
+                        homeText(
+                            "No config imported yet. Use Manage configurations to import one.",
+                            "هنوز کانفیگی وارد نشده. از مدیریت کانفیگ‌ها یکی وارد کن.",
+                        ),
+                        color = YosraColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontFamily = localizedFont,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+            itemsIndexed(shownProfiles, key = { _, profile -> profile.id }) { index, profile ->
                 HomeConfigDialogRow(
                     profile = profile,
                     selected = profile.id == library.selectedId,

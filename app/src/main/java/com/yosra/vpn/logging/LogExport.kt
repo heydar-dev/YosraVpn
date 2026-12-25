@@ -60,6 +60,8 @@ object LogExport {
         EngineMode.XRAY_CF -> "Engine 1 - Xray"
         EngineMode.TOR_WEBTUNNEL -> "Engine 2 - Tor WebTunnel"
         EngineMode.Yosra_POW -> "Engine 3 - Yosra EoW"
+        EngineMode.OPENVPN -> "Engine 4 - OpenVPN"
+        EngineMode.WIREGUARD -> "Engine 5 - WireGuard"
     }
 
     /** Writes the text to the place the user picked in the system file dialog. */

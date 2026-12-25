@@ -208,6 +208,39 @@ class ProfileStore(context: Context) {
 
     fun selectedProfile(): ProxyProfile = snapshot().selectedProfile
 
+    /**
+     * Per-engine personal selection: the OpenVPN tab and the WireGuard tab
+     * each remember their own config, independent of the Xray selection.
+     * Falls back to the global selection when it already matches, then to
+     * the first config of that kind; null when none is imported yet.
+     */
+    @Synchronized
+    fun selectedPersonalProfile(openVpn: Boolean): ProxyProfile? {
+        val library = snapshot()
+        val matches: (ProxyProfile) -> Boolean = if (openVpn) {
+            { it.protocol == ProxyProtocol.OPENVPN }
+        } else {
+            { it.protocol == ProxyProtocol.WIREGUARD || it.protocol == ProxyProtocol.AMNEZIAWG }
+        }
+        val scopedId = prefs.getString(if (openVpn) KEY_SELECTED_OVPN else KEY_SELECTED_WG, null)
+        return library.customProfiles.firstOrNull { it.id == scopedId && matches(it) }
+            ?: library.customProfiles.firstOrNull { it.id == library.selectedId && matches(it) }
+            ?: library.customProfiles.firstOrNull(matches)
+    }
+
+    @Synchronized
+    fun selectPersonal(id: String): ProfileLibrary {
+        val profile = snapshot().customProfiles.firstOrNull { it.id == id }
+            ?: error("Profile is no longer available")
+        val key = when (profile.protocol) {
+            ProxyProtocol.OPENVPN -> KEY_SELECTED_OVPN
+            ProxyProtocol.WIREGUARD, ProxyProtocol.AMNEZIAWG -> KEY_SELECTED_WG
+            else -> null
+        }
+        if (key != null) prefs.edit().putString(key, id).apply()
+        return select(id)
+    }
+
     @Synchronized
     fun backupProfilesJson(): String {
         snapshot()
@@ -449,6 +482,8 @@ class ProfileStore(context: Context) {
         private const val PREFS = "yosra_proxy_profiles_v2"
         private const val KEY_PROFILES = "profiles"
         private const val KEY_SELECTED = "selected"
+        private const val KEY_SELECTED_OVPN = "selected_openvpn"
+        private const val KEY_SELECTED_WG = "selected_wireguard"
         private const val KEY_ACTIVE = "active"
         private const val KEY_ACTIVE_HOST = "active_host"
         private const val KEY_ACTIVE_PORT = "active_port"

@@ -99,18 +99,24 @@ internal fun EngineMode.identityAccent(): Color = when (this) {
     EngineMode.XRAY_CF -> Color(0xFF7EE4FF)
     EngineMode.TOR_WEBTUNNEL -> Color(0xFFE0C4FF)
     EngineMode.Yosra_POW -> Color(0xFF6FF6D0)
+    EngineMode.OPENVPN -> Color(0xFFFFB37E)
+    EngineMode.WIREGUARD -> Color(0xFF8FE3B0)
 }
 
 internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.XRAY_CF -> HomeRemoteSlot.EngineXray
     EngineMode.TOR_WEBTUNNEL -> HomeRemoteSlot.EngineTor
     EngineMode.Yosra_POW -> HomeRemoteSlot.EnginePow
+    EngineMode.OPENVPN -> HomeRemoteSlot.EngineOpenVpn
+    EngineMode.WIREGUARD -> HomeRemoteSlot.EngineWireGuard
 }
 
 @Composable
 internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.XRAY_CF -> homeText("Cloudflare SNI engine", "موتور کلودفلر")
     EngineMode.TOR_WEBTUNNEL -> homeText("Tor engine", "موتور تور")
+    EngineMode.OPENVPN -> homeText("OpenVPN engine", "موتور OpenVPN")
+    EngineMode.WIREGUARD -> homeText("WireGuard engine", "موتور WireGuard")
     EngineMode.Yosra_POW -> if (isAvailableOn(Build.VERSION.SDK_INT)) {
         homeText("EoW engine", "موتور خروجی روی وارپ (EoW)")
     } else {
@@ -125,12 +131,16 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.XRAY_CF -> XrayBoltIcon
     EngineMode.TOR_WEBTUNNEL -> TorOnionIcon
     EngineMode.Yosra_POW -> PowHexIcon
+    EngineMode.OPENVPN -> OpenVpnKeyIcon
+    EngineMode.WIREGUARD -> WireGuardShieldIcon
 }
 
 private fun EngineMode.shortName(): String = when (this) {
     EngineMode.XRAY_CF -> "Xray"
     EngineMode.TOR_WEBTUNNEL -> "Tor"
     EngineMode.Yosra_POW -> "EoW"
+    EngineMode.OPENVPN -> "OpenVPN"
+    EngineMode.WIREGUARD -> "WG"
 }
 
 /**
@@ -390,5 +400,32 @@ private val PowHexIcon: ImageVector by lazy {
         moveTo(12f, 2.5f); lineTo(20.2f, 7.2f); lineTo(20.2f, 16.8f); lineTo(12f, 21.5f); lineTo(3.8f, 16.8f); lineTo(3.8f, 7.2f); close()
     }, {
         moveTo(8.6f, 12.2f); lineTo(11f, 14.6f); lineTo(15.6f, 9.8f)
+    })
+}
+
+private val OpenVpnKeyIcon: ImageVector by lazy {
+    strokeIcon("Engine.OpenVpnKey", {
+        moveTo(15.5f, 3.5f)
+        curveTo(19.5f, 3.5f, 21.5f, 6.5f, 20.8f, 10.2f)
+        curveTo(20.2f, 13.4f, 17.4f, 15.2f, 14.6f, 14.4f)
+        lineTo(8.2f, 20.8f)
+        lineTo(3.2f, 20.8f)
+        lineTo(3.2f, 15.8f)
+        lineTo(9.6f, 9.4f)
+        curveTo(8.8f, 6.6f, 10.6f, 3.8f, 13.8f, 3.2f)
+        close()
+    }, {
+        moveTo(16.8f, 7.2f); lineTo(17.4f, 7.8f)
+    })
+}
+
+private val WireGuardShieldIcon: ImageVector by lazy {
+    strokeIcon("Engine.WireGuardShield", {
+        moveTo(12f, 2.8f); lineTo(20f, 5.6f); lineTo(20f, 11.4f)
+        curveTo(20f, 16.6f, 16.8f, 19.8f, 12f, 21.4f)
+        curveTo(7.2f, 19.8f, 4f, 16.6f, 4f, 11.4f)
+        lineTo(4f, 5.6f); close()
+    }, {
+        moveTo(8.4f, 12f); lineTo(11f, 14.6f); lineTo(15.8f, 9.4f)
     })
 }

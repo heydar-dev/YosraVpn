@@ -89,7 +89,7 @@ internal fun SniScannerScreen(engine: EngineMode, onMenuClick: () -> Unit) {
             }
         }
         EngineMode.TOR_WEBTUNNEL -> SniCatalogPage(engine, "Tor", null, onMenuClick)
-        EngineMode.XRAY_CF -> Unit
+        EngineMode.XRAY_CF, EngineMode.OPENVPN, EngineMode.WIREGUARD -> Unit
     }
 }
 

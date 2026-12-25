@@ -112,6 +112,8 @@ internal enum class DrawerDestination {
     ADVANCED_SETTINGS,
     POW_SETTINGS,
     TOR_SETTINGS,
+    OPENVPN_SETTINGS,
+    WIREGUARD_SETTINGS,
     SUPPORT,
 }
 
@@ -135,15 +137,19 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.SNI_MAKER,
     DrawerDestination.ROUTE_SPEED_TEST,
     DrawerDestination.ADVANCED_SETTINGS -> mode.isXray
-    DrawerDestination.SNI_SCANNER -> !mode.isXray
+    DrawerDestination.SNI_SCANNER -> mode.isTor || mode.isPow
     DrawerDestination.POW_SETTINGS -> mode.isPow
     DrawerDestination.TOR_SETTINGS -> mode.isTor
+    DrawerDestination.OPENVPN_SETTINGS -> mode.isOpenVpn
+    DrawerDestination.WIREGUARD_SETTINGS -> mode.isWireGuard
     else -> true
 }
 
 private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.HOME, "Home", Icons.Outlined.Home))
-    if (!mode.isXray) {
+    if (mode.isPersonal) {
+        add(DrawerItem(DrawerDestination.CONFIGS, "Configs", Icons.Outlined.Description))
+    } else if (!mode.isXray) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
         add(DrawerItem(DrawerDestination.SNI_SCANNER, "SNI Scanner", Icons.Outlined.Search))
     } else {
@@ -158,6 +164,8 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     when {
         mode.isPow -> add(DrawerItem(DrawerDestination.POW_SETTINGS, "EoW settings", Icons.Outlined.Tune))
         mode.isTor -> add(DrawerItem(DrawerDestination.TOR_SETTINGS, "Tor settings", Icons.Outlined.Tune))
+        mode.isOpenVpn -> add(DrawerItem(DrawerDestination.OPENVPN_SETTINGS, "OpenVPN settings", Icons.Outlined.Tune))
+        mode.isWireGuard -> add(DrawerItem(DrawerDestination.WIREGUARD_SETTINGS, "WireGuard settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -486,7 +494,7 @@ private fun DrawerNavItem(
                     item.label,
                     when (item.destination) {
                         DrawerDestination.HOME -> "خانه"
-                        DrawerDestination.CONFIGS -> if (engineMode.isXray) "کانفیگ‌ها" else "انتخاب کشور"
+                        DrawerDestination.CONFIGS -> if (engineMode.isXray || engineMode.isPersonal) "کانفیگ‌ها" else "انتخاب کشور"
                         DrawerDestination.SNI_SCANNER -> "SNI Scanner"
                         DrawerDestination.SNI_MAKER -> "ساخت کانفیگ"
                         DrawerDestination.ROUTE_SPEED_TEST -> "تست سرعت مسیر"
@@ -497,6 +505,8 @@ private fun DrawerNavItem(
                         DrawerDestination.ADVANCED_SETTINGS -> "تنظیمات Xray"
                         DrawerDestination.POW_SETTINGS -> "تنظیمات EoW"
                         DrawerDestination.TOR_SETTINGS -> "تنظیمات Tor"
+                        DrawerDestination.OPENVPN_SETTINGS -> "تنظیمات OpenVPN"
+                        DrawerDestination.WIREGUARD_SETTINGS -> "تنظیمات WireGuard"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                     },
                 ),

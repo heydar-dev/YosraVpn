@@ -123,7 +123,7 @@ internal fun ConnectionAwareFeatureCard(
             ?.takeIf { it.isKnown }
     }
     val displayedCountry = resolvedExitCountry
-        ?: if (engineMode.isXray) profile.country else CountryMetadata.UNKNOWN
+        ?: if (engineMode.isXray || engineMode.isPersonal) profile.country else CountryMetadata.UNKNOWN
     val errorCount = remember(entries) { entries.count { it.level == LogLevel.ERROR } }
     val scope = rememberCoroutineScope()
     var activeDialog by remember { mutableStateOf<HomeMetricDialog?>(null) }

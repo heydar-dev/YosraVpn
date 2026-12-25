@@ -69,6 +69,9 @@ internal object LivePing {
 
     fun measure(context: Context): Long? {
         val engine = EngineModeStore.get(context).snapshot()
+        // Personal engines have no local SOCKS; do not ping through the
+        // (absent) Xray SOCKS port.
+        if (engine.isPersonal) return null
         val (host, port) = socksEndpoint(context)
         return measureChip(host, port, timeoutMs(engine))
     }

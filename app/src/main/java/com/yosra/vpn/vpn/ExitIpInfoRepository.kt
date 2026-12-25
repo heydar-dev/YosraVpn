@@ -80,6 +80,26 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 powEngine = engine.isPow,
                 powWarpOnly = powWarpOnly,
             )
+            // Personal OpenVPN/WireGuard engines run on the TUN directly:
+            // there is no local SOCKS to look through, and this app's own
+            // traffic bypasses the tunnel, so a direct lookup would report
+            // the real (un-tunnelled) exit. Skip it; the server country
+            // from the config is shown instead. No ECONNREFUSED warning.
+            val personalProfile = com.yosra.vpn.profiles.ProfileStore(appContext)
+                .snapshot().customProfiles.firstOrNull { it.id == profileId }
+                ?.protocol in setOf(
+                    com.yosra.vpn.profiles.ProxyProtocol.OPENVPN,
+                    com.yosra.vpn.profiles.ProxyProtocol.WIREGUARD,
+                    com.yosra.vpn.profiles.ProxyProtocol.AMNEZIAWG,
+                )
+            if (engine.isPersonal || personalProfile) {
+                mutableState.value = ExitIpInfoState(profileId = lookupId, info = null)
+                AppLogRepository.info(
+                    LogSource.APP,
+                    "Exit IP lookup skipped for personal engine (no local SOCKS; server country shown)",
+                )
+                return
+            }
             val now = System.currentTimeMillis()
             val memoryInfo = mutableState.value
                 .takeIf { it.profileId == lookupId }

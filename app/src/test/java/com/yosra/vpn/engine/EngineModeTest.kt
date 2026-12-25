@@ -25,6 +25,11 @@ class EngineModeTest {
         assertEquals(EngineMode.TOR_WEBTUNNEL, EngineMode.fromStored("TOR_WEBTUNNEL"))
         assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("yosra_pow"))
         assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("Yosra_POW"))
+        assertEquals(EngineMode.OPENVPN, EngineMode.fromStored("openvpn"))
+        assertEquals(EngineMode.WIREGUARD, EngineMode.fromStored("wireguard"))
+        assertTrue(EngineMode.OPENVPN.isPersonal)
+        assertTrue(EngineMode.WIREGUARD.isPersonal)
+        assertFalse(EngineMode.XRAY_CF.isPersonal)
     }
 
     @Test
@@ -50,10 +55,12 @@ class EngineModeTest {
     }
 
     @Test
-    fun toggledCyclesAllThreeEnginesAndDirectMigratesToEow() {
+    fun toggledCyclesAllEnginesAndDirectMigratesToEow() {
         assertEquals(EngineMode.TOR_WEBTUNNEL, EngineMode.XRAY_CF.toggled())
         assertEquals(EngineMode.Yosra_POW, EngineMode.TOR_WEBTUNNEL.toggled())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.Yosra_POW.toggled())
+        assertEquals(EngineMode.OPENVPN, EngineMode.Yosra_POW.toggled())
+        assertEquals(EngineMode.WIREGUARD, EngineMode.OPENVPN.toggled())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.WIREGUARD.toggled())
         assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("yosra_direct"))
         assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("YOSRA_DIRECT"))
         assertEquals(EngineMode.Yosra_POW, EngineMode.fromStored("act_hitch"))

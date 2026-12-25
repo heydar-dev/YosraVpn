@@ -12,11 +12,16 @@ import com.yosra.vpn.core.ConnectionState
 enum class EngineMode(val id: String) {
     XRAY_CF("xray_cf"),
     TOR_WEBTUNNEL("tor_webtunnel"),
-    Yosra_POW("yosra_pow");
+    Yosra_POW("yosra_pow"),
+    OPENVPN("openvpn"),
+    WIREGUARD("wireguard");
 
     val isTor: Boolean get() = this == TOR_WEBTUNNEL
     val isXray: Boolean get() = this == XRAY_CF
     val isPow: Boolean get() = this == Yosra_POW
+    val isOpenVpn: Boolean get() = this == OPENVPN
+    val isWireGuard: Boolean get() = this == WIREGUARD
+    val isPersonal: Boolean get() = isOpenVpn || isWireGuard
 
     /**
      * EoW runs the official Aether core, which needs Android 10+
@@ -27,7 +32,9 @@ enum class EngineMode(val id: String) {
     fun next(): EngineMode = when (this) {
         XRAY_CF -> TOR_WEBTUNNEL
         TOR_WEBTUNNEL -> Yosra_POW
-        Yosra_POW -> XRAY_CF
+        Yosra_POW -> OPENVPN
+        OPENVPN -> WIREGUARD
+        WIREGUARD -> XRAY_CF
     }
 
     fun toggled(): EngineMode = next()

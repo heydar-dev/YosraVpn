@@ -197,6 +197,7 @@ internal fun SettingsScreen(
     onAdvancedSettingsClick: () -> Unit,
     onPowSettingsClick: () -> Unit,
     onTorSettingsClick: () -> Unit,
+    onPersonalSettingsClick: () -> Unit = {},
 ) {
     var domainsOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -312,6 +313,23 @@ private fun GeneralSettingsContent(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onTorSettingsClick,
+                        )
+                    }
+                    if (engineMode.isPersonal) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.Tune,
+                            title = if (engineMode.isOpenVpn) {
+                                homeText("OpenVPN settings", "تنظیمات OpenVPN")
+                            } else {
+                                homeText("WireGuard settings", "تنظیمات WireGuard")
+                            },
+                            summary = homeText(
+                                "Your imported configs for this engine",
+                                "کانفیگ‌های واردشدهٔ این موتور",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onPersonalSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {

@@ -29,6 +29,9 @@ static jlongArray NewLongArray(JNIEnv* env, jsize len) {
 static void SetLongArrayRegion(JNIEnv* env, jlongArray array, jsize start, jsize len, const jlong* buf) {
 	(*env)->SetLongArrayRegion(env, array, start, len, buf);
 }
+static jstring NewStringUTF(JNIEnv* env, const char* s) {
+	return (*env)->NewStringUTF(env, s);
+}
 */
 import "C"
 
@@ -38,7 +41,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,8 +63,9 @@ type config struct {
 }
 
 var (
-	mu  sync.Mutex
-	dev *device.Device
+	mu      sync.Mutex
+	dev     *device.Device
+	lastErr string
 )
 
 func jstringToString(env *C.JNIEnv, value C.jstring) string {
@@ -119,9 +122,16 @@ func Java_com_yosra_vpn_engine_personal_AmneziaWgNative_nativeStart(env *C.JNIEn
 	if udpAddr, err := net.ResolveUDPAddr("udp", endpoint); err == nil && udpAddr.IP != nil {
 		endpoint = udpAddr.String()
 	}
-	file := os.NewFile(uintptr(fd), "yosra-awg-tun")
-	tunDevice, err := tun.CreateTUNFromFile(file, mtu)
+	// Android VpnService TUN: the monitored CreateTUNFromFile path calls
+	// TUNGETIFF/netlink/setMTU ioctls an unprivileged app cannot do, so it
+	// always failed here (stage -4 on device). The unmonitored variant is
+	// the Android route wireguard-android uses: nonblocking fd, no ioctls;
+	// the MTU is already set on the VpnService.Builder by Kotlin. The fd
+	// passed in is a dup owned by this device; Kotlin keeps the original.
+	_ = mtu
+	tunDevice, _, err := tun.CreateUnmonitoredTUNFromFD(int(fd))
 	if err != nil {
+		lastErr = err.Error()
 		return -4
 	}
 	device := device.NewDevice(tunDevice, conn.NewDefaultBind(),
@@ -155,13 +165,16 @@ func Java_com_yosra_vpn_engine_personal_AmneziaWgNative_nativeStart(env *C.JNIEn
 		fmt.Fprintf(&uapi, "persistent_keepalive_interval=%d\n", cfg.Keepalive)
 	}
 	if err := device.IpcSet(uapi.String()); err != nil {
+		lastErr = "ipc set rejected"
 		device.Close()
 		return -6
 	}
 	if err := device.Up(); err != nil {
+		lastErr = err.Error()
 		device.Close()
 		return -7
 	}
+	lastErr = ""
 	dev = device
 	return 0
 }
@@ -217,6 +230,15 @@ func Java_com_yosra_vpn_engine_personal_AmneziaWgNative_nativeStats(env *C.JNIEn
 		C.SetLongArrayRegion(env, array, 0, 2, &values[0])
 	}
 	return array
+}
+
+//export Java_com_yosra_vpn_engine_personal_AmneziaWgNative_nativeLastError
+func Java_com_yosra_vpn_engine_personal_AmneziaWgNative_nativeLastError(env *C.JNIEnv, clazz C.jclass) C.jstring {
+	mu.Lock()
+	defer mu.Unlock()
+	cstr := C.CString(lastErr)
+	defer C.free(unsafe.Pointer(cstr))
+	return C.NewStringUTF(env, cstr)
 }
 
 func main() {}

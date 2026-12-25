@@ -171,8 +171,21 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             .put("keepalive", profile.wgKeepalive)
             .put("amnezia", JSONObject(params))
             .toString()
+        // The Go device owns and closes the fd it is given; hand it a dup
+        // so closing the Kotlin descriptor on stop cannot double-close a
+        // recycled fd number.
+        val dupFd = ParcelFileDescriptor.dup(tun.fileDescriptor).detachFd()
         val result = withContext(Dispatchers.IO) {
-            AmneziaWgNative.nativeStart(tun.fd, configJson)
+            AmneziaWgNative.nativeStart(dupFd, configJson)
+        }
+        if (result != 0) {
+            val detail = runCatching { AmneziaWgNative.nativeLastError() }
+                .getOrDefault("").take(160)
+            AppLogRepository.error(
+                LogSource.PERSONAL,
+                "$engineLabel native start failed stage=$result" +
+                    if (detail.isNotBlank()) " detail=$detail" else "",
+            )
         }
         check(result == 0) { "$engineLabel engine failed to start (stage $result)" }
         // Handshake proof before declaring connected.

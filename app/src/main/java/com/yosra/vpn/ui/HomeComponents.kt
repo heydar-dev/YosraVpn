@@ -409,6 +409,8 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
             text = when {
                 engineMode.isTor -> "TOR BRIDGE"
                 engineMode.isPow -> "EoW ENGINE"
+                engineMode.isOpenVpn -> "OPENVPN"
+                engineMode.isWireGuard -> "WIREGUARD"
                 else -> "SECURE TUNNEL"
             },
             fontSize = 10.sp,
@@ -1137,6 +1139,14 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             } else {
                 homeText("Device VPN is routing through Yosra EoW", "VPN دستگاه از Yosra EoW می‌گذره")
             }
+            engineMode.isOpenVpn -> homeText(
+                "Device VPN is routing through your OpenVPN config",
+                "VPN دستگاه از کانفیگ OpenVPN تو می‌گذره",
+            )
+            engineMode.isWireGuard -> homeText(
+                "Device VPN is routing through your WireGuard config",
+                "VPN دستگاه از کانفیگ WireGuard تو می‌گذره",
+            )
             else -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
                 homeText("Local SOCKS only · no device VPN", "فقط SOCKS محلی · بدون VPN دستگاه")
             } else {

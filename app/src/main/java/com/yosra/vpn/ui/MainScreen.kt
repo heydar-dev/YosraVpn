@@ -163,6 +163,7 @@ fun MainScreen(
     var powSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var torSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var personalSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.HOME) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
     val selectedLanguage by languageStore.language.collectAsStateWithLifecycle()
@@ -373,13 +374,16 @@ fun MainScreen(
             selectedDestination = when (selectedDestination) {
                 DrawerDestination.ADVANCED_SETTINGS,
                 DrawerDestination.POW_SETTINGS,
-                DrawerDestination.TOR_SETTINGS -> DrawerDestination.SETTINGS
+                DrawerDestination.TOR_SETTINGS,
+                DrawerDestination.OPENVPN_SETTINGS,
+                DrawerDestination.WIREGUARD_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
         }
-        if (engineMode.isXray) {
+        if (engineMode.isXray || engineMode.isPersonal) {
             homeTorCountriesVisible = false
             homePowCountriesVisible = false
+            if (engineMode.isPersonal) homeXrayCountriesVisible = false
         } else {
             homeConfigsVisible = false
             homeXrayCountriesVisible = false
@@ -396,6 +400,11 @@ fun MainScreen(
             torSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
+        } else if (
+            selectedDestination == DrawerDestination.OPENVPN_SETTINGS ||
+            selectedDestination == DrawerDestination.WIREGUARD_SETTINGS
+        ) {
+            personalSettingsBack
         } else {
             DrawerDestination.HOME
         }
@@ -431,9 +440,12 @@ fun MainScreen(
         homeConfigsLibrary = profileStore.snapshot()
     }
 
-    LaunchedEffect(selectedDestination, state, settingsRevision) {
+    LaunchedEffect(selectedDestination, state, settingsRevision, engineMode) {
         val nextProfile = if (state == ConnectionState.CONNECTED) {
             profileStore.activeProfile() ?: profileStore.selectedProfile()
+        } else if (engineMode.isPersonal) {
+            profileStore.selectedPersonalProfile(engineMode.isOpenVpn)
+                ?: profileStore.selectedProfile()
         } else {
             profileStore.selectedProfile()
         }
@@ -486,6 +498,13 @@ fun MainScreen(
                     if (it == DrawerDestination.TOR_SETTINGS && selectedDestination != DrawerDestination.TOR_SETTINGS) {
                         torSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (
+                        (it == DrawerDestination.OPENVPN_SETTINGS ||
+                            it == DrawerDestination.WIREGUARD_SETTINGS) &&
+                        selectedDestination != it
+                    ) {
+                        personalSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -520,6 +539,11 @@ fun MainScreen(
                         activeProfileId = if (state == ConnectionState.CONNECTED) profileStore.activeProfile()?.id else null,
                         activeEndpoint = if (state == ConnectionState.CONNECTED) profileStore.activeEndpoint() else null,
                         onSwitchProfile = onSwitchProfile,
+                        personalKind = when {
+                            engineMode.isOpenVpn -> PersonalKind.OPENVPN
+                            engineMode.isWireGuard -> PersonalKind.WIREGUARD
+                            else -> null
+                        },
                     )
                 }
                 DrawerDestination.SNI_SCANNER -> SniScannerScreen(engineMode, onMenuClick = openDrawer)
@@ -553,6 +577,14 @@ fun MainScreen(
                         torSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.TOR_SETTINGS
                     },
+                    onPersonalSettingsClick = {
+                        personalSettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = if (engineMode.isOpenVpn) {
+                            DrawerDestination.OPENVPN_SETTINGS
+                        } else {
+                            DrawerDestination.WIREGUARD_SETTINGS
+                        }
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -563,6 +595,14 @@ fun MainScreen(
                 )
                 DrawerDestination.TOR_SETTINGS -> TorSettingsScreen(
                     onBack = { selectedDestination = torSettingsBack },
+                )
+                DrawerDestination.OPENVPN_SETTINGS -> OpenVpnSettingsScreen(
+                    onBack = { selectedDestination = personalSettingsBack },
+                    onManageConfigs = { selectedDestination = DrawerDestination.CONFIGS },
+                )
+                DrawerDestination.WIREGUARD_SETTINGS -> WireGuardSettingsScreen(
+                    onBack = { selectedDestination = personalSettingsBack },
+                    onManageConfigs = { selectedDestination = DrawerDestination.CONFIGS },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -587,6 +627,10 @@ fun MainScreen(
                             when {
                                 engineMode.isTor -> homeTorCountriesVisible = true
                                 engineMode.isPow -> homePowCountriesVisible = true
+                                engineMode.isPersonal -> {
+                                    homeConfigsLibrary = profileStore.snapshot()
+                                    homeConfigsVisible = true
+                                }
                                 else -> homeXrayCountriesVisible = true
                             }
                         },
@@ -603,7 +647,7 @@ fun MainScreen(
                     onOpenDetails = when {
                         engineMode.isTor -> ({ connectFlowVisible = true })
                         engineMode.isPow -> ({ connectFlowVisible = true })
-                        engineMode.isXray -> ({ connectFlowVisible = true })
+                        engineMode.isXray || engineMode.isPersonal -> ({ connectFlowVisible = true })
                         else -> null
                     },
                     onRetry = onConnect,
@@ -620,7 +664,7 @@ fun MainScreen(
                 onDismissRequest = { connectFlowVisible = false },
             )
             XrayLiveFlowDialog(
-                visible = connectFlowVisible && engineMode.isXray,
+                visible = connectFlowVisible && (engineMode.isXray || engineMode.isPersonal),
                 onDismissRequest = { connectFlowVisible = false },
             )
             PowLivePathDialog(
@@ -638,15 +682,43 @@ fun MainScreen(
                 )
             }
             HomeConfigsDialog(
-                visible = homeConfigsVisible && engineMode.isXray,
-                library = homeConfigsLibrary,
+                visible = homeConfigsVisible && (engineMode.isXray || engineMode.isPersonal),
+                library = if (engineMode.isPersonal) {
+                    homeConfigsLibrary.copy(
+                        selectedId = profileStore.selectedPersonalProfile(engineMode.isOpenVpn)?.id
+                            ?: "",
+                    )
+                } else {
+                    homeConfigsLibrary
+                },
+                profilesOverride = if (engineMode.isPersonal) {
+                    homeConfigsLibrary.customProfiles.filter { profile ->
+                        if (engineMode.isOpenVpn) {
+                            profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.OPENVPN
+                        } else {
+                            profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.WIREGUARD ||
+                                profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.AMNEZIAWG
+                        }
+                    }
+                } else {
+                    null
+                },
+                titleOverride = when {
+                    engineMode.isOpenVpn -> "OpenVPN"
+                    engineMode.isWireGuard -> "WireGuard"
+                    else -> null
+                },
                 activeProfileId = if (state == ConnectionState.CONNECTED) profileStore.activeProfile()?.id else null,
                 latencies = homeConfigLatencies,
                 onSelect = { profile ->
                     val selectionChanged = homeConfigsLibrary.selectedId != profile.id
                     val activeChanged = profileStore.activeProfile()?.id != profile.id
                     if (selectionChanged) {
-                        homeConfigsLibrary = profileStore.select(profile.id)
+                        homeConfigsLibrary = if (engineMode.isPersonal) {
+                            profileStore.selectPersonal(profile.id)
+                        } else {
+                            profileStore.select(profile.id)
+                        }
                         homeProfile = profile
                         homeCountry = profile.country
                     }
@@ -1191,6 +1263,19 @@ private fun SelectedProfileRow(
         } else {
             PowRegions.name(powSettings.requestedExitCountry, nameLocale)
         }
+        engineMode.isPersonal -> {
+            val matches = if (engineMode.isOpenVpn) {
+                profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.OPENVPN
+            } else {
+                profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.WIREGUARD ||
+                    profile.protocol == com.yosra.vpn.profiles.ProxyProtocol.AMNEZIAWG
+            }
+            if (matches) {
+                profile.name
+            } else {
+                homeText("No config imported", "کانفیگی وارد نشده")
+            }
+        }
         profile.isAuto -> {
             val code = xraySelectedCountry.orEmpty()
             if (code.isEmpty()) homeText("Automatic", "خودکار")
@@ -1201,6 +1286,7 @@ private fun SelectedProfileRow(
     val selectionKey = when {
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
         engineMode.isPow -> "pow:${powSettings.exitMode}:${powSettings.requestedExitCountry}"
+        engineMode.isPersonal -> "personal:${engineMode.id}:${profile.id}"
         else -> "xray:${profile.id}:${xraySelectedCountry.orEmpty()}"
     }
     val interactionSource = remember { MutableInteractionSource() }

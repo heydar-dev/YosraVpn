@@ -16,6 +16,10 @@ object AmneziaWgNative {
     @JvmStatic
     external fun nativeStop()
 
+    /** Detail for the last nativeStart failure stage (never contains keys). */
+    @JvmStatic
+    external fun nativeLastError(): String
+
     /** Last handshake unix seconds, 0 while the peer has not answered. */
     @JvmStatic
     external fun nativeHandshakeSec(): Long

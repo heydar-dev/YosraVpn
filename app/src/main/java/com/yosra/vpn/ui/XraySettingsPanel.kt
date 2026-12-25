@@ -19,9 +19,6 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Public
@@ -64,10 +61,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.yosra.vpn.engine.pow.PowEngineStore
-import com.yosra.vpn.engine.personal.PersonalEngineStore
-import com.yosra.vpn.profiles.OpenVpnConfParser
-import com.yosra.vpn.profiles.ProfileStore
-import com.yosra.vpn.profiles.ProxyProtocol
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.settings.AdvancedSettingsStore
 import com.yosra.vpn.ui.theme.YosraColors
@@ -120,66 +113,6 @@ private fun XraySettingsPanel() {
     LaunchedEffect(Unit) { store.snapshot() }
     val accent = YosraColors.DisconnectedBlue
     var resetDialog by remember { mutableStateOf(false) }
-    var wgPasteVisible by remember { mutableStateOf(false) }
-    var wgPasteText by remember { mutableStateOf("") }
-    var wgResult by remember { mutableStateOf<String?>(null) }
-    val personalStore = remember(context) { PersonalEngineStore(context) }
-    var personalSettings by remember { mutableStateOf(personalStore.snapshot()) }
-    var ovpnPasteVisible by remember { mutableStateOf(false) }
-    var ovpnPasteText by remember { mutableStateOf("") }
-    var ovpnPendingText by remember { mutableStateOf<String?>(null) }
-    var ovpnUsername by remember { mutableStateOf("") }
-    var ovpnPassword by remember { mutableStateOf("") }
-    val profileStore = remember(context) { ProfileStore(context) }
-    fun importWireGuard(text: String) {
-        if (!text.contains("[Interface]", ignoreCase = true) || !text.contains("[Peer]", ignoreCase = true)) {
-            wgResult = homeTextFor(persian, "This is not a WireGuard .conf file (no [Interface]/[Peer]).", "این فایل کانفیگ WireGuard نیست (بخش [Interface]/[Peer] ندارد).")
-            return
-        }
-        val result = profileStore.importText(text)
-        wgResult = if (result.importedCount > 0) {
-            val newest = result.library.customProfiles.first()
-            profileStore.select(newest.id)
-            homeTextFor(persian, "Imported and selected: ${newest.name}", "وارد و انتخاب شد: ${newest.name}")
-        } else {
-            homeTextFor(persian, "Import failed: ${result.errors.firstOrNull().orEmpty()}", "وارد نشد: ${result.errors.firstOrNull().orEmpty()}")
-        }
-    }
-    fun importOpenVpn(text: String, username: String = "", password: String = "") {
-        val lower = text.lowercase()
-        if (!lower.contains("remote ") && !lower.contains("<ca>") && !lower.contains("dev tun")) {
-            wgResult = homeTextFor(persian, "This is not an OpenVPN .ovpn file.", "این فایل کانفیگ OpenVPN نیست.")
-            return
-        }
-        if (OpenVpnConfParser.needsCredentials(text) && username.isBlank()) {
-            ovpnPendingText = text
-            return
-        }
-        val result = profileStore.importText(text, ovpnUsername = username, ovpnPassword = password)
-        wgResult = if (result.importedCount > 0) {
-            val newest = result.library.customProfiles.first()
-            profileStore.select(newest.id)
-            homeTextFor(persian, "Imported and selected: ${newest.name}", "وارد و انتخاب شد: ${newest.name}")
-        } else {
-            homeTextFor(persian, "Import failed: ${result.errors.firstOrNull().orEmpty()}", "وارد نشد: ${result.errors.firstOrNull().orEmpty()}")
-        }
-    }
-    val ovpnFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            }.onSuccess { importOpenVpn(it) }
-                .onFailure { wgResult = homeTextFor(persian, "Could not read the file.", "فایل خوانده نشد.") }
-        }
-    }
-    val wgFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            }.onSuccess { importWireGuard(it) }
-                .onFailure { wgResult = homeTextFor(persian, "Could not read the file.", "فایل خوانده نشد.") }
-        }
-    }
     var flowVisible by remember { mutableStateOf(false) }
     fun save(block: (AdvancedSettingsData) -> AdvancedSettingsData) { store.update(block) }
 
@@ -460,91 +393,6 @@ PowSwitchRow(
 
 
             XraySection(
-                icon = Icons.Outlined.FileOpen,
-                title = homeText("Personal WireGuard / OpenVPN", "کانفیگ شخصی WireGuard و OpenVPN"),
-                summary = if (personalSettings.amneziaJunkEnabled) homeText("AmneziaWG obfuscation ON", "مبهم‌سازی AmneziaWG روشن است") else homeText("AmneziaWG obfuscation OFF", "مبهم‌سازی AmneziaWG خاموش است"),
-                accent = accent,
-            ) {
-                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
-                    PowHint(homeText(
-                        "Import your own WireGuard .conf file. It becomes a personal server in the config list; the private key stays only on this phone.",
-                        "فایل ‎.conf‎ وایرگارد خودت رو وارد کن؛ مثل یک سرور شخصی توی فهرست کانفیگ‌ها می‌شینه و کلید خصوصی فقط روی همین گوشی می‌مونه.",
-                    ))
-                    Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PowButton(
-                            text = homeText("Choose .conf file", "انتخاب فایل ‎.conf‎"),
-                            enabled = true, accent = accent, filled = true, modifier = Modifier.weight(1f),
-                        ) { wgFilePicker.launch(arrayOf("*/*")) }
-                        PowButton(
-                            text = homeText("Paste text", "چسباندن متن"),
-                            enabled = true, accent = accent, filled = false, modifier = Modifier.weight(1f),
-                        ) { wgPasteText = ""; wgPasteVisible = true }
-                    }
-                    wgResult?.let { PowHint(it) }
-                }
-                PowSwitchRow(
-                    icon = Icons.Outlined.Bolt,
-                    title = homeText("AmneziaWG obfuscation", "مبهم‌سازی AmneziaWG"),
-                    subtitle = homeText(
-                        "ON by default — this is how Amnezia is activated: turn this switch on, then connect your WireGuard profile. Junk packets before the handshake let a plain config connect through the AmneziaWG engine on filtered networks. AmneziaWG configs always use their own parameters.",
-                        "به‌صورت پیش‌فرض روشن است — فعال کردن Amnezia همین است: این کلید را روشن کن و بعد پروفایل WireGuard را وصل کن. بسته‌های اضافی قبل از هندشیک می‌گذارند کانفیگ ساده روی شبکهٔ فیلترشده با موتور AmneziaWG وصل شود. کانفیگ‌های AmneziaWG همیشه پارامترهای خودشان را دارند.",
-                    ),
-                    checked = personalSettings.amneziaJunkEnabled,
-                    accent = accent,
-                    onCheckedChange = { v ->
-                        personalSettings = personalSettings.copy(amneziaJunkEnabled = v)
-                        personalStore.save(personalSettings)
-                    },
-                )
-                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 4.dp)) {
-                    PowHint(
-                        if (personalSettings.amneziaJunkEnabled) homeText(
-                            "AmneziaWG is ON (Jc=${personalSettings.junkCount} Jmin=${personalSettings.junkMinSize} Jmax=${personalSettings.junkMaxSize}). Connecting a WireGuard profile uses it automatically.",
-                            "AmneziaWG روشن است (Jc=${personalSettings.junkCount} Jmin=${personalSettings.junkMinSize} Jmax=${personalSettings.junkMaxSize}). اتصال پروفایل WireGuard خودکار از آن استفاده می‌کند.",
-                        ) else homeText(
-                            "AmneziaWG is OFF. Plain WireGuard may be dropped on filtered networks.",
-                            "AmneziaWG خاموش است. وایرگارد ساده روی شبکهٔ فیلترشده ممکن است قطع شود.",
-                        ),
-                    )
-                }
-                if (personalSettings.amneziaJunkEnabled) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = PowPad, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        XrayIntField("Jc", personalSettings.junkCount, 1..128, Modifier.weight(1f)) { v ->
-                            personalSettings = personalSettings.copy(junkCount = v)
-                            personalStore.save(personalSettings)
-                        }
-                        XrayIntField("Jmin", personalSettings.junkMinSize, 1..1280, Modifier.weight(1f)) { v ->
-                            personalSettings = personalSettings.copy(junkMinSize = v)
-                            personalStore.save(personalSettings)
-                        }
-                        XrayIntField("Jmax", personalSettings.junkMaxSize, 1..1280, Modifier.weight(1f)) { v ->
-                            personalSettings = personalSettings.copy(junkMaxSize = v)
-                            personalStore.save(personalSettings)
-                        }
-                    }
-                }
-                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
-                    PowHint(homeText(
-                        "Import your own OpenVPN .ovpn file (TCP 443 or UDP, e.g. Proton free). Username and password stay only on this phone.",
-                        "فایل ‎.ovpn‎ خودت رو وارد کن (TCP 443 یا UDP، مثل پروتون رایگان). نام کاربری و رمز فقط روی همین گوشی می‌مانند.",
-                    ))
-                    Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PowButton(
-                            text = homeText("Choose .ovpn file", "انتخاب فایل ‎.ovpn‎"),
-                            enabled = true, accent = accent, filled = true, modifier = Modifier.weight(1f),
-                        ) { ovpnFilePicker.launch(arrayOf("*/*")) }
-                        PowButton(
-                            text = homeText("Paste text", "چسباندن متن"),
-                            enabled = true, accent = accent, filled = false, modifier = Modifier.weight(1f),
-                        ) { ovpnPasteText = ""; ovpnPasteVisible = true }
-                    }
-                }
-            }
-
-            XraySection(
                 icon = Icons.Outlined.BugReport,
                 title = homeText("Troubleshooting", "عیب‌یابی"),
                 summary = homeText("Changes apply on the next connect", "تغییرات از اتصال بعدی اعمال می‌شن"),
@@ -567,92 +415,6 @@ PowSwitchRow(
                 }
             }
         }
-    }
-    if (wgPasteVisible) {
-        AlertDialog(
-            onDismissRequest = { wgPasteVisible = false },
-            title = { Text(homeText("Paste WireGuard config", "متن کانفیگ WireGuard رو بچسبون")) },
-            text = {
-                OutlinedTextField(
-                    value = wgPasteText,
-                    onValueChange = { wgPasteText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 6,
-                    maxLines = 12,
-                    placeholder = { Text("[Interface]\nPrivateKey = ...") },
-                )
-            },
-            confirmButton = {
-                TextButton({
-                    importWireGuard(wgPasteText)
-                    wgPasteText = ""
-                    wgPasteVisible = false
-                }) { Text(homeText("Import", "وارد کن")) }
-            },
-            dismissButton = { TextButton({ wgPasteVisible = false }) { Text(homeText("Cancel", "انصراف")) } },
-        )
-    }
-    if (ovpnPasteVisible) {
-        AlertDialog(
-            onDismissRequest = { ovpnPasteVisible = false },
-            title = { Text(homeText("Paste OpenVPN config", "متن کانفیگ OpenVPN رو بچسبون")) },
-            text = {
-                OutlinedTextField(
-                    value = ovpnPasteText,
-                    onValueChange = { ovpnPasteText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 6,
-                    maxLines = 12,
-                    placeholder = { Text("client\nremote ...") },
-                )
-            },
-            confirmButton = {
-                TextButton({
-                    importOpenVpn(ovpnPasteText)
-                    ovpnPasteText = ""
-                    ovpnPasteVisible = false
-                }) { Text(homeText("Import", "وارد کن")) }
-            },
-            dismissButton = { TextButton({ ovpnPasteVisible = false }) { Text(homeText("Cancel", "انصراف")) } },
-        )
-    }
-    if (ovpnPendingText != null) {
-        AlertDialog(
-            onDismissRequest = { ovpnPendingText = null },
-            title = { Text(homeText("OpenVPN sign-in", "ورود OpenVPN")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(homeText(
-                        "For Proton: use the OpenVPN username and password from your account downloads page — they are different from your account login. Stored only on this phone.",
-                        "برای پروتون: نام کاربری و رمز OpenVPN رو از صفحهٔ دانلود حسابت بردار — با رمز ورود به حساب فرق دارن. فقط روی همین گوشی ذخیره می‌شن.",
-                    ))
-                    OutlinedTextField(
-                        value = ovpnUsername,
-                        onValueChange = { ovpnUsername = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(homeText("Username", "نام کاربری")) },
-                    )
-                    OutlinedTextField(
-                        value = ovpnPassword,
-                        onValueChange = { ovpnPassword = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(homeText("Password", "رمز")) },
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton({
-                    val pending = ovpnPendingText.orEmpty()
-                    ovpnPendingText = null
-                    importOpenVpn(pending, ovpnUsername.trim(), ovpnPassword)
-                    ovpnPassword = ""
-                }) { Text(homeText("Import", "وارد کن")) }
-            },
-            dismissButton = { TextButton({ ovpnPendingText = null }) { Text(homeText("Cancel", "انصراف")) } },
-        )
     }
     if (resetDialog) {
         AlertDialog(
