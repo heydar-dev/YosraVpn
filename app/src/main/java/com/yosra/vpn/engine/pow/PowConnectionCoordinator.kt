@@ -2879,7 +2879,7 @@ class PowConnectionCoordinator(
      * probe/rotation (PowMuseAccess): probe through the exit only;
      * on a clear block restart the Psiphon exit only (WARP carrier
      * kept, strict exit country unchanged) for a different server,
-     * at most [PowMuseAccess.MAX_ATTEMPTS] servers. During rotation
+     * at most every distinct server. During rotation
      * the TUN relay keeps pointing at the Psiphon SOCKS, so device
      * traffic fails closed instead of escaping direct. If every
      * server is blocked the connection stays up on the last one and
@@ -2904,24 +2904,25 @@ class PowConnectionCoordinator(
         }
         // Distinct servers only count (Heydar 25 Dec: why only 4,
         // and run-131 replayed one server 3 of 4 times). Up to
-        // MAX_ATTEMPTS distinct blocked servers, cycling Muse
+        // all distinct blocked servers, cycling Muse
         // launch countries when Automatic, then the Xray hunt.
         val blockedServerIds = mutableSetOf<String>()
         val blockedExitIps = mutableSetOf<String>()
         var distinctBlocked = 0
         var restarts = 0
+        var consecutiveRepeats = 0
         while (true) {
             if (stopRequested.get()) return false
             val attempt = distinctBlocked + 1
             PowStatusStore.note(
                 "Muse access: checking Muse through the exit " +
-                    "(distinct server $attempt of ${PowMuseAccess.MAX_ATTEMPTS})",
+                    "(distinct server $attempt, all Psiphon servers)",
             )
             val probe = PowMuseAccess.probe(socksPort)
             val serverId = activePsiphonServerId
             AppLogRepository.info(
                 LogSource.POW,
-                "Muse access probe distinct=$attempt/${PowMuseAccess.MAX_ATTEMPTS} " +
+                "Muse access probe distinct=$attempt " +
                     "restarts=$restarts server=$serverId " +
                     "verdict=${probe.verdict} http=${probe.httpStatus} " +
                     "exitCountry=${probe.exitCountry.ifBlank { "unknown" }} " +
@@ -2958,10 +2959,12 @@ class PowConnectionCoordinator(
                         serverId, probe.exitIp, blockedServerIds, blockedExitIps,
                     )
                     if (distinct) {
+                        consecutiveRepeats = 0
                         distinctBlocked += 1
                         if (serverId.isNotBlank()) blockedServerIds += serverId
                         if (probe.exitIp.isNotBlank()) blockedExitIps += probe.exitIp
                     } else {
+                        consecutiveRepeats += 1
                         AppLogRepository.warning(
                             LogSource.POW,
                             "Muse access: same blocked server returned " +
@@ -2975,25 +2978,19 @@ class PowConnectionCoordinator(
                             true,
                         )
                     }
-                    if (distinctBlocked >= PowMuseAccess.MAX_ATTEMPTS ||
-                        restarts >= PowMuseAccess.MAX_ROTATION_RESTARTS
-                    ) {
+                    if (consecutiveRepeats >= PowMuseAccess.EXHAUSTED_REPEATS) {
+                        // Every distinct Psiphon server available was
+                        // tried; only repeats come back now.
                         AppLogRepository.info(
                             LogSource.POW,
-                            "Muse access: Psiphon rotation exhausted " +
-                                "(distinctBlocked=$distinctBlocked restarts=$restarts); " +
-                                "starting Xray chained-exit hunt",
+                            "Muse access: Psiphon pool exhausted " +
+                                "(distinctBlocked=$distinctBlocked restarts=$restarts " +
+                                "consecutiveRepeats=$consecutiveRepeats); no clean exit",
                         )
                         PowStatusStore.note(
-                            "Muse access: $distinctBlocked distinct Psiphon servers " +
-                                "blocked; trying Xray exits behind WARP",
-                            true,
-                        )
-                        if (tryMuseXrayExit(strictCountry)) return true
-                        PowStatusStore.note(
-                            "Muse access: still blocked after " +
-                                "$distinctBlocked distinct Psiphon servers " +
-                                "and the Xray hunt; staying connected on Psiphon",
+                            "Muse access: all $distinctBlocked distinct Psiphon " +
+                                "servers tried, none clean; Muse lock expected. " +
+                                "Staying connected on Psiphon for normal use",
                             true,
                         )
                         museRotationRegion = null
@@ -3007,7 +3004,7 @@ class PowConnectionCoordinator(
                     PowStatusStore.note(
                         "Muse access: exit IP is flagged proxy/hosting or " +
                             "blocked; trying another distinct Psiphon server " +
-                            "(${distinctBlocked + 1} of ${PowMuseAccess.MAX_ATTEMPTS})" +
+                            "(distinct ${distinctBlocked + 1}, all servers)" +
                             when {
                                 strictCountry != null -> " in the same country $strictCountry"
                                 museRotationRegion != null -> " in ${museRotationRegion}"
@@ -3039,90 +3036,6 @@ class PowConnectionCoordinator(
                 }
             }
         }
-    }
-
-    /**
-     * Xray chained-exit hunt behind WARP. Psiphon stays alive and
-     * carrying traffic while candidates are probed; only a winner
-     * verified clean on its final port takes over, fail-closed.
-     * Proxy mode: Psiphon owns the user port, so it is discarded
-     * first and rebuilt if the winner restart fails.
-     */
-    private suspend fun tryMuseXrayExit(strictCountry: String?): Boolean {
-        if (directPsiphon || psiphonOnly || warpOnly || chainEntryMode ||
-            stopRequested.get() || !aetherCore.isRunning() || !aetherCore.isReady()
-        ) {
-            // Never skip the hunt silently (run-131 log showed no
-            // hunt at all): name the exact guard that stopped it.
-            AppLogRepository.warning(
-                LogSource.POW,
-                "Muse Xray hunt skipped: directPsiphon=$directPsiphon " +
-                    "psiphonOnly=$psiphonOnly warpOnly=$warpOnly " +
-                    "chainEntry=$chainEntryMode stop=${stopRequested.get()} " +
-                    "coreRunning=${aetherCore.isRunning()} coreReady=${aetherCore.isReady()}",
-            )
-            PowStatusStore.note(
-                "Muse access: Xray hunt cannot run on this path; staying on Psiphon",
-                true,
-            )
-            return false
-        }
-        AppLogRepository.info(
-            LogSource.POW,
-            "Muse Xray hunt starting: strictCountry=${strictCountry ?: "auto"} " +
-                "proxyMode=$proxyMode currentExitSocks=$socksPort",
-        )
-        val exitPort = if (proxyMode) socksPort else PowCoreConfig.XRAY_EXIT_SOCKS_PORT
-        val exitAddress = if (proxyMode) {
-            runCatching {
-                com.yosra.vpn.settings.AdvancedSettingsStore(appContext)
-                    .snapshot().socksAddress
-            }.getOrDefault("127.0.0.1")
-        } else {
-            "127.0.0.1"
-        }
-        if (proxyMode) {
-            // Free the user port for the winner; closed = fail-closed.
-            PowSocksConnectOnly.setFailFast(true)
-            try {
-                discardPsiphonClient()
-                delay(600)
-                val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress, socksPort) { msg, warn ->
-                    AppLogRepository.info(LogSource.POW, msg)
-                    PowStatusStore.note(msg, warn)
-                }
-                if (winner == null) {
-                    // Return to Psiphon directly, no re-hunt.
-                    val keep = strictCountry != null
-                    return connectPsiphonThroughLadder(keep, retune = true)
-                }
-                xrayExitActive = true
-                xrayExitCountry = winner.exitCountry
-                museAcceptedExitIp = winner.exitIp
-                museAcceptedExitCountry = winner.exitCountry
-                PowLiveExit.publish(exitPort, false)
-                return true
-            } finally {
-                PowSocksConnectOnly.setFailFast(false)
-            }
-        }
-        val winner = museXrayExit.hunt(strictCountry, exitPort, exitAddress, socksPort) { msg, warn ->
-            AppLogRepository.info(LogSource.POW, msg)
-            PowStatusStore.note(msg, warn)
-        } ?: return false
-        // Switch relay to the verified Xray exit, drop old splices
-        // so apps reconnect through it, then discard Psiphon.
-        socksPort = exitPort
-        PowSocksConnectOnly.setUpstreamPort(exitPort)
-        PowSocksConnectOnly.setSecondaryPort(0)
-        PowSocksConnectOnly.dropRelays()
-        xrayExitActive = true
-        xrayExitCountry = winner.exitCountry
-        museAcceptedExitIp = winner.exitIp
-        museAcceptedExitCountry = winner.exitCountry
-        PowLiveExit.publish(exitPort, false)
-        discardPsiphonClient()
-        return true
     }
 
     private suspend fun stopXrayExit() {

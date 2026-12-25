@@ -474,10 +474,10 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
                         title = homeText("Muse access", "دسترسی به میوس"),
                         subtitle = homeText(
                             "Checks the exit IP reputation (ip-api.com, through " +
-                                "the tunnel) and switches Psiphon server, then Xray " +
-                                "exit, until the IP is clean (country stays as chosen)",
+                                "the tunnel) and tries every distinct Psiphon " +
+                                "server until the IP is clean (country stays as chosen)",
                             "اعتبار آی‌پی خروجی را از داخل تونل چک می‌کند (ip-api.com) " +
-                                "و سرور سایفون و بعد خروجی Xray را عوض می‌کند تا آی‌پی " +
+                                "و همهٔ سرورهای متفاوت سایفون را امتحان می‌کند تا آی‌پی " +
                                 "تمیز شود (کشور همان انتخابی می‌ماند)",
                         ),
                         checked = settings.museAccess,

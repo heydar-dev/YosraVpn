@@ -813,6 +813,7 @@ object SettingsBackup {
             tcpFastOpen = bag.bool("${p}tcpFastOpen", current.tcpFastOpen),
             bigBuffers = bag.bool("${p}bigBuffers", current.bigBuffers),
             prewarm = bag.bool("${p}prewarm", current.prewarm),
+            xrayMuseAccess = bag.bool("${p}xrayMuseAccess", current.xrayMuseAccess),
         ).validated()
     }
 
@@ -1024,6 +1025,7 @@ object SettingsBackup {
         settings.putTyped("${p}tcpFastOpen", "bool", value.tcpFastOpen)
         settings.putTyped("${p}bigBuffers", "bool", value.bigBuffers)
         settings.putTyped("${p}prewarm", "bool", value.prewarm)
+        settings.putTyped("${p}xrayMuseAccess", "bool", value.xrayMuseAccess)
     }
 
     private fun putPow(settings: JSONObject, value: PowEngineSettings) {
@@ -1176,7 +1178,7 @@ object SettingsBackup {
         "${ADV}keepAliveIdleSeconds", "${ADV}keepAliveIntervalSeconds", "${ADV}blockUdp443",
         "${ADV}socksAddress", "${ADV}socksPort", "${ADV}socksUdp", "${ADV}tunMtu",
         "${ADV}tunAddress", "${ADV}nativeDns", "${ADV}dnsResolverUrl", "${ADV}tunRoute",
-        "${ADV}dnsServeStale", "${ADV}tcpFastOpen", "${ADV}bigBuffers", "${ADV}prewarm",
+        "${ADV}dnsServeStale", "${ADV}tcpFastOpen", "${ADV}bigBuffers", "${ADV}prewarm", "${ADV}xrayMuseAccess",
         "${POW}exit_country", "${POW}outer_transport", "${POW}obfuscation_profile",
         // Keys of removed features (Riseup/VPN Gate, key fetch,
         // data-check/keepalive, flip/idle, ranking, parallel

@@ -392,6 +392,31 @@ PowSwitchRow(
             }
 
             XraySection(
+                icon = Icons.Outlined.Public,
+                title = homeText("Muse access", "دسترسی به میوس"),
+                summary = if (s.xrayMuseAccess) homeText("On", "روشن") else homeText("Off", "خاموش"),
+                accent = accent,
+            ) {
+                PowSwitchRow(
+                    icon = Icons.Outlined.Public,
+                    title = homeText("Muse access", "دسترسی به میوس"),
+                    subtitle = homeText(
+                        "Checks the exit IP reputation (ip-api.com, through the tunnel) " +
+                            "and rotates through distinct Xray configs in Muse launch " +
+                            "countries until the IP is clean. Iranian sites go through " +
+                            "the tunnel too. Applies next connection.",
+                        "اعتبار آی‌پی خروجی را از داخل تونل چک می‌کند (ip-api.com) " +
+                            "و کانفیگ‌های متفاوت Xray در کشورهای میوس را امتحان می‌کند " +
+                            "تا آی‌پی تمیز شود. سایت‌های ایرانی هم از تونل می‌روند. " +
+                            "از اتصال بعدی.",
+                    ),
+                    checked = s.xrayMuseAccess,
+                    accent = accent,
+                    onCheckedChange = { v -> save { it.copy(xrayMuseAccess = v) } },
+                )
+            }
+
+            XraySection(
                 icon = Icons.Outlined.BugReport,
                 title = homeText("Troubleshooting", "عیب‌یابی"),
                 summary = homeText("Changes apply on the next connect", "تغییرات از اتصال بعدی اعمال می‌شن"),

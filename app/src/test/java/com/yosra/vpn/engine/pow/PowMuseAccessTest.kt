@@ -107,14 +107,7 @@ class PowMuseAccessTest {
     fun `rotation is bounded and only on clear block`() {
         assertTrue(PowMuseAccess.shouldRotate(PowMuseAccess.Verdict.BLOCKED, 1))
         assertTrue(
-            PowMuseAccess.shouldRotate(
-                PowMuseAccess.Verdict.BLOCKED, PowMuseAccess.MAX_ATTEMPTS - 1,
-            ),
-        )
-        assertFalse(
-            PowMuseAccess.shouldRotate(
-                PowMuseAccess.Verdict.BLOCKED, PowMuseAccess.MAX_ATTEMPTS,
-            ),
+            PowMuseAccess.shouldRotate(PowMuseAccess.Verdict.BLOCKED, 100),
         )
         assertFalse(PowMuseAccess.shouldRotate(PowMuseAccess.Verdict.ACCEPTED, 1))
         assertFalse(PowMuseAccess.shouldRotate(PowMuseAccess.Verdict.NETWORK_ERROR, 1))
@@ -122,7 +115,7 @@ class PowMuseAccessTest {
 
     @Test
     fun `strict country never changes during rotation`() {
-        for (attempt in 1..PowMuseAccess.MAX_ATTEMPTS) {
+        for (attempt in 1..20) {
             assertEquals("us", PowMuseAccess.rotationCountry("US", attempt))
             assertEquals("de", PowMuseAccess.rotationCountry("de", attempt))
             assertEquals("", PowMuseAccess.rotationCountry("", attempt))
@@ -130,9 +123,9 @@ class PowMuseAccessTest {
     }
 
     @Test
-    fun `rotation tries twelve distinct servers`() {
-        assertEquals(12, PowMuseAccess.MAX_ATTEMPTS)
-        assertTrue(PowMuseAccess.MAX_ROTATION_RESTARTS > PowMuseAccess.MAX_ATTEMPTS)
+    fun `rotation has no distinct server cap`() {
+        assertTrue(PowMuseAccess.EXHAUSTED_REPEATS >= 8)
+        assertTrue(PowMuseAccess.shouldRotate(PowMuseAccess.Verdict.BLOCKED, 500))
     }
 
     @Test

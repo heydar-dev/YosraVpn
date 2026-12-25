@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
  * an automatic exit can also land in a country Muse has not launched
  * in. When the probe clearly sees either, the coordinator restarts the
  * Psiphon exit only (the WARP carrier stays) to land on a different
- * server, bounded by [MAX_ATTEMPTS]. A strict user-chosen exit country
+ * server, until the pool is exhausted. A strict user-chosen exit country
  * is never changed: rotation stays inside that country.
  *
  * Classification is conservative. The unauthenticated muse.ai page
@@ -30,15 +30,14 @@ import kotlinx.coroutines.withContext
  * the exit — the steps say so honestly instead of looping forever.
  */
 internal object PowMuseAccess {
-    /** Distinct Psiphon servers probed per connect (first included).
-     * Heydar 25 Dec: why only 4? Try distinct servers until the
-     * pool is exhausted or this bound, then the Xray hunt. Repeats
-     * of an already-blocked server never count toward it. */
-    const val MAX_ATTEMPTS = 12
+    /** No distinct-server cap (Heydar 25 Dec: «همه سایفون ها رو
+     * بگرده»): EoW Muse mode tries every distinct Psiphon server
+     * available. The pool is exhausted when this many consecutive
+     * starts return only already-blocked servers. */
+    const val EXHAUSTED_REPEATS = 16
 
-    /** Hard bound on rotation restarts incl. repeat servers, so a
-     * pool that keeps replaying one server cannot loop forever. */
-    const val MAX_ROTATION_RESTARTS = 24
+    /** Xray Muse mode pool bound (distinct configs). */
+    const val MAX_XRAY_ATTEMPTS = 30
 
     /** Muse launch countries Psiphon advertises, cycled during
      * rotation when no strict country is chosen (DE first attempt
@@ -47,9 +46,6 @@ internal object PowMuseAccess {
         "GB", "NL", "FR", "US", "CA", "CH", "SE", "FI",
         "JP", "SG", "AU", "DE", "IE", "ES", "IT", "NO",
     )
-
-    /** Xray chained-exit configs probed after Psiphon, bounded. */
-    const val MAX_XRAY_ATTEMPTS = 30
 
     private const val PROBE_TIMEOUT_MS = 8_000
     private const val MAX_BODY_BYTES = 96 * 1024
@@ -142,7 +138,7 @@ internal object PowMuseAccess {
     ): Verdict = classify(0, "", exitCountry, proxyFlag, hostingFlag)
 
     /** Rotation is bounded and only a clear block rotates. */
-    fun shouldRotate(verdict: Verdict, attempt: Int, maxAttempts: Int = MAX_ATTEMPTS): Boolean =
+    fun shouldRotate(verdict: Verdict, attempt: Int, maxAttempts: Int = Int.MAX_VALUE): Boolean =
         verdict == Verdict.BLOCKED && attempt in 1 until maxAttempts
 
     /**
