@@ -63,6 +63,7 @@ object ProtonOpenVpnCatalog {
             if (tcp) {
                 appendLine("remote ${server.ip} 443")
                 appendLine("remote ${server.ip} 8443")
+                appendLine("remote ${server.ip} 7770")
             } else {
                 appendLine("remote ${server.ip} 80")
                 appendLine("remote ${server.ip} 5060")

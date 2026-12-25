@@ -293,12 +293,12 @@ private fun PersonalSettingsPanel(kind: PersonalKind, onManageConfigs: () -> Uni
                     ) {
                         PowHint(
                             homeText(
-                                "All Proton OpenVPN servers are bundled; no credentials are. " +
+                                Proton free OpenVPN servers (TCP and UDP) are bundled; no credentials are. " +
                                     "Enter your own Proton OpenVPN username/password once " +
                                     "(account downloads page, not your login password), pick a " +
                                     "server, then connect from the OpenVPN tab. Free servers work " +
                                     "with a free account; Plus servers need Plus.",
-                                "همهٔ سرورهای OpenVPN پروتون داخل اپ هستن؛ هیچ رمزی داخل اپ نیست. " +
+                                سرورهای رایگان OpenVPN پروتون (TCP و UDP) داخل اپ هستن؛ هیچ رمزی داخل اپ نیست. " +
                                     "نام کاربری و رمز OpenVPN حساب خودت رو یک بار وارد کن " +
                                     "(از صفحهٔ دانلود حساب، نه رمز ورود)، سرور رو انتخاب کن و از تب " +
                                     "OpenVPN وصل شو. سرورهای رایگان با حساب رایگان کار می‌کنن؛ " +
