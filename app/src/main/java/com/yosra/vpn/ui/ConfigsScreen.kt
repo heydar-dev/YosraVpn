@@ -203,6 +203,7 @@ internal fun ConfigsScreen(
     LaunchedEffect(library.allProfiles.map { "${it.id}:${it.country.countryCode.orEmpty()}:${it.rawUri.hashCode()}" }) {
         resolvedCountries = library.allProfiles.associate { it.id to it.country }
         library.customProfiles
+            .filter { it.isXrayConfig }
             .filterNot { it.country.isKnown }
             .forEach { profile ->
                 val lookupKey = "${profile.id}:${profile.rawUri.hashCode()}"
@@ -309,7 +310,11 @@ internal fun ConfigsScreen(
             return false
         }
         val newest = result.library.customProfiles.first()
-        library = store.select(newest.id)
+        library = if (newest.isPersonalConfig) {
+            store.selectPersonal(newest.id)
+        } else {
+            store.select(newest.id)
+        }
         editorError = result.errors.firstOrNull()
         if (connectionState == ConnectionState.CONNECTED) {
             notify(
@@ -337,7 +342,7 @@ internal fun ConfigsScreen(
     }
 
     fun exportMarkedProfiles() {
-        val selected = library.customProfiles.filter { it.id in markedIds }
+        val selected = library.customProfiles.filter { it.id in markedIds && it.isXrayConfig }
         if (selected.isEmpty()) return
         val payload = selected.joinToString("\n") { profile ->
             profile.rawUri.trim()
@@ -376,7 +381,7 @@ internal fun ConfigsScreen(
             it.protocol == ProxyProtocol.WIREGUARD ||
                 it.protocol == ProxyProtocol.AMNEZIAWG
         }
-        null -> library.allProfiles
+        null -> library.allProfiles.filter { it.isXrayConfig }
     }
     val displayedProfiles = sortProfilesByLatency(
         scopedProfiles,
@@ -405,7 +410,7 @@ internal fun ConfigsScreen(
                         Spacer(Modifier.height(8.dp))
                         ConfigsTopBar(
                     count = if (personalKind == null) {
-                        library.customProfiles.size
+                        library.customProfiles.count { it.isXrayConfig }
                     } else {
                         scopedProfiles.size
                     },
@@ -416,6 +421,7 @@ internal fun ConfigsScreen(
                     onSortOrderChange = { sortOrder = it },
                     onMenuClick = onMenuClick,
                     onTestAll = { testDelay(scopedProfiles) },
+                    personalKind = personalKind,
                     onEnterSelection = { selectionMode = true; markedIds = emptySet() },
                     onPhoneImport = if (wideShell) {
                         { phoneImportVisible = true }
@@ -480,7 +486,7 @@ internal fun ConfigsScreen(
                         )
                     }
 
-                    if (scopedProfiles.isEmpty() || library.customProfiles.isEmpty()) {
+                    if (scopedProfiles.isEmpty()) {
                         item { EmptyProfileHint(personalKind) }
                     }
                 }
@@ -654,6 +660,7 @@ private fun ConfigsTopBar(
     onSelectAll: () -> Unit,
     onExportSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
+    personalKind: PersonalKind? = null,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val isPersian = LocalHomePersian.current
@@ -678,7 +685,11 @@ private fun ConfigsTopBar(
         }
         Column(Modifier.weight(1f)) {
             Text(
-                if (selectionMode) homeText("$selectedCount selected", "$selectedCount انتخاب‌شده") else homeText("Configs", "کانفیگ‌ها"),
+                if (selectionMode) homeText("$selectedCount selected", "$selectedCount انتخاب‌شده") else when (personalKind) {
+                        PersonalKind.OPENVPN -> homeText("OpenVPN configs", "کانفیگ‌های OpenVPN")
+                        PersonalKind.WIREGUARD -> homeText("WireGuard configs", "کانفیگ‌های WireGuard")
+                        null -> homeText("Xray configs", "کانفیگ‌های Xray")
+                    },
                 color = Color.White,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,

@@ -191,8 +191,9 @@ class ProfileLatencyTester(context: Context) {
      * Pre-connect delay for the first engine (`xray_cf`) on the Configs speed button.
      * Spins a temporary Xray SOCKS, then probes SOCKS5 HTTP/80 generate_204.
      */
-    suspend fun measure(profile: ProxyProfile): Long =
-        measureInternal(
+    suspend fun measure(profile: ProxyProfile): Long {
+        if (profile.isPersonalConfig) return measurePersonalEndpoint(profile)
+        return measureInternal(
             profile = profile,
             probeCount = PROBE_COUNT,
             minSuccessCount = MIN_SUCCESS_COUNT,
@@ -200,6 +201,55 @@ class ProfileLatencyTester(context: Context) {
             probeTimeoutMs = LivePing.TIMEOUT_MS,
             parallelProbes = false,
         ).latencyMs
+    }
+
+    /**
+     * Personal OpenVPN/WireGuard ping: no Xray core, no SNI rescue. The
+     * endpoint is UDP for WireGuard (and usually OpenVPN), so a real
+     * handshake probe would need the user's keys; instead measure honest
+     * endpoint reachability: ICMP/echo via isReachable, falling back to a
+     * TCP connect to the endpoint port (OpenVPN TCP) or 443 on the same
+     * host. Median of the successful samples; failure is reported, never
+     * faked.
+     */
+    private suspend fun measurePersonalEndpoint(profile: ProxyProfile): Long =
+        withContext(Dispatchers.IO) {
+            val address = java.net.InetAddress.getByName(profile.serverHost)
+            val samples = mutableListOf<Long>()
+            var method = "icmp"
+            repeat(3) {
+                val started = SystemClock.elapsedRealtime()
+                val reachable = runCatching { address.isReachable(2_000) }
+                    .getOrDefault(false)
+                if (reachable) {
+                    samples += SystemClock.elapsedRealtime() - started
+                } else {
+                    val tcpPort = if (profile.network.equals("tcp", true)) {
+                        profile.serverPort
+                    } else {
+                        443
+                    }
+                    runCatching {
+                        java.net.Socket().use { socket ->
+                            socket.connect(InetSocketAddress(address, tcpPort), 2_000)
+                        }
+                        method = "tcp:$tcpPort"
+                        samples += SystemClock.elapsedRealtime() - started
+                    }
+                }
+            }
+            check(samples.isNotEmpty()) {
+                "Personal endpoint ${profile.serverHost} did not answer ping"
+            }
+            val median = samples.sorted()[samples.size / 2]
+            AppLogRepository.info(
+                LogSource.APP,
+                "Personal ping config=${profile.name} endpoint=" +
+                    "${profile.serverHost}:${profile.serverPort}/${profile.network} " +
+                    "method=$method samples=$samples reportedLatencyMs=$median",
+            )
+            median
+        }
 
     /**
      * Runs the connect-rescue clean-IP screening once before the list is measured.
@@ -1313,6 +1363,9 @@ class ProfileLatencyTester(context: Context) {
         totalTimeoutMs: Int = MAKER_DEFAULT_TIMEOUT_MS,
         onCandidateProgress: suspend (SniCandidateProgress) -> Unit = {},
     ): SniProfileProbeResult = withContext(Dispatchers.IO) {
+        require(profile.isXrayConfig) {
+            "SNI Maker/adaptive rescue never runs on personal OpenVPN/WireGuard configs"
+        }
         val startedAt = SystemClock.elapsedRealtime()
         val deadline = startedAt + totalTimeoutMs.coerceIn(MIN_MAKER_TIMEOUT_MS, MAX_MAKER_TIMEOUT_MS)
         val signature = adaptivePlanner.signature(session.settings, profile)

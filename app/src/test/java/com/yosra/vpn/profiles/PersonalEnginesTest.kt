@@ -96,6 +96,10 @@ class PersonalEnginesTest {
         assertTrue(engine.contains("<auth-user-pass>\nuser1\nsecret1\n</auth-user-pass>"))
         assertFalse(ProfileUriParser.canonicalUri(profile).contains("secret1"))
         assertFalse(ProfileUriParser.canonicalUri(profile).contains("FAKECERT"))
+        assertTrue(engine.contains("mssfix 1240"))
+        assertTrue(engine.contains("ping 10"))
+        assertTrue(profile.isPersonalConfig)
+        assertFalse(profile.isXrayConfig)
     }
 
     @Test

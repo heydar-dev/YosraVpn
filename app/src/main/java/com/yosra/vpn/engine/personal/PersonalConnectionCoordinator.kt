@@ -130,12 +130,16 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         )
         val addresses = profile.wgAddresses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         check(addresses.isNotEmpty()) { "WireGuard config has no interface address" }
-        val dns = profile.wgDns.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            .ifEmpty { listOf("1.1.1.1") }
+        val dns = (profile.wgDns.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .ifEmpty { listOf("1.1.1.1") } + "1.1.1.1").distinct()
+        // Clamp MTU: cellular paths here report ~1358; a 1420/1500 TUN
+        // blackholes large packets (rx stalls while tx retries grow).
+        val effectiveMtu = profile.wgMtu.coerceIn(576, 1280)
+        val effectiveKeepalive = if (profile.wgKeepalive in 1..60) profile.wgKeepalive else 25
         val builder = service.Builder()
             .setSession("YosraVpn")
             .setBlocking(true)
-            .setMtu(profile.wgMtu.coerceIn(576, 9000))
+            .setMtu(effectiveMtu)
         addresses.forEach { cidr ->
             val ip = cidr.substringBefore('/')
             val prefix = cidr.substringAfter('/', "32").toIntOrNull() ?: 32
@@ -159,16 +163,25 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         }
         dns.forEach { runCatching { builder.addDnsServer(it) } }
         AppRoutingPreferences.applyTo(builder, appContext)
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "$engineLabel TUN mtu=$effectiveMtu dns=${dns.joinToString(",")} " +
+                "routes=${allowed.joinToString(",")} keepalive=${effectiveKeepalive}s",
+        )
+        XrayLiveFlow.fact(
+            XrayFlowStageId.CONNECT, "MTU/DNS",
+            "mtu=$effectiveMtu dns=${dns.joinToString(",")}",
+        )
         val tun = checkNotNull(builder.establish()) { "Android could not establish the VPN interface" }
         tunDescriptor = tun
         val configJson = JSONObject()
             .put("privateKey", profile.credential)
-            .put("mtu", profile.wgMtu)
+            .put("mtu", effectiveMtu)
             .put("peerPublicKey", profile.wgPeerPublicKey)
             .put("presharedKey", profile.wgPresharedKey)
             .put("endpoint", endpointText(profile))
             .put("allowedIps", JSONArray(allowed))
-            .put("keepalive", profile.wgKeepalive)
+            .put("keepalive", effectiveKeepalive)
             .put("amnezia", JSONObject(params))
             .toString()
         // The Go device owns and closes the fd it is given; hand it a dup
@@ -235,7 +248,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             LogSource.PERSONAL,
             "OpenVPN starting remote=${profile.serverHost}:${profile.serverPort}/${profile.network}",
         )
-        ovpnMtu = 1500
+        ovpnMtu = 1280
         ovpnDns.clear()
         ovpnRoutes.clear()
         ovpnRoutesV6.clear()
@@ -274,7 +287,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     // ---- IOpenVPNService (called by the OpenVPN3 thread) ----
 
     override fun setMtu(mtu: Int) {
-        if (mtu in 576..9000) ovpnMtu = mtu
+        // Clamp like WireGuard: server-pushed 1500 blackholes on cellular.
+        if (mtu in 576..9000) ovpnMtu = mtu.coerceAtMost(1280)
     }
 
     override fun addDNS(dns: String?) {
@@ -323,9 +337,19 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 builder.addRoute("::", 0)
             }
         }
-        ovpnDns.ifEmpty { listOf("1.1.1.1") }
-            .forEach { runCatching { builder.addDnsServer(it) } }
+        val dnsServers = (ovpnDns.ifEmpty { listOf("1.1.1.1") } + "1.1.1.1").distinct()
+        dnsServers.forEach { runCatching { builder.addDnsServer(it) } }
         AppRoutingPreferences.applyTo(builder, appContext)
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "OpenVPN TUN mtu=$ovpnMtu dns=${dnsServers.joinToString(",")} " +
+                "routes=${routes.joinToString(",") { it.first + "/" + it.second }} " +
+                "routesV6=${ovpnRoutesV6.size}",
+        )
+        XrayLiveFlow.fact(
+            XrayFlowStageId.CONNECT, "MTU/DNS",
+            "mtu=$ovpnMtu dns=${dnsServers.joinToString(",")}",
+        )
         val tun = checkNotNull(builder.establish()) { "Android could not establish the VPN interface" }
         tunDescriptor = tun
         return tun

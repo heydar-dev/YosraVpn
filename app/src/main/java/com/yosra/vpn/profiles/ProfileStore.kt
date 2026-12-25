@@ -30,7 +30,11 @@ class ProfileStore(context: Context) {
     @Synchronized
     fun select(id: String): ProfileLibrary {
         val current = snapshot()
-        require(current.allProfiles.any { it.id == id }) { "Profile is no longer available" }
+        val profile = current.allProfiles.firstOrNull { it.id == id }
+            ?: error("Profile is no longer available")
+        // Personal configs have their own per-engine selection; selecting
+        // one must never become the Xray selection.
+        if (profile.isPersonalConfig) return selectPersonal(id)
         prefs.edit().putString(KEY_SELECTED, id).apply()
         return current.copy(selectedId = id)
     }
@@ -238,7 +242,7 @@ class ProfileStore(context: Context) {
             else -> null
         }
         if (key != null) prefs.edit().putString(key, id).apply()
-        return select(id)
+        return snapshot()
     }
 
     @Synchronized

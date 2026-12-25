@@ -106,17 +106,40 @@ object OpenVpnConfParser {
 
     /** Config text handed to the engine: credentials inlined, never logged. */
     fun engineConfig(profile: ProxyProfile): String {
-        if (profile.ovpnUsername.isBlank()) return profile.ovpnConfig
+        val tuned = tuneConfig(profile.ovpnConfig)
+        if (profile.ovpnUsername.isBlank()) return tuned
         val block = "<auth-user-pass>\n${profile.ovpnUsername}\n${profile.ovpnPassword}\n</auth-user-pass>"
-        return if (hasInlineCredentials(profile.ovpnConfig)) {
-            profile.ovpnConfig.replace(
+        return if (hasInlineCredentials(tuned)) {
+            tuned.replace(
                 Regex("(?is)<auth-user-pass>.*?</auth-user-pass>"), block,
             )
         } else {
-            profile.ovpnConfig.lineSequence().joinToString("\n") { line ->
+            tuned.lineSequence().joinToString("\n") { line ->
                 if (line.trim().lowercase().startsWith("auth-user-pass")) block else line
             }
         }
+    }
+
+    /**
+     * Anti-stall tuning appended only when the config does not set it:
+     * mssfix keeps TCP segments inside the clamped 1280 TUN MTU on
+     * cellular paths, ping/ping-restart keep the NAT mapping alive and
+     * restart a dead session instead of silently stalling.
+     */
+    private fun tuneConfig(text: String): String {
+        val directives = text.lineSequence()
+            .map { it.trim().lowercase().substringBefore(' ') }
+            .toSet()
+        val extra = buildList {
+            if ("mssfix" !in directives) add("mssfix 1240")
+            if ("ping" !in directives && "keepalive" !in directives) {
+                add("ping 10")
+                add("ping-restart 60")
+            }
+            if ("persist-tun" !in directives) add("persist-tun")
+            if ("persist-key" !in directives) add("persist-key")
+        }
+        return if (extra.isEmpty()) text else text.trimEnd() + "\n" + extra.joinToString("\n") + "\n"
     }
 
     private fun normalizeProto(raw: String): String = when {

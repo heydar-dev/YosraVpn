@@ -190,6 +190,30 @@ private fun PersonalSettingsPanel(kind: PersonalKind, onManageConfigs: () -> Uni
                 accent = accent,
             ) {
                 Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
+                    PowButton(
+                        text = homeText("Manage configs", "مدیریت کانفیگ‌ها"),
+                        enabled = true,
+                        accent = accent,
+                        filled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { onManageConfigs() }
+                }
+            }
+
+            PersonalSection(
+                title = if (openVpn) {
+                    homeText("Add OpenVPN config", "افزودن کانفیگ OpenVPN")
+                } else {
+                    homeText("Add WireGuard config", "افزودن کانفیگ WireGuard")
+                },
+                summary = if (openVpn) {
+                    homeText(".ovpn file or pasted text", "فایل ‎.ovpn‎ یا متن چسبانده‌شده")
+                } else {
+                    homeText(".conf file or pasted text", "فایل ‎.conf‎ یا متن چسبانده‌شده")
+                },
+                accent = accent,
+            ) {
+                Column(modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp)) {
                     PowHint(
                         if (openVpn) {
                             homeText(
@@ -233,13 +257,6 @@ private fun PersonalSettingsPanel(kind: PersonalKind, onManageConfigs: () -> Uni
                         ) { pasteText = ""; pasteVisible = true }
                     }
                     result?.let { PowHint(it) }
-                    PowButton(
-                        text = homeText("Manage configs", "مدیریت کانفیگ‌ها"),
-                        enabled = true,
-                        accent = accent,
-                        filled = false,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    ) { onManageConfigs() }
                 }
             }
 

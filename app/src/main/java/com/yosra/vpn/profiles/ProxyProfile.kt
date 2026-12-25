@@ -66,6 +66,14 @@ data class ProxyProfile(
 ) {
     fun usesAdvancedSettingsIdentity(): Boolean = isBuiltIn && id == BUILT_IN_ID
 
+    /** Personal OpenVPN/WireGuard config: own tab/list/selection, never Xray. */
+    val isPersonalConfig: Boolean
+        get() = protocol == ProxyProtocol.OPENVPN ||
+            protocol == ProxyProtocol.WIREGUARD ||
+            protocol == ProxyProtocol.AMNEZIAWG
+
+    val isXrayConfig: Boolean get() = !isPersonalConfig
+
     /** The Auto (Patterniha) entry: not a real link, resolved to a tested config at connect. */
     val isAuto: Boolean get() = id == AUTO_ID
 
@@ -248,6 +256,7 @@ data class ProfileLibrary(
 ) {
     val allProfiles: List<ProxyProfile> get() = ProxyProfile.BUILT_IN_PROFILES + customProfiles
     val selectedProfile: ProxyProfile
-        get() = allProfiles.firstOrNull { it.id == ProxyProfile.migrateSelectedId(selectedId) }
-            ?: ProxyProfile.AUTO
+        get() = allProfiles.firstOrNull {
+            it.id == ProxyProfile.migrateSelectedId(selectedId) && it.isXrayConfig
+        } ?: ProxyProfile.AUTO
 }

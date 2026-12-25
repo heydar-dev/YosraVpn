@@ -701,7 +701,7 @@ fun MainScreen(
                         }
                     }
                 } else {
-                    null
+                    homeConfigsLibrary.allProfiles.filter { it.isXrayConfig }
                 },
                 titleOverride = when {
                     engineMode.isOpenVpn -> "OpenVPN"
