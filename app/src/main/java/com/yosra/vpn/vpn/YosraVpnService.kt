@@ -2365,6 +2365,56 @@ class YosraVpnService : VpnService() {
                     nextDelayMs = MciConfig.HEALTH_CHECK_INTERVAL_MS
                     continue
                 }
+                if (activeEngine.isPersonal) {
+                    // Personal/Proton has NO local SOCKS: never probe
+                    // 127.0.0.1:10808. Stall = uplink grows with no
+                    // downlink, or OpenVPN stuck out of CONNECTED.
+                    val stats = activeStats()
+                    val down = stats.hasDownlinkGrowthSince(previousStats)
+                    val up = stats.hasUplinkGrowthSince(previousStats)
+                    previousStats = stats
+                    val ovpn = personalCoordinator.ovpnStateName()
+                    val stateBad = ovpn != null && ovpn != "CONNECTED"
+                    if (down && !stateBad) {
+                        guard.recordHealthy()
+                        runtimeHealthSuccesses.incrementAndGet()
+                        nextDelayMs = MciConfig.HEALTH_CHECK_INTERVAL_MS
+                        AppLogRepository.debug(
+                            LogSource.TUN,
+                            "Proton traffic healthy tx=${stats.txBytes} rx=${stats.rxBytes} state=${ovpn ?: "wg"}",
+                        )
+                        continue
+                    }
+                    if (!up && !stateBad) {
+                        // Idle tunnel: no traffic either way is not a stall.
+                        nextDelayMs = MciConfig.HEALTH_CHECK_INTERVAL_MS
+                        continue
+                    }
+                    val detail = "Proton stall uplink=$up downlink=$down " +
+                        "openVpnState=${ovpn ?: "wg"} tx=${stats.txBytes} rx=${stats.rxBytes}"
+                    when (guard.recordFailure(coreRunning = true)) {
+                        RuntimeHealthAction.KEEP_CONNECTED -> {
+                            nextDelayMs = MciConfig.RUNTIME_HEALTH_RETRY_DELAY_MS
+                            AppLogRepository.warning(
+                                LogSource.PERSONAL,
+                                "Proton health ${guard.consecutiveFailures}/" +
+                                    "${MciConfig.RUNTIME_HEALTH_MAX_FAILURES}: $detail",
+                            )
+                        }
+                        RuntimeHealthAction.RECOVER -> {
+                            AppLogRepository.warning(
+                                LogSource.PERSONAL,
+                                "Proton stalled; auto-reconnecting same server first: $detail",
+                            )
+                            com.yosra.vpn.engine.personal.ProtonStepStore.note(
+                                "Proton stalled · reconnecting",
+                            )
+                            scheduleRuntimeRecovery(token, detail, penalizeCandidate = false)
+                            return@launch
+                        }
+                    }
+                    continue
+                }
                 if (!activeCoreRunning()) {
                     AppLogRepository.warning(LogSource.SERVICE, "Active ${activeModeLabel()} core exited; recovering")
                     scheduleRuntimeRecovery(token, "active ${activeModeLabel()} core exited")
@@ -2497,6 +2547,11 @@ class YosraVpnService : VpnService() {
                     when {
                         activeEngine.isTor -> connectTorEngine(recoveryToken, settings)
                         activeEngine.isPow -> connectPowEngine(recoveryToken, settings)
+                        activeEngine.isPersonal -> connectPersonalEngine(
+                            recoveryToken, settings,
+                            profileStore.selectedPersonalProfile(activeEngine.isOpenVpn)
+                                ?: profile ?: error("no personal profile"),
+                        )
                         else -> connectXray(recoveryToken, settings, profile, recovering = true)
                     }
                 }

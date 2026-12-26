@@ -69,9 +69,15 @@ internal object LivePing {
 
     fun measure(context: Context): Long? {
         val engine = EngineModeStore.get(context).snapshot()
-        // Personal engines have no local SOCKS; do not ping through the
-        // (absent) Xray SOCKS port.
-        if (engine.isPersonal) return null
+        // Personal engines have no local SOCKS: ping directly, the
+        // request rides the VPN TUN like any app traffic.
+        if (engine.isPersonal) {
+            for (url in CHIP_URLS) {
+                measureDirectUrl(url, TIMEOUT_MS) ?: continue
+                measureDirectUrl(url, TIMEOUT_MS)?.let { return it }
+            }
+            return null
+        }
         val (host, port) = socksEndpoint(context)
         return measureChip(host, port, timeoutMs(engine))
     }
@@ -103,6 +109,26 @@ internal object LivePing {
         if (parts.size != 4) return false
         return parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }
     }
+
+    private fun measureDirectUrl(url: String, timeoutMs: Int): Long? =
+        runCatching {
+            val started = System.nanoTime()
+            val connection = URL(url).openConnection(Proxy.NO_PROXY)
+                as HttpURLConnection
+            try {
+                connection.connectTimeout = timeoutMs
+                connection.readTimeout = timeoutMs
+                connection.requestMethod = "GET"
+                connection.instanceFollowRedirects = false
+                check(connection.responseCode in 200..399) {
+                    "HTTP ${connection.responseCode}"
+                }
+                ((System.nanoTime() - started) / 1_000_000L)
+                    .coerceAtLeast(1L)
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrNull()
 
     private fun measureChipUrl(
         url: String,

@@ -382,6 +382,15 @@ internal fun ProtonCountryPicker(
     val selectedServer = allServers.firstOrNull {
         it.hostname == settings.protonServerHostname
     }
+    // Real probe RTTs from the last connection probe: hostname=ms;...
+    val pingByHost = settings.protonCandidates.split(";")
+        .mapNotNull { part ->
+            val kv = part.split("=")
+            if (kv.size == 2) kv[0] to (kv[1].toLongOrNull() ?: return@mapNotNull null)
+            else null
+        }.toMap()
+    fun bestPing(servers: List<com.yosra.vpn.profiles.ProtonServer>): Long? =
+        servers.mapNotNull { pingByHost[it.hostname] }.minOrNull()
 
     fun countryLabel(country: String): String =
         if (persian) ProtonOpenVpnCatalog.countryNameFa(country) else country
@@ -418,7 +427,7 @@ internal fun ProtonCountryPicker(
                     if (keepRemembered) current.protonServerHostname else "",
                 protonServerProtocol =
                     if (keepRemembered) current.protonServerProtocol else "",
-                protonCandidates = "",
+                protonCandidates = current.protonCandidates,
             ),
         )
         val label = if (country.isBlank()) {
@@ -446,8 +455,10 @@ internal fun ProtonCountryPicker(
         TorCountryRow(
             title = homeText("Auto", "خودکار"),
             subtitle = homeText(
-                "Tries all countries during connection, first working server wins",
-                "حین اتصال همهٔ کشورها رو امتحان می‌کنه، اولین سرور سالم وصل می‌شه",
+                "Tries all countries during connection, first working server wins" +
+                    (bestPing(allServers)?.let { " \u00b7 best ping $it ms" } ?: ""),
+                "حین اتصال همهٔ کشورها رو امتحان می‌کنه، اولین سرور سالم وصل می‌شه" +
+                    (bestPing(allServers)?.let { " \u00b7 بهترین پینگ $it ms" } ?: ""),
             ),
             country = null,
             selected = settings.protonCountry.isBlank(),
@@ -472,8 +483,10 @@ internal fun ProtonCountryPicker(
             TorCountryRow(
                 title = countryLabel(country),
                 subtitle = homeText(
-                    "${servers.first().countryCode} \u00b7 ${servers.size} servers",
-                    "${servers.first().countryCode} \u00b7 ${servers.size} سرور",
+                    "${servers.first().countryCode} \u00b7 ${servers.size} servers" +
+                        (bestPing(servers)?.let { " \u00b7 ping $it ms" } ?: ""),
+                    "${servers.first().countryCode} \u00b7 ${servers.size} سرور" +
+                        (bestPing(servers)?.let { " \u00b7 پینگ $it ms" } ?: ""),
                 ),
                 country = CountryMetadata.resolve(servers.first().countryCode, country),
                 selected = selected,

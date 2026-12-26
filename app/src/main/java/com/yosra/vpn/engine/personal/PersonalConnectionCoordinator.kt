@@ -72,6 +72,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     fun isRunning(): Boolean = activeProfile != null &&
         (tunDescriptor != null || ovpnThread != null)
 
+    /** OpenVPN state for health checks; null for non-OpenVPN profiles. */
+    fun ovpnStateName(): String? =
+        if (activeProfile?.protocol == ProxyProtocol.OPENVPN) ovpnState.name else null
+
     fun stats(): TunStats {
         val profile = activeProfile ?: return TunStats.ZERO
         return runCatching {
@@ -164,7 +168,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     protonServerHostname = hostname,
                     protonServerProtocol = proto,
                     protonServerLatencyMs = 0,
-                    protonCandidates = "",
+                    protonCandidates = current.protonCandidates,
                 ),
             )
             AppLogRepository.info(
@@ -366,6 +370,14 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     "hostnameOnlySkipped=$skipped " +
                     "elapsedMs=${System.currentTimeMillis() - started}",
             )
+            // Persist probe RTTs so settings/home show real ping per
+            // country/server instead of an empty chip.
+            runCatching {
+                val cur = store.snapshot()
+                store.save(cur.copy(protonCandidates =
+                    results.filter { it.second }
+                        .joinToString(";") { "${it.first.hostname}=${it.third}" }))
+            }
             val remembered = known.firstOrNull() ?: return emptyList()
             val answering = known.filter { rtt.containsKey(it.first.hostname) }
                 .sortedWith(
