@@ -551,7 +551,9 @@ class OfficialAetherCore(
                         )
                         continue
                     }
-                    if (failure.kind == FailureKind.CACHED_TIMEOUT &&
+                    if ((failure.kind == FailureKind.CACHED_TIMEOUT ||
+                        (failure.kind == FailureKind.NO_DATA &&
+                            cachedTryingAttempt && !scanStartedAttempt)) &&
                         quickReconnectForAttempt && peerGateway == null &&
                         !cachedRestartUsed && !stopping.get()
                     ) {
@@ -570,8 +572,7 @@ class OfficialAetherCore(
                         quickReconnectForAttempt = false
                         AppLogRepository.warning(
                             LogSource.POW,
-                            "Cached gateways did not answer within " +
-                                "${CACHED_GATEWAY_TOTAL_BUDGET_MS / 1000}s; " +
+                            "Cached gateway evicted (no data/timeout); " +
                                 "restarting $attemptLabel with a fresh scan " +
                                 "(no cached gateways)",
                         )
@@ -956,6 +957,15 @@ class OfficialAetherCore(
                     FailureKind.CACHED_TIMEOUT,
                     "$attemptLabel cached gateways did not answer in " +
                         "${CACHED_GATEWAY_TOTAL_BUDGET_MS / 1000}s",
+                )
+            }
+            if (attemptLabel.contains("HTTP/2") && scanStartedAttempt &&
+                !greetingAnswered && scanStartedAtMs > 0L &&
+                nowMs - scanStartedAtMs > 90_000L
+            ) {
+                throw Failure(
+                    FailureKind.NO_DATA,
+                    "$attemptLabel scan carried no data in 90s (bounded H2 check)",
                 )
             }
             if (greetingAnswered && exitLocation == null &&

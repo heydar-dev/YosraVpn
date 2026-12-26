@@ -56,8 +56,20 @@ object AppLogRepository {
         80L + (entry.message.length + entry.timestamp.length + entry.source.label.length) * 2L
     }
 
+    // Secrets/identifiers from Psiphon/Aether lines must never reach
+    // the live log, export or logcat (homepage secret, session and
+    // device IDs were visible in Heydar's 26 Dec log).
+    private fun redact(raw: String): String {
+        var out = raw
+        out = out.replace(Regex("(?i)(secret|sessionId|sponsor_id|diagnosticID|device|NetworkID)([=:\\s\"]+)[^\\s\",}]+"), "$1$2[redacted]")
+        out = out.replace(Regex("(?i)(Homepage:\\s*\\{[^}]*\\})"), "Homepage: [redacted]")
+        out = out.replace(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"), "[redacted-id]")
+        out = out.replace(Regex("(?i)(WIFI|MOBILE)\\+[^\\s\"]+"), "$1+[redacted]")
+        return out
+    }
+
     private fun append(level: LogLevel, source: LogSource, rawMessage: String) {
-        val message = rawMessage
+        val message = redact(rawMessage)
             .replace('\r', ' ')
             .lineSequence()
             .joinToString(" ") { it.trim() }

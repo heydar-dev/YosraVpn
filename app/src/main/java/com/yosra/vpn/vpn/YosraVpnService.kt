@@ -2370,15 +2370,19 @@ class YosraVpnService : VpnService() {
                     // 127.0.0.1:10808. Stall = uplink grows with no
                     // downlink, or OpenVPN stuck out of CONNECTED.
                     val stats = activeStats()
-                    val down = stats.hasDownlinkGrowthSince(previousStats)
-                    val up = stats.hasUplinkGrowthSince(previousStats)
+                    // Tiny rx growth (keepalive/handshake bytes) is
+                    // not data: require >=1KB down, or little up.
+                    val rxDelta = stats.rxBytes - previousStats.rxBytes
+                    val txDelta = stats.txBytes - previousStats.txBytes
+                    val down = rxDelta >= 1_024L || (rxDelta > 0L && txDelta < 20_480L)
+                    val up = txDelta > 0L
                     previousStats = stats
                     val ovpn = personalCoordinator.ovpnStateName()
                     val stateBad = ovpn != null && ovpn != "CONNECTED"
                     if (down && !stateBad) {
                         guard.recordHealthy()
                         runtimeHealthSuccesses.incrementAndGet()
-                        nextDelayMs = MciConfig.HEALTH_CHECK_INTERVAL_MS
+                        nextDelayMs = 5_000L
                         AppLogRepository.debug(
                             LogSource.TUN,
                             "Proton traffic healthy tx=${stats.txBytes} rx=${stats.rxBytes} state=${ovpn ?: "wg"}",
@@ -2387,7 +2391,7 @@ class YosraVpnService : VpnService() {
                     }
                     if (!up && !stateBad) {
                         // Idle tunnel: no traffic either way is not a stall.
-                        nextDelayMs = MciConfig.HEALTH_CHECK_INTERVAL_MS
+                        nextDelayMs = 5_000L
                         continue
                     }
                     val detail = "Proton stall uplink=$up downlink=$down " +

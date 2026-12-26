@@ -2309,13 +2309,21 @@ class PowConnectionCoordinator(
                         runCatching { candidateCore?.stop() }
                     }
                 }
+                // Distinct IP first: same IP on another port is
+                // the same path (log: .2:4443/:8095/:443 measured
+                // three times). Rejected candidates are not
+                // re-verified inside this same background search.
+                fun gatewayIp(g: String) = g.substringBeforeLast(':')
+                    .removeSurrounding("[", "]")
+                val triedIps = triedGateways.map { gatewayIp(it) }.toSet()
                 val pool = poolReady.scanCandidates
                     .map { it.gateway }
                     .filter { gateway ->
                         gateway != currentGateway &&
-                            (gateway !in triedGateways ||
-                                gateway in rejectedCandidateReasons)
+                            gateway !in triedGateways &&
+                            gatewayIp(gateway) !in triedIps
                     }
+                    .distinctBy { gatewayIp(it) }
                 AppLogRepository.info(
                     LogSource.POW,
                     "Fast ranking candidate pool scan $poolScans: " +

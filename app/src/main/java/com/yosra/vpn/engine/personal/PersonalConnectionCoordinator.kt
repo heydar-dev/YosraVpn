@@ -292,11 +292,21 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             measured++
             val kbps = measureProtonSpeedKbps()
             if (kbps == null) {
-                ProtonStepStore.note("Proton speed not measured · data verified")
-                remember(server.name, server.hostname, proto)
-                ProtonStepStore.note("Proton connected · ${candidate.name}")
-                ProtonStepStore.finish(ok = true)
-                return candidate
+                // A speed probe that carried nothing is a no-data
+                // server, never an accepted one (SG stall log).
+                markProtonNoData(server.hostname, proto)
+                lastError = IllegalStateException(
+                    "Proton ${server.name} carried no sustained data",
+                )
+                ProtonStepStore.note(
+                    "Proton no sustained data · ${server.name} · trying next server",
+                )
+                AppLogRepository.warning(
+                    LogSource.PERSONAL,
+                    "Proton no-data rejected server=${server.name} " +
+                        "reason=speed-probe-empty rx=${stats().rxBytes}; trying next",
+                )
+                continue
             }
             if (kbps > bestKbps) {
                 bestKbps = kbps
@@ -457,7 +467,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 )
             }
             val ordered = (listOfNotNull(remembered) + shortlisted + fallback)
-                .distinctBy { it.first.hostname to it.second }
+                .distinctBy { it.first.ip to it.second }
             // No-data servers only as last resort, never first while a
             // clean answering server exists.
             val clean = ordered.filter { (it.first.hostname to it.second) !in bad }
@@ -560,16 +570,52 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 }.getOrDefault(false)
             }
             if (ok) {
-                // Counters can lag the response by a beat.
+                // Sustained proof, not one tiny 204: SG servers
+                // answered, rx reached ~9KB, then froze while tx
+                // grew. Require a real 256KB download through the
+                // VPN network and matching rx growth.
+                val sustained = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                        val vpn = cm.allNetworks.firstOrNull { network ->
+                            cm.getNetworkCapabilities(network)
+                                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                        } ?: return@runCatching 0L
+                        var bytes = 0L
+                        val conn = vpn.openConnection(
+                            URL("https://speed.cloudflare.com/__down?bytes=262144"),
+                        ) as HttpsURLConnection
+                        conn.connectTimeout = 4_000
+                        conn.readTimeout = 6_000
+                        conn.inputStream.use { input ->
+                            val buffer = ByteArray(32 * 1024)
+                            while (bytes < 262_144L) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                bytes += read
+                            }
+                        }
+                        bytes
+                    }.getOrDefault(0L)
+                }
                 repeat(6) {
-                    if (stats().rxBytes > rxBefore) {
+                    if (sustained >= 200_000L &&
+                        stats().rxBytes - rxBefore >= 200_000L
+                    ) {
                         return System.currentTimeMillis() - started
                     }
                     delay(150)
                 }
-                if (stats().rxBytes > rxBefore) {
+                if (sustained >= 200_000L &&
+                    stats().rxBytes - rxBefore >= 200_000L
+                ) {
                     return System.currentTimeMillis() - started
                 }
+                AppLogRepository.warning(
+                    LogSource.PERSONAL,
+                    "Proton sustained data proof failed bytes=$sustained " +
+                        "rxDelta=${stats().rxBytes - rxBefore}",
+                )
                 AppLogRepository.warning(
                     LogSource.PERSONAL,
                     "Proton data proof $url answered but rx did not grow " +
@@ -955,7 +1001,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
         const val PROTON_ATTEMPT_TIMEOUT_MS = 6_000L
-        const val PROTON_DATA_TIMEOUT_MS = 9_000L
+        const val PROTON_DATA_TIMEOUT_MS = 14_000L
         const val PROTON_NO_DATA_TTL_MS = 30 * 60_000L
     }
 }
