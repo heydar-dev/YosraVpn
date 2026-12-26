@@ -292,20 +292,26 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             measured++
             val kbps = measureProtonSpeedKbps()
             if (kbps == null) {
-                // A speed probe that carried nothing is a no-data
-                // server, never an accepted one (SG stall log).
-                markProtonNoData(server.hostname, proto)
-                lastError = IllegalStateException(
-                    "Proton ${server.name} carried no sustained data",
-                )
-                ProtonStepStore.note(
-                    "Proton no sustained data · ${server.name} · trying next server",
-                )
+                // Data was already proven sustained above; a failed
+                // speed probe is inconclusive, not proof of no data.
+                // Never blacklist/reject every server for it.
                 AppLogRepository.warning(
                     LogSource.PERSONAL,
-                    "Proton no-data rejected server=${server.name} " +
-                        "reason=speed-probe-empty rx=${stats().rxBytes}; trying next",
+                    "Proton speed probe inconclusive server=${server.name} " +
+                        "rx=${stats().rxBytes}; data already verified",
                 )
+                if (settings.protonSpeedRanking == "fast") {
+                    remember(server.name, server.hostname, proto)
+                    ProtonStepStore.note("Proton connected · ${candidate.name}")
+                    ProtonStepStore.finish(ok = true)
+                    return candidate
+                }
+                if (bestProfile == null) {
+                    bestProfile = candidate
+                    bestServer = server.hostname to proto
+                    bestKbps = 0L
+                }
+                if (measured >= maxMeasured) break
                 continue
             }
             if (kbps > bestKbps) {
@@ -450,12 +456,12 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                         if (it.second == "tcp") 0 else 1
                     }.thenBy { rtt[it.first.hostname] ?: Long.MAX_VALUE },
                 )
-            val shortlisted = answering.filter { it.second == "tcp" }.take(12) +
-                answering.filter { it.second == "udp" }.take(8)
+            val shortlisted = answering.filter { it.second == "tcp" }.take(36) +
+                answering.filter { it.second == "udp" }.take(16)
             val fallback = if (shortlisted.isEmpty() &&
                 protocol.lowercase() != "tcp"
             ) {
-                known.filter { it.second == "udp" }.take(8)
+                known.filter { it.second == "udp" }.take(16)
             } else {
                 emptyList()
             }
@@ -537,92 +543,176 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
      * on the OpenVPN counters. Returns proof ms, null = no data.
      */
     private suspend fun verifyProtonData(): Long? {
-        delay(400)
-        val deadline = System.currentTimeMillis() + PROTON_DATA_TIMEOUT_MS
+        // TUN/network registration and pushed DNS lag the CONNECTED
+        // callback. Run166 rejected every server ~0.5s after
+        // handshake: all generate_204 probes failed instantly before
+        // the VPN network/route was usable. Wait for the VPN network,
+        // settle, then retry rounds with real per-attempt timeouts and
+        // logged reasons; only sustained failure is no-data.
+        val overallStarted = System.currentTimeMillis()
+        val deadline = overallStarted + PROTON_DATA_TIMEOUT_MS
+        var vpn: android.net.Network? = null
+        while (System.currentTimeMillis() < deadline) {
+            currentCoroutineContext().ensureActive()
+            val cm = appContext.getSystemService(ConnectivityManager::class.java)
+            vpn = cm.allNetworks.firstOrNull { network ->
+                cm.getNetworkCapabilities(network)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+            if (vpn != null && tunDescriptor != null) break
+            delay(250)
+        }
+        if (vpn == null) {
+            AppLogRepository.warning(
+                LogSource.PERSONAL,
+                "Proton data proof inconclusive: VPN network not registered " +
+                    "within ${PROTON_DATA_TIMEOUT_MS}ms rx=${stats().rxBytes}",
+            )
+            return null
+        }
+        delay(1_200)
         val targets = listOf(
             "https://www.gstatic.com/generate_204",
             "https://cp.cloudflare.com/generate_204",
             "https://www.google.com/generate_204",
         )
-        for (url in targets) {
-            currentCoroutineContext().ensureActive()
-            val remaining = deadline - System.currentTimeMillis()
-            if (remaining <= 500) break
-            val started = System.currentTimeMillis()
-            val rxBefore = stats().rxBytes
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val cm = appContext.getSystemService(ConnectivityManager::class.java)
-                    val vpn = cm.allNetworks.firstOrNull { network ->
-                        cm.getNetworkCapabilities(network)
-                            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-                    } ?: return@runCatching false
-                    val connection = vpn.openConnection(URL(url))
-                        as HttpsURLConnection
+        var round = 0
+        while (System.currentTimeMillis() < deadline) {
+            round++
+            for (url in targets) {
+                currentCoroutineContext().ensureActive()
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 1_000) break
+                val rxBefore = stats().rxBytes
+                var failure = ""
+                val ok = withContext(Dispatchers.IO) {
                     try {
-                        connection.connectTimeout = remaining.coerceAtMost(3_500L).toInt()
-                        connection.readTimeout = remaining.coerceAtMost(3_500L).toInt()
-                        connection.instanceFollowRedirects = false
-                        connection.responseCode in 200..399
-                    } finally {
-                        connection.disconnect()
-                    }
-                }.getOrDefault(false)
-            }
-            if (ok) {
-                // Sustained proof, not one tiny 204: SG servers
-                // answered, rx reached ~9KB, then froze while tx
-                // grew. Require a real 256KB download through the
-                // VPN network and matching rx growth.
-                val sustained = withContext(Dispatchers.IO) {
-                    runCatching {
                         val cm = appContext.getSystemService(ConnectivityManager::class.java)
-                        val vpn = cm.allNetworks.firstOrNull { network ->
-                            cm.getNetworkCapabilities(network)
+                        val network = cm.allNetworks.firstOrNull { n ->
+                            cm.getNetworkCapabilities(n)
                                 ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-                        } ?: return@runCatching 0L
+                        } ?: throw IllegalStateException("VPN network disappeared")
+                        val connection = network.openConnection(URL(url))
+                            as HttpsURLConnection
+                        try {
+                            val t = remaining.coerceAtMost(4_000L).toInt()
+                            connection.connectTimeout = t
+                            connection.readTimeout = t
+                            connection.instanceFollowRedirects = false
+                            connection.responseCode in 200..399
+                        } finally {
+                            connection.disconnect()
+                        }
+                    } catch (e: Throwable) {
+                        failure = "${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)}"
+                        false
+                    }
+                }
+                AppLogRepository.info(
+                    LogSource.PERSONAL,
+                    "Proton data proof round=$round target=$url ok=$ok " +
+                        "rxDelta=${stats().rxBytes - rxBefore}" +
+                        if (failure.isNotBlank()) " failure=$failure" else "",
+                )
+                if (!ok) continue
+                // Sustained proof: real download through VPN network.
+                // 64KB is enough to separate live from rx-frozen and
+                // realistic on slow TCP; require matching rx growth.
+                var sustainedFailure = ""
+                val sustained = withContext(Dispatchers.IO) {
+                    try {
+                        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                        val network = cm.allNetworks.firstOrNull { n ->
+                            cm.getNetworkCapabilities(n)
+                                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                        } ?: throw IllegalStateException("VPN network disappeared")
                         var bytes = 0L
-                        val conn = vpn.openConnection(
-                            URL("https://speed.cloudflare.com/__down?bytes=262144"),
+                        val conn = network.openConnection(
+                            URL("https://speed.cloudflare.com/__down?bytes=65536"),
                         ) as HttpsURLConnection
-                        conn.connectTimeout = 4_000
-                        conn.readTimeout = 6_000
+                        conn.connectTimeout = 5_000
+                        conn.readTimeout = 8_000
                         conn.inputStream.use { input ->
-                            val buffer = ByteArray(32 * 1024)
-                            while (bytes < 262_144L) {
+                            val buffer = ByteArray(16 * 1024)
+                            while (bytes < 65_536L) {
                                 val read = input.read(buffer)
                                 if (read <= 0) break
                                 bytes += read
                             }
                         }
                         bytes
-                    }.getOrDefault(0L)
-                }
-                repeat(6) {
-                    if (sustained >= 200_000L &&
-                        stats().rxBytes - rxBefore >= 200_000L
-                    ) {
-                        return System.currentTimeMillis() - started
+                    } catch (e: Throwable) {
+                        sustainedFailure =
+                            "${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)}"
+                        0L
                     }
-                    delay(150)
                 }
-                if (sustained >= 200_000L &&
-                    stats().rxBytes - rxBefore >= 200_000L
-                ) {
-                    return System.currentTimeMillis() - started
+                repeat(10) {
+                    if (sustained >= 32_768L &&
+                        stats().rxBytes - rxBefore >= 32_768L
+                    ) {
+                        return System.currentTimeMillis() - overallStarted
+                    }
+                    delay(200)
                 }
                 AppLogRepository.warning(
                     LogSource.PERSONAL,
-                    "Proton sustained data proof failed bytes=$sustained " +
-                        "rxDelta=${stats().rxBytes - rxBefore}",
+                    "Proton sustained proof round=$round bytes=$sustained " +
+                        "rxDelta=${stats().rxBytes - rxBefore}" +
+                        if (sustainedFailure.isNotBlank())
+                            " failure=$sustainedFailure" else "",
                 )
-                AppLogRepository.warning(
-                    LogSource.PERSONAL,
-                    "Proton data proof $url answered but rx did not grow " +
-                        "rxBefore=$rxBefore rx=${stats().rxBytes}",
-                )
+                // generate_204 answered through tunnel: if rx also
+                // grew materially, accept even if speed host failed.
+                if (stats().rxBytes - rxBefore >= 16_384L) {
+                    return System.currentTimeMillis() - overallStarted
+                }
             }
+            // DNS-independent proof: TLS handshake to an IP literal
+            // through the VPN network. Separates pushed-DNS failure
+            // (probe inconclusive) from a tunnel carrying no data.
+            run {
+                val rxBefore = stats().rxBytes
+                var failure = ""
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                        val network = cm.allNetworks.firstOrNull { n ->
+                            cm.getNetworkCapabilities(n)
+                                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                        } ?: throw IllegalStateException("VPN network disappeared")
+                        val raw = network.socketFactory.createSocket()
+                        raw.connect(InetSocketAddress("1.1.1.1", 443), 4_000)
+                        val tls = javax.net.ssl.SSLSocketFactory.getDefault()
+                            .createSocket(raw, "one.one.one.one", 443, true)
+                            as javax.net.ssl.SSLSocket
+                        tls.soTimeout = 5_000
+                        tls.startHandshake()
+                        tls.close()
+                        true
+                    } catch (e: Throwable) {
+                        failure = "${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)}"
+                        false
+                    }
+                }
+                AppLogRepository.info(
+                    LogSource.PERSONAL,
+                    "Proton data proof round=$round target=tls://1.1.1.1:443 ok=$ok " +
+                        "rxDelta=${stats().rxBytes - rxBefore}" +
+                        if (failure.isNotBlank()) " failure=$failure" else "",
+                )
+                if (ok && stats().rxBytes - rxBefore >= 512L) {
+                    return System.currentTimeMillis() - overallStarted
+                }
+            }
+            if (System.currentTimeMillis() < deadline) delay(700)
         }
+        AppLogRepository.warning(
+            LogSource.PERSONAL,
+            "Proton data proof exhausted rounds=$round " +
+                "elapsedMs=${System.currentTimeMillis() - overallStarted} " +
+                "rx=${stats().rxBytes} tx=${stats().txBytes}",
+        )
         return null
     }
 
@@ -1001,7 +1091,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
         const val PROTON_ATTEMPT_TIMEOUT_MS = 6_000L
-        const val PROTON_DATA_TIMEOUT_MS = 14_000L
+        const val PROTON_DATA_TIMEOUT_MS = 18_000L
         const val PROTON_NO_DATA_TTL_MS = 30 * 60_000L
     }
 }
