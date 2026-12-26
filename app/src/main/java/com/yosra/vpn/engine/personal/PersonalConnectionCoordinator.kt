@@ -33,7 +33,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -314,8 +313,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         val skipped = all.size - known.size
         val servers = known.map { it.first }.distinctBy { it.hostname }
         val openSockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
-        val cancelHook = currentCoroutineContext()[Job]?.invokeOnCancellation {
+        val cancelHook = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
             synchronized(openSockets) { openSockets.forEach { runCatching { it.close() } } }
+            }
         }
         try {
             val results = mutableListOf<Triple<com.yosra.vpn.profiles.ProtonServer, Boolean, Long>>()
