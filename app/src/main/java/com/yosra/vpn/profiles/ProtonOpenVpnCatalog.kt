@@ -82,6 +82,7 @@ object ProtonOpenVpnCatalog {
         freeOnly: Boolean,
         protocol: String,
         preferredHostname: String = "",
+        preferredProtocol: String = "",
     ): List<Pair<ProtonServer, String>> {
         val pool = servers(context).filter {
             (!freeOnly || it.free) && (country.isBlank() || it.country == country)
@@ -110,11 +111,18 @@ object ProtonOpenVpnCatalog {
             "udp" -> listOf("udp")
             else -> listOf("tcp", "udp")
         }
-        // Auto: every server on TCP 443 first, then UDP 1194.
-        return protocols.flatMap { proto ->
+        // Auto: every server on TCP 443 first, then UDP 1194. The last
+        // working server+protocol pair is always the very first try.
+        val orderedPairs = protocols.flatMap { proto ->
             preferredFirst.filter { if (proto == "tcp") it.tcp else it.udp }
                 .map { it to proto }
         }
+        val remembered = orderedPairs.firstOrNull {
+            it.first.hostname == preferredHostname &&
+                it.second == preferredProtocol.lowercase()
+        }
+        return if (remembered == null) orderedPairs
+        else listOf(remembered) + orderedPairs.filter { it != remembered }
     }
 
     fun profile(

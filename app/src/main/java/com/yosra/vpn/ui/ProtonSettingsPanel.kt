@@ -406,12 +406,18 @@ internal fun ProtonCountryPicker(
         }
         // Country applied immediately; server re-picked by real
         // handshakes during the next connection.
+        // Keep the last working server remembered (tried first) when it
+        // belongs to the new selection; clearing it forced a full rescan.
+        val keepRemembered = country.isBlank() ||
+            allServers.firstOrNull { it.hostname == current.protonServerHostname }
+                ?.country == country
         store.save(
             current.copy(
                 protonCountry = country,
-                protonServerHostname = "",
-                protonServerProtocol = "",
-                protonServerLatencyMs = 0,
+                protonServerHostname =
+                    if (keepRemembered) current.protonServerHostname else "",
+                protonServerProtocol =
+                    if (keepRemembered) current.protonServerProtocol else "",
                 protonCandidates = "",
             ),
         )

@@ -18,12 +18,20 @@ import com.yosra.vpn.profiles.ProxyProfile
 import com.yosra.vpn.profiles.ProxyProtocol
 import com.yosra.vpn.profiles.ProtonOpenVpnCatalog
 import android.net.NetworkCapabilities
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.vpn.AppRoutingPreferences
 import com.yosra.vpn.vpn.TunStats
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -42,6 +50,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     @Volatile private var activeProfile: ProxyProfile? = null
     @Volatile private var tunDescriptor: ParcelFileDescriptor? = null
     @Volatile private var ovpnThread: OpenVPNThreadv3? = null
+    @Volatile private var ovpnJavaThread: Thread? = null
+    @Volatile private var lastLoggedState: OvpnState? = null
     @Volatile private var ovpnState: OvpnState = OvpnState.IDLE
     @Volatile private var ovpnStopped = false
 
@@ -93,6 +103,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     else { connectOpenVpn(profile); profile }
                 else -> { connectAmnezia(profile); profile }
             }
+        } catch (error: CancellationException) {
+            stop()
+            throw error
         } catch (error: Throwable) {
             if (profile.id.startsWith("proton:")) {
                 ProtonStepStore.note("Proton failed · ${error.message.orEmpty().take(80)}", failed = true)
@@ -118,14 +131,19 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             settings.protonPassword.isNotBlank()) {
             "Proton account is not saved yet"
         }
-        val candidates = ProtonOpenVpnCatalog.candidates(
+        val allCandidates = ProtonOpenVpnCatalog.candidates(
             appContext,
             country = settings.protonCountry,
             freeOnly = settings.protonFreeOnly,
             protocol = settings.protonProtocol,
             preferredHostname = settings.protonServerHostname,
+            preferredProtocol = settings.protonServerProtocol,
         )
-        check(candidates.isNotEmpty()) { "No Proton servers for the chosen country" }
+        check(allCandidates.isNotEmpty()) { "No Proton servers for the chosen country" }
+        // Fast scan: remembered server first (catalog order), then a
+        // parallel TCP reachability batch shortlists answering servers;
+        // sequential 15s handshakes over 240 candidates took minutes.
+        val candidates = shortlistProtonCandidates(allCandidates, settings.protonProtocol)
         ProtonStepStore.reset()
         ProtonStepStore.note(
             "Proton connecting · " +
@@ -165,6 +183,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         var bestKbps = -1L
         var lastError: Throwable? = null
         for ((index, entry) in candidates.withIndex()) {
+            currentCoroutineContext().ensureActive()
             val (server, proto) = entry
             val candidate = ProtonOpenVpnCatalog.profile(
                 server, proto, settings.protonUsername, settings.protonPassword,
@@ -184,6 +203,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             val started = System.currentTimeMillis()
             try {
                 connectOpenVpn(candidate, timeoutMs = PROTON_ATTEMPT_TIMEOUT_MS)
+            } catch (error: CancellationException) {
+                stop()
+                throw error
             } catch (error: Throwable) {
                 lastError = error
                 val reason = error.message.orEmpty().take(90)
@@ -266,6 +288,51 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         )
     }
 
+    /**
+     * Parallel TCP probe (literal IPs only; hostname DNS can be poisoned)
+     * in batches, remembered/known-IP candidates first. Returns reachable
+     * TCP candidates first, then the rest capped, so a dead scan ends in
+     * well under a minute instead of 240 x 15s. UDP cannot be probed:
+     * remembered first, capped sequential handshakes.
+     */
+    private suspend fun shortlistProtonCandidates(
+        all: List<Pair<com.yosra.vpn.profiles.ProtonServer, String>>,
+        protocol: String,
+    ): List<Pair<com.yosra.vpn.profiles.ProtonServer, String>> {
+        val cap = if (protocol.lowercase() == "udp") 24 else 36
+        val tcp = all.filter { it.second == "tcp" }
+        if (tcp.isEmpty()) return all.take(cap)
+        val reachable = mutableListOf<Pair<com.yosra.vpn.profiles.ProtonServer, String>>()
+        val probed = tcp.take(72)
+        for (batch in probed.chunked(12)) {
+            currentCoroutineContext().ensureActive()
+            val results = coroutineScope {
+                batch.map { entry ->
+                    async(Dispatchers.IO) {
+                        val ip = entry.first.ip
+                        val literal = ip.matches(Regex("[0-9.]+"))
+                        val ok = literal && runCatching {
+                            Socket().use { it.connect(InetSocketAddress(ip, 443), 2_500) }
+                            true
+                        }.getOrDefault(false)
+                        entry to ok
+                    }
+                }.awaitAll()
+            }
+            reachable += results.filter { it.second }.map { it.first }
+            AppLogRepository.info(
+                LogSource.PERSONAL,
+                "Proton probe batch=${batch.size} reachable=${reachable.size}",
+            )
+            if (reachable.size >= 6) break
+        }
+        val rest = all.filter { it !in reachable }
+        // Remembered candidate (first overall) always stays first.
+        val first = all.first()
+        val ordered = (listOf(first) + reachable + rest).distinct()
+        return ordered.take(cap)
+    }
+
     /** Download speed through the VPN network only; null = invalid. */
     private suspend fun measureProtonSpeedKbps(): Long? = withContext(Dispatchers.IO) {
         repeat(2) {
@@ -306,6 +373,14 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
 
     fun stop() {
         runCatching { ovpnThread?.stopVPN() }
+        // Wait for the old OpenVPN thread to die: its late callbacks
+        // (openvpnStopped/state) otherwise poison the next attempt,
+        // e.g. TCP after a UDP try failing instantly.
+        val dying = ovpnJavaThread
+        if (dying != null && dying !== Thread.currentThread()) {
+            runCatching { dying.join(3_000) }
+        }
+        ovpnJavaThread = null
         ovpnThread = null
         ovpnState = OvpnState.IDLE
         runCatching { AmneziaWgNative.nativeStop() }
@@ -479,7 +554,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         ovpnState = OvpnState.CONNECTING
         val thread = OpenVPNThreadv3(this, OpenVpnConfParser.engineConfig(profile))
         ovpnThread = thread
-        Thread(thread, "yosra-openvpn").apply { isDaemon = true }.start()
+        lastLoggedState = null
+        ovpnJavaThread = Thread(thread, "yosra-openvpn").apply { isDaemon = true }
+        ovpnJavaThread?.start()
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (ovpnState == OvpnState.CONNECTED) {
@@ -612,7 +689,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     override fun updateStateThread(state: OvpnState) {
         run {
             ovpnState = state
-            AppLogRepository.info(LogSource.PERSONAL, "OpenVPN state=$state")
+            if (state != lastLoggedState) {
+                lastLoggedState = state
+                AppLogRepository.info(LogSource.PERSONAL, "OpenVPN state=$state")
+            }
             if (activeProfile?.id?.startsWith("proton:") == true) {
                 ProtonStepStore.note("Proton connecting · stage $state")
             }
@@ -627,6 +707,6 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     private companion object {
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
-        const val PROTON_ATTEMPT_TIMEOUT_MS = 15_000L
+        const val PROTON_ATTEMPT_TIMEOUT_MS = 6_000L
     }
 }
