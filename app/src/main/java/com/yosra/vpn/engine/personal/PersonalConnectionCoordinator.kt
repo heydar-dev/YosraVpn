@@ -683,7 +683,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                         } ?: throw IllegalStateException("VPN network disappeared")
                         val raw = network.socketFactory.createSocket()
                         raw.connect(InetSocketAddress("1.1.1.1", 443), 4_000)
-                        val tls = javax.net.ssl.SSLSocketFactory.getDefault()
+                        val tls = (javax.net.ssl.SSLSocketFactory.getDefault()
+                            as javax.net.ssl.SSLSocketFactory)
                             .createSocket(raw, "one.one.one.one", 443, true)
                             as javax.net.ssl.SSLSocket
                         tls.soTimeout = 5_000
