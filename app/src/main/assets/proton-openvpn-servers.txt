@@ -1,124 +1,12 @@
-# Proton free OpenVPN servers from Heydar screenshots (exact list) + uploaded official configs (known IPs), no credentials
+# Proton free OpenVPN servers with known entry IPs from uploaded official configs only (hostname pattern has no public A record; never invent), no credentials
 # country|city|name|hostname|ip|tcp|udp|free
 Canada||CA-FREE#7|ca-free-7.protonvpn.com|149.22.82.55|1|1|1
-Canada||CA-FREE#8|ca-free-8.protonvpn.com|ca-free-8.protonvpn.com|1|1|1
-Canada||CA-FREE#13|ca-free-13.protonvpn.com|ca-free-13.protonvpn.com|1|1|1
-Canada||CA-FREE#30|ca-free-30.protonvpn.com|ca-free-30.protonvpn.com|1|1|1
-Canada||CA-FREE#31|ca-free-31.protonvpn.com|ca-free-31.protonvpn.com|1|1|1
-Canada||CA-FREE#32|ca-free-32.protonvpn.com|ca-free-32.protonvpn.com|1|1|1
-Canada||CA-FREE#33|ca-free-33.protonvpn.com|ca-free-33.protonvpn.com|1|1|1
-Canada||CA-FREE#34|ca-free-34.protonvpn.com|ca-free-34.protonvpn.com|1|1|1
 Japan||JP-FREE#18|jp-free-18.protonvpn.com|149.88.103.48|1|1|1
-Japan||JP-FREE#19|jp-free-19.protonvpn.com|jp-free-19.protonvpn.com|1|1|1
-Japan||JP-FREE#26|jp-free-26.protonvpn.com|jp-free-26.protonvpn.com|1|1|1
-Japan||JP-FREE#27|jp-free-27.protonvpn.com|jp-free-27.protonvpn.com|1|1|1
-Japan||JP-FREE#28|jp-free-28.protonvpn.com|jp-free-28.protonvpn.com|1|1|1
-Japan||JP-FREE#29|jp-free-29.protonvpn.com|jp-free-29.protonvpn.com|1|1|1
-Japan||JP-FREE#30|jp-free-30.protonvpn.com|jp-free-30.protonvpn.com|1|1|1
-Japan||JP-FREE#31|jp-free-31.protonvpn.com|jp-free-31.protonvpn.com|1|1|1
 Mexico||MX-FREE#4|mx-free-4.protonvpn.com|149.102.224.38|1|1|1
-Mexico||MX-FREE#12|mx-free-12.protonvpn.com|mx-free-12.protonvpn.com|1|1|1
-Mexico||MX-FREE#15|mx-free-15.protonvpn.com|mx-free-15.protonvpn.com|1|1|1
-Mexico||MX-FREE#16|mx-free-16.protonvpn.com|mx-free-16.protonvpn.com|1|1|1
 Netherlands||NL-FREE#2|nl-free-2.protonvpn.com|149.36.51.3|1|1|1
-Netherlands||NL-FREE#133|nl-free-133.protonvpn.com|nl-free-133.protonvpn.com|1|1|1
-Netherlands||NL-FREE#135|nl-free-135.protonvpn.com|nl-free-135.protonvpn.com|1|1|1
-Netherlands||NL-FREE#136|nl-free-136.protonvpn.com|nl-free-136.protonvpn.com|1|1|1
-Netherlands||NL-FREE#137|nl-free-137.protonvpn.com|nl-free-137.protonvpn.com|1|1|1
-Netherlands||NL-FREE#138|nl-free-138.protonvpn.com|nl-free-138.protonvpn.com|1|1|1
-Netherlands||NL-FREE#139|nl-free-139.protonvpn.com|nl-free-139.protonvpn.com|1|1|1
-Netherlands||NL-FREE#140|nl-free-140.protonvpn.com|nl-free-140.protonvpn.com|1|1|1
-Netherlands||NL-FREE#141|nl-free-141.protonvpn.com|nl-free-141.protonvpn.com|1|1|1
-Netherlands||NL-FREE#142|nl-free-142.protonvpn.com|nl-free-142.protonvpn.com|1|1|1
-Netherlands||NL-FREE#143|nl-free-143.protonvpn.com|nl-free-143.protonvpn.com|1|1|1
-Netherlands||NL-FREE#144|nl-free-144.protonvpn.com|nl-free-144.protonvpn.com|1|1|1
-Netherlands||NL-FREE#145|nl-free-145.protonvpn.com|nl-free-145.protonvpn.com|1|1|1
-Netherlands||NL-FREE#146|nl-free-146.protonvpn.com|nl-free-146.protonvpn.com|1|1|1
-Netherlands||NL-FREE#147|nl-free-147.protonvpn.com|nl-free-147.protonvpn.com|1|1|1
-Netherlands||NL-FREE#148|nl-free-148.protonvpn.com|nl-free-148.protonvpn.com|1|1|1
-Netherlands||NL-FREE#149|nl-free-149.protonvpn.com|nl-free-149.protonvpn.com|1|1|1
-Netherlands||NL-FREE#150|nl-free-150.protonvpn.com|nl-free-150.protonvpn.com|1|1|1
-Netherlands||NL-FREE#151|nl-free-151.protonvpn.com|nl-free-151.protonvpn.com|1|1|1
-Netherlands||NL-FREE#152|nl-free-152.protonvpn.com|nl-free-152.protonvpn.com|1|1|1
-Netherlands||NL-FREE#153|nl-free-153.protonvpn.com|nl-free-153.protonvpn.com|1|1|1
-Netherlands||NL-FREE#157|nl-free-157.protonvpn.com|nl-free-157.protonvpn.com|1|1|1
-Netherlands||NL-FREE#159|nl-free-159.protonvpn.com|nl-free-159.protonvpn.com|1|1|1
-Netherlands||NL-FREE#160|nl-free-160.protonvpn.com|nl-free-160.protonvpn.com|1|1|1
-Netherlands||NL-FREE#162|nl-free-162.protonvpn.com|nl-free-162.protonvpn.com|1|1|1
-Netherlands||NL-FREE#164|nl-free-164.protonvpn.com|nl-free-164.protonvpn.com|1|1|1
-Netherlands||NL-FREE#209|nl-free-209.protonvpn.com|nl-free-209.protonvpn.com|1|1|1
-Netherlands||NL-FREE#210|nl-free-210.protonvpn.com|nl-free-210.protonvpn.com|1|1|1
-Netherlands||NL-FREE#211|nl-free-211.protonvpn.com|nl-free-211.protonvpn.com|1|1|1
-Netherlands||NL-FREE#227|nl-free-227.protonvpn.com|nl-free-227.protonvpn.com|1|1|1
-Netherlands||NL-FREE#228|nl-free-228.protonvpn.com|nl-free-228.protonvpn.com|1|1|1
-Netherlands||NL-FREE#229|nl-free-229.protonvpn.com|nl-free-229.protonvpn.com|1|1|1
-Netherlands||NL-FREE#230|nl-free-230.protonvpn.com|nl-free-230.protonvpn.com|1|1|1
-Netherlands||NL-FREE#231|nl-free-231.protonvpn.com|nl-free-231.protonvpn.com|1|1|1
-Netherlands||NL-FREE#233|nl-free-233.protonvpn.com|nl-free-233.protonvpn.com|1|1|1
-Netherlands||NL-FREE#237|nl-free-237.protonvpn.com|nl-free-237.protonvpn.com|1|1|1
-Netherlands||NL-FREE#243|nl-free-243.protonvpn.com|nl-free-243.protonvpn.com|1|1|1
-Netherlands||NL-FREE#248|nl-free-248.protonvpn.com|nl-free-248.protonvpn.com|1|1|1
-Netherlands||NL-FREE#249|nl-free-249.protonvpn.com|nl-free-249.protonvpn.com|1|1|1
-Netherlands||NL-FREE#255|nl-free-255.protonvpn.com|nl-free-255.protonvpn.com|1|1|1
-Netherlands||NL-FREE#278|nl-free-278.protonvpn.com|nl-free-278.protonvpn.com|1|1|1
-Netherlands||NL-FREE#282|nl-free-282.protonvpn.com|nl-free-282.protonvpn.com|1|1|1
-Netherlands||NL-FREE#286|nl-free-286.protonvpn.com|nl-free-286.protonvpn.com|1|1|1
 Norway||NO-FREE#7|no-free-7.protonvpn.com|95.173.205.166|1|1|1
-Norway||NO-FREE#8|no-free-8.protonvpn.com|no-free-8.protonvpn.com|1|1|1
-Norway||NO-FREE#9|no-free-9.protonvpn.com|no-free-9.protonvpn.com|1|1|1
 Poland||PL-FREE#2|pl-free-2.protonvpn.com|217.138.209.18|1|1|1
-Poland||PL-FREE#17|pl-free-17.protonvpn.com|pl-free-17.protonvpn.com|1|1|1
 Romania||RO-FREE#21|ro-free-21.protonvpn.com|89.33.8.50|1|1|1
-Romania||RO-FREE#27|ro-free-27.protonvpn.com|ro-free-27.protonvpn.com|1|1|1
-Romania||RO-FREE#28|ro-free-28.protonvpn.com|ro-free-28.protonvpn.com|1|1|1
 Singapore||SG-FREE#4|sg-free-4.protonvpn.com|149.50.211.159|1|1|1
-Singapore||SG-FREE#7|sg-free-7.protonvpn.com|sg-free-7.protonvpn.com|1|1|1
-Singapore||SG-FREE#15|sg-free-15.protonvpn.com|sg-free-15.protonvpn.com|1|1|1
-Singapore||SG-FREE#19|sg-free-19.protonvpn.com|sg-free-19.protonvpn.com|1|1|1
-Singapore||SG-FREE#25|sg-free-25.protonvpn.com|sg-free-25.protonvpn.com|1|1|1
-Singapore||SG-FREE#29|sg-free-29.protonvpn.com|sg-free-29.protonvpn.com|1|1|1
-Singapore||SG-FREE#30|sg-free-30.protonvpn.com|sg-free-30.protonvpn.com|1|1|1
-Singapore||SG-FREE#34|sg-free-34.protonvpn.com|sg-free-34.protonvpn.com|1|1|1
-Switzerland||CH-FREE#4|ch-free-4.protonvpn.com|ch-free-4.protonvpn.com|1|1|1
-Switzerland||CH-FREE#8|ch-free-8.protonvpn.com|ch-free-8.protonvpn.com|1|1|1
 Switzerland||CH-FREE#11|ch-free-11.protonvpn.com|135.136.39.34|1|1|1
-United States||US-FREE#1|us-free-1.protonvpn.com|us-free-1.protonvpn.com|1|1|1
-United States||US-FREE#2|us-free-2.protonvpn.com|us-free-2.protonvpn.com|1|1|1
-United States||US-FREE#4|us-free-4.protonvpn.com|us-free-4.protonvpn.com|1|1|1
 United States||US-FREE#27|us-free-27.protonvpn.com|149.22.88.58|1|1|1
-United States||US-FREE#36|us-free-36.protonvpn.com|us-free-36.protonvpn.com|1|1|1
-United States||US-FREE#51|us-free-51.protonvpn.com|us-free-51.protonvpn.com|1|1|1
-United States||US-FREE#57|us-free-57.protonvpn.com|us-free-57.protonvpn.com|1|1|1
-United States||US-FREE#58|us-free-58.protonvpn.com|us-free-58.protonvpn.com|1|1|1
-United States||US-FREE#60|us-free-60.protonvpn.com|us-free-60.protonvpn.com|1|1|1
-United States||US-FREE#66|us-free-66.protonvpn.com|us-free-66.protonvpn.com|1|1|1
-United States||US-FREE#71|us-free-71.protonvpn.com|us-free-71.protonvpn.com|1|1|1
-United States||US-FREE#76|us-free-76.protonvpn.com|us-free-76.protonvpn.com|1|1|1
-United States||US-FREE#80|us-free-80.protonvpn.com|us-free-80.protonvpn.com|1|1|1
-United States||US-FREE#81|us-free-81.protonvpn.com|us-free-81.protonvpn.com|1|1|1
-United States||US-FREE#82|us-free-82.protonvpn.com|us-free-82.protonvpn.com|1|1|1
-United States||US-FREE#84|us-free-84.protonvpn.com|us-free-84.protonvpn.com|1|1|1
-United States||US-FREE#95|us-free-95.protonvpn.com|us-free-95.protonvpn.com|1|1|1
-United States||US-FREE#96|us-free-96.protonvpn.com|us-free-96.protonvpn.com|1|1|1
-United States||US-FREE#97|us-free-97.protonvpn.com|us-free-97.protonvpn.com|1|1|1
-United States||US-FREE#98|us-free-98.protonvpn.com|us-free-98.protonvpn.com|1|1|1
-United States||US-FREE#99|us-free-99.protonvpn.com|us-free-99.protonvpn.com|1|1|1
-United States||US-FREE#100|us-free-100.protonvpn.com|us-free-100.protonvpn.com|1|1|1
-United States||US-FREE#101|us-free-101.protonvpn.com|us-free-101.protonvpn.com|1|1|1
-United States||US-FREE#102|us-free-102.protonvpn.com|us-free-102.protonvpn.com|1|1|1
-United States||US-FREE#103|us-free-103.protonvpn.com|us-free-103.protonvpn.com|1|1|1
-United States||US-FREE#104|us-free-104.protonvpn.com|us-free-104.protonvpn.com|1|1|1
-United States||US-FREE#105|us-free-105.protonvpn.com|us-free-105.protonvpn.com|1|1|1
-United States||US-FREE#107|us-free-107.protonvpn.com|us-free-107.protonvpn.com|1|1|1
-United States||US-FREE#108|us-free-108.protonvpn.com|us-free-108.protonvpn.com|1|1|1
-United States||US-FREE#109|us-free-109.protonvpn.com|us-free-109.protonvpn.com|1|1|1
-United States||US-FREE#110|us-free-110.protonvpn.com|us-free-110.protonvpn.com|1|1|1
-United States||US-FREE#116|us-free-116.protonvpn.com|us-free-116.protonvpn.com|1|1|1
-United States||US-FREE#135|us-free-135.protonvpn.com|us-free-135.protonvpn.com|1|1|1
-United States||US-FREE#137|us-free-137.protonvpn.com|us-free-137.protonvpn.com|1|1|1
-United States||US-FREE#143|us-free-143.protonvpn.com|us-free-143.protonvpn.com|1|1|1
-United States||US-FREE#145|us-free-145.protonvpn.com|us-free-145.protonvpn.com|1|1|1
-United States||US-FREE#161|us-free-161.protonvpn.com|us-free-161.protonvpn.com|1|1|1
-United States||US-FREE#163|us-free-163.protonvpn.com|us-free-163.protonvpn.com|1|1|1
-Netherlands||NL#963|nl-963.protonvpn.com|nl-963.protonvpn.com|1|1|0
-Netherlands||NL#966|nl-966.protonvpn.com|nl-966.protonvpn.com|1|1|0

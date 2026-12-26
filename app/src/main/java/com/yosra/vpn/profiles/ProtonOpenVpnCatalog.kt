@@ -84,8 +84,11 @@ object ProtonOpenVpnCatalog {
         preferredHostname: String = "",
         preferredProtocol: String = "",
     ): List<Pair<ProtonServer, String>> {
+        // Known entry IPs only: the hostname pattern has no public A
+        // record, so hostname-only entries can never connect.
         val pool = servers(context).filter {
-            (!freeOnly || it.free) && (country.isBlank() || it.country == country)
+            it.ip != it.hostname &&
+                (!freeOnly || it.free) && (country.isBlank() || it.country == country)
         }
         fun knownIp(server: ProtonServer) = server.ip != server.hostname
         val ordered = if (country.isBlank()) {
