@@ -317,8 +317,11 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             synchronized(openSockets) { openSockets.forEach { runCatching { it.close() } } }
         }
         try {
-            val results = coroutineScope {
-                servers.map { server ->
+            val results = mutableListOf<Triple<com.yosra.vpn.profiles.ProtonServer, Boolean, Long>>()
+            for (batch in servers.chunked(32)) {
+                currentCoroutineContext().ensureActive()
+                results += coroutineScope {
+                    batch.map { server ->
                     async(Dispatchers.IO) {
                         val t0 = System.currentTimeMillis()
                         val ok = runCatching {
@@ -334,8 +337,13 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                             }
                         }.getOrDefault(false)
                         Triple(server, ok, System.currentTimeMillis() - t0)
-                    }
-                }.awaitAll()
+                        }
+                    }.awaitAll()
+                }
+                ProtonStepStore.note(
+                    "Proton probe ${results.size}/${servers.size} · " +
+                        "${results.count { it.second }} answering",
+                )
             }
             currentCoroutineContext().ensureActive()
             val rtt = results.filter { it.second }
