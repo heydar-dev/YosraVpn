@@ -200,7 +200,12 @@ internal fun ConfigsScreen(
         if (!wideShell) phoneImportVisible = false
     }
 
-    LaunchedEffect(library.allProfiles.map { "${it.id}:${it.country.countryCode.orEmpty()}:${it.rawUri.hashCode()}" }) {
+    // Key computed once per library change, not rebuilt (with a
+    // rawUri hash of every profile) on every recomposition.
+    val countryEffectKey = remember(library) {
+        library.allProfiles.map { "${it.id}:${it.country.countryCode.orEmpty()}:${it.rawUri.hashCode()}" }
+    }
+    LaunchedEffect(countryEffectKey) {
         resolvedCountries = library.allProfiles.associate { it.id to it.country }
         library.customProfiles
             .filter { it.isXrayConfig }
@@ -370,25 +375,38 @@ internal fun ConfigsScreen(
         }
     }
 
-    val latencyValues = delayStates.mapNotNull { (id, delay) ->
-        (delay as? DelayUiState.Ready)?.millis?.let { id to it }
-    }.toMap()
-    val scopedProfiles = when (personalKind) {
-        PersonalKind.OPENVPN -> library.customProfiles.filter {
-            it.protocol == ProxyProtocol.OPENVPN
-        }
-        PersonalKind.WIREGUARD -> library.customProfiles.filter {
-            it.protocol == ProxyProtocol.WIREGUARD ||
-                it.protocol == ProxyProtocol.AMNEZIAWG
-        }
-        null -> library.allProfiles.filter { it.isXrayConfig }
+    // Remembered: filtering/sorting the whole list on every
+    // recomposition (e.g. each ping update) lagged large lists.
+    val latencyValues = remember(delayStates) {
+        delayStates.mapNotNull { (id, delay) ->
+            (delay as? DelayUiState.Ready)?.millis?.let { id to it }
+        }.toMap()
     }
-    val displayedProfiles = sortProfilesByLatency(
-        scopedProfiles,
-        latencyValues,
-        sortOrder,
-        resolvedCountries,
-    )
+    val scopedProfiles = remember(library, personalKind) {
+        when (personalKind) {
+            PersonalKind.OPENVPN -> library.customProfiles.filter {
+                it.protocol == ProxyProtocol.OPENVPN
+            }
+            PersonalKind.WIREGUARD -> library.customProfiles.filter {
+                it.protocol == ProxyProtocol.WIREGUARD ||
+                    it.protocol == ProxyProtocol.AMNEZIAWG
+            }
+            null -> library.allProfiles.filter { it.isXrayConfig }
+        }
+    }
+    val displayedProfiles = remember(scopedProfiles, latencyValues, sortOrder, resolvedCountries) {
+        sortProfilesByLatency(scopedProfiles, latencyValues, sortOrder, resolvedCountries)
+    }
+    // Hoisted: selectedPersonalProfile() re-parses every stored
+    // profile (full JSON snapshot); calling it per visible row per
+    // recomposition froze/crashed large lists.
+    val selectedPersonalId = remember(library, personalKind) {
+        if (personalKind == null) null
+        else store.selectedPersonalProfile(personalKind == PersonalKind.OPENVPN)?.id
+    }
+    val xrayConfigCount = remember(library) {
+        library.customProfiles.count { it.isXrayConfig }
+    }
     val profileListState = rememberLazyListState()
     LaunchedEffect(sortOrder) {
         profileListState.scrollToItem(0)
@@ -410,7 +428,7 @@ internal fun ConfigsScreen(
                         Spacer(Modifier.height(8.dp))
                         ConfigsTopBar(
                     count = if (personalKind == null) {
-                        library.customProfiles.count { it.isXrayConfig }
+                        xrayConfigCount
                     } else {
                         scopedProfiles.size
                     },
@@ -453,9 +471,7 @@ internal fun ConfigsScreen(
                             selected = profile.id == if (personalKind == null) {
                                 library.selectedId
                             } else {
-                                store.selectedPersonalProfile(
-                                    personalKind == PersonalKind.OPENVPN,
-                                )?.id
+                                selectedPersonalId
                             },
                             active = connectionState == ConnectionState.CONNECTED && profile.id == activeProfileId,
                             selectionMode = selectionMode,

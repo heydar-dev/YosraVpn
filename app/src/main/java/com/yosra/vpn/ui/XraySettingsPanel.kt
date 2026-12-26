@@ -60,6 +60,7 @@ import com.yosra.vpn.auto.PatternihaList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.yosra.vpn.engine.pow.PowEngineSettings
 import com.yosra.vpn.engine.pow.PowEngineStore
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.settings.AdvancedSettingsStore
@@ -199,7 +200,85 @@ private fun XraySettingsPanel() {
                 summary = (if (speedOn.isEmpty()) homeText("All off", "همه خاموش") else speedOn.joinToString("، ")) + " · MTU ${s.tunMtu}",
                 accent = accent,
             ) {
-PowSwitchRow(
+                // Xray Auto speed ranking, visible here like WARP.
+                // Same store/fields as EoW gateway ranking (one source
+                // of truth): Fast connects the first working config,
+                // then background speed test + one switch; Best
+                // measures candidates before connecting.
+                PowPickerRow(
+                    icon = Icons.Outlined.Speed,
+                    label = homeText("Speed ranking", "رتبه‌بندی سرعت"),
+                    sheetTitle = homeText("Xray speed ranking", "رتبه‌بندی سرعت Xray"),
+                    subtitle = homeText(
+                        "Fast connects the first working config, then speed-tests in the background and switches once if clearly faster; Best measures before connecting",
+                        "سریع اول با اولین کانفیگ سالم وصل می‌شه، بعد در پس‌زمینه سرعت رو می‌سنجه و اگر واضح سریع‌تر بود یک بار عوض می‌کنه؛ بهترین سرعت اول می‌سنجه و بعد وصل می‌شه",
+                    ),
+                    choices = listOf(
+                        PowMenuChoice(
+                            PowEngineSettings.GATEWAY_SPEED_FAST,
+                            homeText("Fast", "سریع"),
+                            homeText(
+                                "Connect first working config right away; background speed test, switch at most once to a clearly faster one",
+                                "اول فوراً با اولین کانفیگ سالم وصل شو؛ سنجش سرعت در پس‌زمینه، حداکثر یک بار تعویض به کانفیگ واضح سریع‌تر",
+                            ),
+                            icon = Icons.Outlined.Bolt,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.GATEWAY_SPEED_BEST,
+                            homeText("Best speed", "بهترین سرعت"),
+                            homeText(
+                                "Measure candidate speeds before connecting; connect only with one passing the minimum",
+                                "سرعت کانفیگ‌ها رو قبل از اتصال بسنج؛ فقط با کانفیگی وصل شو که از حداقل رد شده",
+                            ),
+                            icon = Icons.Outlined.Speed,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.GATEWAY_SPEED_OFF,
+                            homeText("Off", "خاموش"),
+                            homeText(
+                                "No speed measurement; first working config is used",
+                                "بدون سنجش سرعت؛ اولین کانفیگ سالم استفاده می‌شه",
+                            ),
+                            icon = Icons.Outlined.Timer,
+                        ),
+                    ),
+                    selectedId = powSettings.gatewaySpeedRankingMode,
+                    accent = accent,
+                    onSelect = {
+                        powStore.save(powStore.snapshot().copy(gatewaySpeedRankingMode = it))
+                    },
+                )
+                if (powSettings.gatewaySpeedRankingMode != PowEngineSettings.GATEWAY_SPEED_OFF) {
+                    PowRowDivider()
+                    PowPickerRow(
+                        icon = Icons.Outlined.Speed,
+                        label = homeText("Minimum speed", "حداقل سرعت"),
+                        sheetTitle = homeText("Minimum speed", "حداقل سرعت"),
+                        subtitle = homeText(
+                            "Slower than this counts as a slow config",
+                            "کمتر از این یعنی کانفیگ کند است",
+                        ),
+                        choices = listOf(600, 1_200, 2_000, 3_000).map { kbps ->
+                            PowMenuChoice(
+                                kbps.toString(),
+                                homeLtr(String.format(java.util.Locale.US, "%.1f MB/s", kbps / 1000.0)),
+                                icon = Icons.Outlined.Speed,
+                            )
+                        },
+                        selectedId = powSettings.gatewaySpeedMinKbps.toString(),
+                        accent = accent,
+                        onSelect = {
+                            powStore.save(
+                                powStore.snapshot().copy(
+                                    gatewaySpeedMinKbps = it.toIntOrNull()
+                                        ?: PowEngineSettings.GATEWAY_SPEED_MIN_DEFAULT_KBPS,
+                                ),
+                            )
+                        },
+                    )
+                }
+                PowRowDivider()
+                PowSwitchRow(
                     icon = Icons.Outlined.Bolt,
                     title = homeText("TCP Fast Open", "TCP Fast Open"),
                     subtitle = homeText("Sites open a little sooner.", "سایت‌ها یه کم زودتر باز می‌شن."),

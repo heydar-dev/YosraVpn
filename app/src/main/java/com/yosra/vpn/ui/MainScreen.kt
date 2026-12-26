@@ -722,9 +722,18 @@ fun MainScreen(
             HomeConfigsDialog(
                 visible = homeConfigsVisible && (engineMode.isXray || engineMode.isPersonal),
                 library = if (engineMode.isPersonal) {
+                    // No snapshot parse in composition (lag/crash on
+                    // large lists): derive from the loaded library.
                     homeConfigsLibrary.copy(
-                        selectedId = profileStore.selectedPersonalProfile(engineMode.isOpenVpn)?.id
-                            ?: "",
+                        selectedId = homeConfigsLibrary.customProfiles.firstOrNull {
+                            it.id == homeConfigsLibrary.selectedId &&
+                                (if (engineMode.isOpenVpn) {
+                                    it.protocol == com.yosra.vpn.profiles.ProxyProtocol.OPENVPN
+                                } else {
+                                    it.protocol == com.yosra.vpn.profiles.ProxyProtocol.WIREGUARD ||
+                                        it.protocol == com.yosra.vpn.profiles.ProxyProtocol.AMNEZIAWG
+                                })
+                        }?.id ?: homeConfigsLibrary.selectedId,
                     )
                 } else {
                     homeConfigsLibrary
