@@ -38,6 +38,9 @@ data class PersonalEngineSettings(
     val protonSpeedRanking: String = "fast",
     /** Minimum acceptable Proton speed in KB/s (600 = 0.6 MB/s). */
     val protonSpeedMinKbps: Int = 600,
+    /** Servers that handshook but carried no data: "hostname|proto|epochMs;…".
+     *  Never retried first; deprioritised for 30 minutes. */
+    val protonNoDataServers: String = "",
 ) {
     fun validated(): PersonalEngineSettings = copy(
         junkCount = junkCount.coerceIn(1, 128),
@@ -103,6 +106,7 @@ class PersonalEngineStore(context: Context) {
         protonServerProtocol = prefs.getString(KEY_PROTON_SERVER_PROTOCOL, "").orEmpty(),
         protonServerLatencyMs = prefs.getLong(KEY_PROTON_SERVER_LATENCY, 0),
         protonCandidates = prefs.getString(KEY_PROTON_CANDIDATES, "").orEmpty(),
+        protonNoDataServers = prefs.getString(KEY_PROTON_NO_DATA, "").orEmpty(),
         protonSpeedRanking = prefs.getString(KEY_PROTON_SPEED_RANKING, "fast").orEmpty(),
         protonSpeedMinKbps = prefs.getInt(KEY_PROTON_SPEED_MIN, 600),
     ).validated()
@@ -124,6 +128,7 @@ class PersonalEngineStore(context: Context) {
             .putString(KEY_PROTON_SERVER_PROTOCOL, v.protonServerProtocol)
             .putLong(KEY_PROTON_SERVER_LATENCY, v.protonServerLatencyMs)
             .putString(KEY_PROTON_CANDIDATES, v.protonCandidates)
+            .putString(KEY_PROTON_NO_DATA, v.protonNoDataServers)
             .putString(KEY_PROTON_SPEED_RANKING, v.protonSpeedRanking)
             .putInt(KEY_PROTON_SPEED_MIN, v.protonSpeedMinKbps)
             .apply()
@@ -153,6 +158,7 @@ class PersonalEngineStore(context: Context) {
         const val KEY_PROTON_SERVER_PROTOCOL = "proton_server_protocol"
         const val KEY_PROTON_SERVER_LATENCY = "proton_server_latency_ms"
         const val KEY_PROTON_CANDIDATES = "proton_candidates"
+        const val KEY_PROTON_NO_DATA = "proton_no_data_servers"
         const val KEY_PROTON_SPEED_RANKING = "proton_speed_ranking"
         const val KEY_PROTON_SPEED_MIN = "proton_speed_min_kbps"
         const val KEY_CATALOG_VERSION = "proton_catalog_version"

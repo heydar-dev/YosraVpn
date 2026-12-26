@@ -2402,12 +2402,14 @@ class YosraVpnService : VpnService() {
                             )
                         }
                         RuntimeHealthAction.RECOVER -> {
+                            val stalledHost = personalCoordinator.markActiveProtonNoData()
                             AppLogRepository.warning(
                                 LogSource.PERSONAL,
-                                "Proton stalled; auto-reconnecting same server first: $detail",
+                                "Proton stalled; auto-reconnecting next server " +
+                                    "(not same first, stalled=${stalledHost ?: "?"}): $detail",
                             )
                             com.yosra.vpn.engine.personal.ProtonStepStore.note(
-                                "Proton stalled · reconnecting",
+                                "Proton stalled · trying next server",
                             )
                             scheduleRuntimeRecovery(token, detail, penalizeCandidate = false)
                             return@launch

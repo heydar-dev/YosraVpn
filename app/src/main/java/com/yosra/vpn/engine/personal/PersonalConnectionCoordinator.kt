@@ -136,13 +136,23 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             settings.protonPassword.isNotBlank()) {
             "Proton account is not saved yet"
         }
+        val bad = protonNoDataSet()
+        val rememberedBad = (settings.protonServerHostname to
+            settings.protonServerProtocol.lowercase()) in bad
+        if (rememberedBad) {
+            AppLogRepository.warning(
+                LogSource.PERSONAL,
+                "Proton remembered server skipped first (no-data): " +
+                    "${settings.protonServerHostname}/${settings.protonServerProtocol}",
+            )
+        }
         val allCandidates = ProtonOpenVpnCatalog.candidates(
             appContext,
             country = settings.protonCountry,
             freeOnly = settings.protonFreeOnly,
             protocol = settings.protonProtocol,
-            preferredHostname = settings.protonServerHostname,
-            preferredProtocol = settings.protonServerProtocol,
+            preferredHostname = if (rememberedBad) "" else settings.protonServerHostname,
+            preferredProtocol = if (rememberedBad) "" else settings.protonServerProtocol,
         )
         check(allCandidates.isNotEmpty()) { "No Proton servers for the chosen country" }
         ProtonStepStore.reset()
@@ -169,6 +179,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     protonServerProtocol = proto,
                     protonServerLatencyMs = 0,
                     protonCandidates = current.protonCandidates,
+                    protonNoDataServers = pruneNoData(current.protonNoDataServers)
+                        .filterNot { it.first == hostname && it.second == proto }
+                        .joinToString(";") { "${it.first}|${it.second}|${it.third}" },
                 ),
             )
             AppLogRepository.info(
@@ -235,6 +248,41 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 "Proton handshake ok server=${server.name} host=${server.ip}:$port/$proto " +
                     "afterMs=${System.currentTimeMillis() - started}",
             )
+            // Handshake is not enough: SG-FREE#14 handshook, then rx
+            // froze while tx grew. Prove real data through the TUN
+            // (generate_204 bound to the VPN network + rx growth)
+            // before accepting, in every ranking mode.
+            ProtonStepStore.note("Proton verifying data · ${server.name}")
+            val proof = verifyProtonData()
+            if (proof == null) {
+                markProtonNoData(server.hostname, proto)
+                lastError = IllegalStateException(
+                    "Proton ${server.name} handshook but carried no data",
+                )
+                ProtonStepStore.scan(
+                    server.name, accepted = false,
+                    detail = "${server.ip}:$port/${proto.uppercase()} no data",
+                )
+                ProtonStepStore.note(
+                    "Proton no data · ${server.name} · trying next server",
+                )
+                AppLogRepository.warning(
+                    LogSource.PERSONAL,
+                    "Proton no-data rejected server=${server.name} " +
+                        "host=${server.ip}:$port/$proto " +
+                        "rx=${stats().rxBytes} tx=${stats().txBytes}; trying next",
+                )
+                continue
+            }
+            ProtonStepStore.note(
+                "Proton data verified · ${server.name} · ${proof}ms",
+            )
+            AppLogRepository.success(
+                LogSource.PERSONAL,
+                "Proton data verified server=${server.name} " +
+                    "host=${server.ip}:$port/$proto proofMs=$proof " +
+                    "rx=${stats().rxBytes} tx=${stats().txBytes}",
+            )
             if (settings.protonSpeedRanking == "off") {
                 remember(server.name, server.hostname, proto)
                 ProtonStepStore.note("Proton connected · ${candidate.name}")
@@ -244,7 +292,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             measured++
             val kbps = measureProtonSpeedKbps()
             if (kbps == null) {
-                ProtonStepStore.note("Proton speed not measured")
+                ProtonStepStore.note("Proton speed not measured · data verified")
                 remember(server.name, server.hostname, proto)
                 ProtonStepStore.note("Proton connected · ${candidate.name}")
                 ProtonStepStore.finish(ok = true)
@@ -280,6 +328,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 stop()
                 activeProfile = fallback
                 connectOpenVpn(fallback, timeoutMs = PROTON_ATTEMPT_TIMEOUT_MS)
+                check(verifyProtonData() != null) {
+                    "Proton ${fallback.name} carried no data on reconnect"
+                }
             }
             remember(fallback.name, bestServer.first, bestServer.second)
             ProtonStepStore.note("Proton connected · ${fallback.name}")
@@ -378,10 +429,14 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     results.filter { it.second }
                         .joinToString(";") { "${it.first.hostname}=${it.third}" }))
             }
-            val remembered = known.firstOrNull() ?: return emptyList()
+            val bad = protonNoDataSet()
+            val remembered = known.firstOrNull()
+                ?.takeIf { (it.first.hostname to it.second) !in bad }
             val answering = known.filter { rtt.containsKey(it.first.hostname) }
                 .sortedWith(
                     compareBy<Pair<com.yosra.vpn.profiles.ProtonServer, String>> {
+                        if ((it.first.hostname to it.second) in bad) 1 else 0
+                    }.thenBy {
                         if (it.second == "tcp") 0 else 1
                     }.thenBy { rtt[it.first.hostname] ?: Long.MAX_VALUE },
                 )
@@ -401,11 +456,128 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                         "reason=tcp-blocked-udp-try",
                 )
             }
-            return (listOf(remembered) + shortlisted + fallback)
+            val ordered = (listOfNotNull(remembered) + shortlisted + fallback)
                 .distinctBy { it.first.hostname to it.second }
+            // No-data servers only as last resort, never first while a
+            // clean answering server exists.
+            val clean = ordered.filter { (it.first.hostname to it.second) !in bad }
+            return if (clean.isNotEmpty()) clean + ordered.filter { it !in clean }
+            else ordered
         } finally {
             cancelHook?.dispose()
         }
+    }
+
+    private fun pruneNoData(raw: String): List<Triple<String, String, Long>> {
+        val cutoff = System.currentTimeMillis() - PROTON_NO_DATA_TTL_MS
+        return raw.split(';').mapNotNull { entry ->
+            val parts = entry.split('|')
+            val at = parts.getOrNull(2)?.toLongOrNull() ?: return@mapNotNull null
+            if (parts.size < 3 || at < cutoff) null
+            else Triple(parts[0], parts[1].lowercase(), at)
+        }
+    }
+
+    private fun protonNoDataSet(): Set<Pair<String, String>> =
+        pruneNoData(store.snapshot().protonNoDataServers)
+            .map { it.first to it.second }.toSet()
+
+    fun markProtonNoData(hostname: String, proto: String) {
+        if (hostname.isBlank()) return
+        val current = store.snapshot()
+        val kept = pruneNoData(current.protonNoDataServers)
+            .filterNot { it.first == hostname && it.second == proto.lowercase() }
+        store.save(
+            current.copy(
+                protonNoDataServers = (kept + Triple(
+                    hostname, proto.lowercase(), System.currentTimeMillis(),
+                )).takeLast(24)
+                    .joinToString(";") { "${it.first}|${it.second}|${it.third}" },
+                // A no-data server must not stay the remembered first try.
+                protonServerHostname = if (current.protonServerHostname == hostname) ""
+                    else current.protonServerHostname,
+                protonServerProtocol = if (current.protonServerHostname == hostname) ""
+                    else current.protonServerProtocol,
+            ),
+        )
+    }
+
+    /** Stall recovery: mark the active Proton server no-data so the
+     *  reconnect goes to the next server, not the same one first. */
+    fun markActiveProtonNoData(): String? {
+        val id = activeProfile?.id ?: return null
+        if (!id.startsWith("proton:")) return null
+        val parts = id.removePrefix("proton:").split(':')
+        val hostname = parts.getOrNull(0).orEmpty()
+        val proto = parts.getOrNull(1).orEmpty().ifBlank { "tcp" }
+        if (hostname.isBlank()) return null
+        markProtonNoData(hostname, proto)
+        AppLogRepository.warning(
+            LogSource.PERSONAL,
+            "Proton stalled server marked no-data host=$hostname/$proto; " +
+                "recovery will try next server first",
+        )
+        return hostname
+    }
+
+    /**
+     * Real-data proof after handshake: HTTPS generate_204 bound to the
+     * VPN network (the app itself is excluded from TUN routing, so an
+     * unbound request could leak around a dead tunnel) plus rx growth
+     * on the OpenVPN counters. Returns proof ms, null = no data.
+     */
+    private suspend fun verifyProtonData(): Long? {
+        delay(400)
+        val deadline = System.currentTimeMillis() + PROTON_DATA_TIMEOUT_MS
+        val targets = listOf(
+            "https://www.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204",
+            "https://www.google.com/generate_204",
+        )
+        for (url in targets) {
+            currentCoroutineContext().ensureActive()
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 500) break
+            val started = System.currentTimeMillis()
+            val rxBefore = stats().rxBytes
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                    val vpn = cm.allNetworks.firstOrNull { network ->
+                        cm.getNetworkCapabilities(network)
+                            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    } ?: return@runCatching false
+                    val connection = vpn.openConnection(URL(url))
+                        as HttpsURLConnection
+                    try {
+                        connection.connectTimeout = remaining.coerceAtMost(3_500L).toInt()
+                        connection.readTimeout = remaining.coerceAtMost(3_500L).toInt()
+                        connection.instanceFollowRedirects = false
+                        connection.responseCode in 200..399
+                    } finally {
+                        connection.disconnect()
+                    }
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                // Counters can lag the response by a beat.
+                repeat(6) {
+                    if (stats().rxBytes > rxBefore) {
+                        return System.currentTimeMillis() - started
+                    }
+                    delay(150)
+                }
+                if (stats().rxBytes > rxBefore) {
+                    return System.currentTimeMillis() - started
+                }
+                AppLogRepository.warning(
+                    LogSource.PERSONAL,
+                    "Proton data proof $url answered but rx did not grow " +
+                        "rxBefore=$rxBefore rx=${stats().rxBytes}",
+                )
+            }
+        }
+        return null
     }
 
     /** Download speed through the VPN network only; null = invalid. */
@@ -783,5 +955,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
         const val PROTON_ATTEMPT_TIMEOUT_MS = 6_000L
+        const val PROTON_DATA_TIMEOUT_MS = 9_000L
+        const val PROTON_NO_DATA_TTL_MS = 30 * 60_000L
     }
 }
