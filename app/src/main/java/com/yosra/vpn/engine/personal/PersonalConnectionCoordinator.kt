@@ -32,6 +32,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -140,11 +141,11 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             preferredProtocol = settings.protonServerProtocol,
         )
         check(allCandidates.isNotEmpty()) { "No Proton servers for the chosen country" }
-        // Fast scan: remembered server first (catalog order), then a
-        // parallel TCP reachability batch shortlists answering servers;
-        // sequential 15s handshakes over 240 candidates took minutes.
-        val candidates = shortlistProtonCandidates(allCandidates, settings.protonProtocol)
         ProtonStepStore.reset()
+        // Ping-like parallel probe first (v2rayNG style): resolve every
+        // hostname via direct-IP DoH, TCP-connect-probe all candidates
+        // in parallel, handshake only answering servers fastest-first.
+        val candidates = shortlistProtonCandidates(allCandidates, settings.protonProtocol)
         ProtonStepStore.note(
             "Proton connecting · " +
                 "${settings.protonCountry.ifBlank { "auto" }} · " +
@@ -289,48 +290,195 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     }
 
     /**
-     * Parallel TCP probe (literal IPs only; hostname DNS can be poisoned)
-     * in batches, remembered/known-IP candidates first. Returns reachable
-     * TCP candidates first, then the rest capped, so a dead scan ends in
-     * well under a minute instead of 240 x 15s. UDP cannot be probed:
-     * remembered first, capped sequential handshakes.
+     * Ping-like parallel probe for ALL candidates (run 153 only probed
+     * literal IPs, so hostname servers each burned a 6s sequential
+     * handshake: US took 36x6s). Hostnames resolve via direct-IP DoH
+     * (1.1.1.1, then 8.8.8.8) bypassing poisoned system DNS, cached 7d;
+     * the resolved IP also becomes the OpenVPN remote. TCP 443 connect
+     * probe in parallel batches (24 x 1.8s), RTT-sorted; only answering
+     * servers get a real handshake. UDP cannot be pinged reliably
+     * (tls-crypt drops unauthenticated resets) and parallel OpenVPN
+     * tunnels are unsafe on one TUN/engine state, so UDP handshakes run
+     * only on TCP-answering servers, fastest first, capped. Remembered
+     * last-healthy pair always stays first. Disconnect closes probe
+     * sockets immediately via job cancellation.
      */
     private suspend fun shortlistProtonCandidates(
         all: List<Pair<com.yosra.vpn.profiles.ProtonServer, String>>,
         protocol: String,
     ): List<Pair<com.yosra.vpn.profiles.ProtonServer, String>> {
-        val cap = if (protocol.lowercase() == "udp") 24 else 36
-        val tcp = all.filter { it.second == "tcp" }
-        if (tcp.isEmpty()) return all.take(cap)
-        val reachable = mutableListOf<Pair<com.yosra.vpn.profiles.ProtonServer, String>>()
-        val probed = tcp.take(72)
-        for (batch in probed.chunked(12)) {
-            currentCoroutineContext().ensureActive()
-            val results = coroutineScope {
-                batch.map { entry ->
-                    async(Dispatchers.IO) {
-                        val ip = entry.first.ip
-                        val literal = ip.matches(Regex("[0-9.]+"))
-                        val ok = literal && runCatching {
-                            Socket().use { it.connect(InetSocketAddress(ip, 443), 2_500) }
-                            true
-                        }.getOrDefault(false)
-                        entry to ok
-                    }
-                }.awaitAll()
+        val started = System.currentTimeMillis()
+        val servers = all.map { it.first }.distinctBy { it.hostname }
+        val literal = Regex("[0-9]+(\\.[0-9]+){3}")
+        val prefs = appContext.getSharedPreferences("proton_dns_cache", 0)
+        val resolved = mutableMapOf<String, String>()
+        val needResolve = mutableListOf<com.yosra.vpn.profiles.ProtonServer>()
+        for (server in servers) {
+            if (server.ip.matches(literal)) {
+                resolved[server.hostname] = server.ip
+            } else {
+                val cached = prefs.getString(server.hostname, null)
+                val parts = cached?.split('|')
+                val fresh = parts != null && parts.size == 2 &&
+                    parts[0].matches(literal) &&
+                    System.currentTimeMillis() - (parts[1].toLongOrNull() ?: 0L) < 7L * 24 * 3600 * 1000
+                if (fresh) resolved[server.hostname] = parts!![0] else needResolve += server
             }
-            reachable += results.filter { it.second }.map { it.first }
+        }
+        val openSockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
+        val openConns = java.util.Collections.synchronizedSet(mutableSetOf<HttpsURLConnection>())
+        val cancelHook = currentCoroutineContext()[Job]?.invokeOnCancellation {
+            synchronized(openSockets) { openSockets.forEach { runCatching { it.close() } } }
+            synchronized(openConns) { openConns.forEach { runCatching { it.disconnect() } } }
+        }
+        try {
+            // Parallel DoH resolution.
+            for (batch in needResolve.chunked(16)) {
+                currentCoroutineContext().ensureActive()
+                val results = coroutineScope {
+                    batch.map { server ->
+                        async(Dispatchers.IO) {
+                            server.hostname to resolveViaDoh(server.hostname, openConns)
+                        }
+                    }.awaitAll()
+                }
+                val editor = prefs.edit()
+                for ((host, ip) in results) {
+                    if (ip != null) {
+                        resolved[host] = ip
+                        editor.putString(host, "$ip|${System.currentTimeMillis()}")
+                    }
+                }
+                editor.apply()
+                ProtonStepStore.note(
+                    "Proton resolving ${resolved.size}/${servers.size} servers",
+                )
+            }
+            // Parallel TCP-connect probe, RTT measured.
+            val rtt = mutableMapOf<String, Long>()
+            val probeTargets = servers.filter { resolved.containsKey(it.hostname) }
+            var probedCount = 0
+            for (batch in probeTargets.chunked(24)) {
+                currentCoroutineContext().ensureActive()
+                val results = coroutineScope {
+                    batch.map { server ->
+                        async(Dispatchers.IO) {
+                            val ip = resolved.getValue(server.hostname)
+                            val t0 = System.currentTimeMillis()
+                            val ok = runCatching {
+                                val socket = Socket()
+                                openSockets += socket
+                                try {
+                                    runCatching { service.protect(socket) }
+                                    socket.connect(InetSocketAddress(ip, 443), 1_800)
+                                    true
+                                } finally {
+                                    openSockets -= socket
+                                    runCatching { socket.close() }
+                                }
+                            }.getOrDefault(false)
+                            Triple(server, ok, System.currentTimeMillis() - t0)
+                        }
+                    }.awaitAll()
+                }
+                for ((server, ok, ms) in results) {
+                    probedCount++
+                    if (ok) rtt[server.hostname] = ms
+                    ProtonStepStore.scan(
+                        server.name, accepted = ok,
+                        detail = "${resolved[server.hostname]}:443 " +
+                            if (ok) "ping ${ms}ms" else "no answer",
+                    )
+                }
+                ProtonStepStore.note(
+                    "Proton probe $probedCount/${probeTargets.size} · " +
+                        "${rtt.size} answering",
+                )
+            }
+            val unresolved = servers.size - resolved.size
             AppLogRepository.info(
                 LogSource.PERSONAL,
-                "Proton probe batch=${batch.size} reachable=${reachable.size}",
+                "Proton probe total=${servers.size} resolved=${resolved.size} " +
+                    "unresolved=$unresolved reachable=${rtt.size} " +
+                    "elapsedMs=${System.currentTimeMillis() - started}",
             )
-            if (reachable.size >= 6) break
+            fun withIp(
+                entry: Pair<com.yosra.vpn.profiles.ProtonServer, String>,
+            ): Pair<com.yosra.vpn.profiles.ProtonServer, String> {
+                val ip = resolved[entry.first.hostname] ?: return entry
+                return entry.first.copy(ip = ip) to entry.second
+            }
+            val remembered = withIp(all.first())
+            val answering = all.filter { rtt.containsKey(it.first.hostname) }
+                .sortedWith(
+                    compareBy<Pair<com.yosra.vpn.profiles.ProtonServer, String>> {
+                        if (it.second == "tcp") 0 else 1
+                    }.thenBy { rtt[it.first.hostname] ?: Long.MAX_VALUE },
+                )
+                .map { withIp(it) }
+            val tcpCap = 12
+            val udpCap = 8
+            val shortlisted = answering.filter { it.second == "tcp" }.take(tcpCap) +
+                answering.filter { it.second == "udp" }.take(udpCap)
+            // Fallbacks, bounded: DoH failed (unresolved hostnames) or
+            // TCP 443 blocked wholesale while UDP might still work.
+            val fallback = when {
+                shortlisted.isNotEmpty() -> emptyList()
+                unresolved > 0 -> all.filter { !resolved.containsKey(it.first.hostname) }
+                    .take(8).map { withIp(it) }
+                protocol.lowercase() != "tcp" -> all.filter { it.second == "udp" }
+                    .take(udpCap).map { withIp(it) }
+                else -> emptyList()
+            }
+            if (fallback.isNotEmpty()) {
+                AppLogRepository.info(
+                    LogSource.PERSONAL,
+                    "Proton probe fallback attempts=${fallback.size} " +
+                        "reason=${if (unresolved > 0) "doh-unresolved" else "tcp-blocked-udp-try"}",
+                )
+            }
+            return (listOf(remembered) + shortlisted + fallback)
+                .distinctBy { it.first.hostname to it.second }
+        } finally {
+            cancelHook?.dispose()
         }
-        val rest = all.filter { it !in reachable }
-        // Remembered candidate (first overall) always stays first.
-        val first = all.first()
-        val ordered = (listOf(first) + reachable + rest).distinct()
-        return ordered.take(cap)
+    }
+
+    /** Direct-IP DoH A lookup; null when both resolvers fail. */
+    private fun resolveViaDoh(
+        hostname: String,
+        openConns: MutableSet<HttpsURLConnection>,
+    ): String? {
+        val literal = Regex("[0-9]+(\\.[0-9]+){3}")
+        for (resolver in listOf("1.1.1.1", "8.8.8.8")) {
+            val ip = runCatching {
+                val url = URL(
+                    "https://$resolver/dns-query?name=$hostname&type=A",
+                )
+                val conn = url.openConnection() as HttpsURLConnection
+                openConns += conn
+                try {
+                    conn.connectTimeout = 2_500
+                    conn.readTimeout = 2_500
+                    conn.setRequestProperty("Accept", "application/dns-json")
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val answers = JSONObject(body).optJSONArray("Answer")
+                    var found: String? = null
+                    if (answers != null) {
+                        for (i in 0 until answers.length()) {
+                            val data = answers.optJSONObject(i)?.optString("data").orEmpty()
+                            if (data.matches(literal)) { found = data; break }
+                        }
+                    }
+                    found
+                } finally {
+                    openConns -= conn
+                    runCatching { conn.disconnect() }
+                }
+            }.getOrNull()
+            if (ip != null) return ip
+        }
+        return null
     }
 
     /** Download speed through the VPN network only; null = invalid. */
