@@ -76,6 +76,7 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     var query by rememberSaveable { mutableStateOf("") }
     var applying by remember { mutableStateOf(false) }
+    var pendingCountry by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var snackbarJob by remember { mutableStateOf<Job?>(null) }
@@ -111,11 +112,12 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
         snackbarJob = scope.launch { snackbar.showSnackbar(message) }
     }
 
-    fun persistCountry(code: String) {
+    fun persistCountry(code: String, confirmed: Boolean = false) {
         val live = connectionState == ConnectionState.CONNECTED ||
             connectionState == ConnectionState.CONNECTING
         val next = settings.withRequestedExitCountry(code)
         if (next.requestedExitCountry == settings.requestedExitCountry) return
+        if (live && !confirmed) { pendingCountry = code; return }
         store.save(next)
         val name = if (next.requestedExitCountry.isEmpty()) {
             if (isPersian) "خودکار" else "Automatic"
@@ -124,7 +126,7 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
         }
         if (live) {
             applying = true
-            VpnController.applyPowExit(context)
+            scope.launch { restartConnectionAfterChange(context) }
             notify(if (isPersian) "دارم به $name وصل میشم…" else "Switching to $name…")
             scope.launch {
                 delay(8_000)
@@ -138,6 +140,14 @@ internal fun PowCountryScreen(onMenuClick: () -> Unit) {
         }
     }
 
+    pendingCountry?.let { code ->
+        ReconnectConfirmDialog(
+            changeLabel = code.ifBlank { "Auto" },
+            connectOnly = false,
+            onConfirm = { pendingCountry = null; persistCountry(code, confirmed = true) },
+            onDismiss = { pendingCountry = null },
+        )
+    }
     LaunchedEffect(query) { listState.scrollToItem(0) }
     val baseTextStyle = LocalTextStyle.current
     val localizedTextStyle = homeLocalizedFont()?.let { baseTextStyle.copy(fontFamily = it) } ?: baseTextStyle

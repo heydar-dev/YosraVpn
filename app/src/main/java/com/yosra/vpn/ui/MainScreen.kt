@@ -185,6 +185,8 @@ fun MainScreen(
     var homePowCountriesVisible by remember { mutableStateOf(false) }
     var homeXrayCountriesVisible by remember { mutableStateOf(false) }
     var homeProtonCountriesVisible by remember { mutableStateOf(false) }
+    var pendingHomeChange by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    val homeScope = rememberCoroutineScope()
     var homeConfigsLibrary by remember { mutableStateOf(profileStore.snapshot()) }
     var homeConfigLatencies by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
@@ -755,13 +757,29 @@ fun MainScreen(
                 },
                 onDismissRequest = { homeConfigsVisible = false },
             )
+            pendingHomeChange?.let { (label, action) ->
+                ReconnectConfirmDialog(
+                    changeLabel = label,
+                    connectOnly = !connectionLive(),
+                    onConfirm = {
+                        pendingHomeChange = null
+                        action()
+                        homeScope.launch { restartConnectionAfterChange(context) }
+                    },
+                    onDismiss = { pendingHomeChange = null },
+                )
+            }
             HomeXrayCountryDialog(
                 visible = homeXrayCountriesVisible && engineMode.isXray,
                 selectedCode = com.yosra.vpn.auto.AutoConfigStore(context).selectedCountry(),
                 connected = state == ConnectionState.CONNECTED,
                 onSelect = { code ->
-                    com.yosra.vpn.auto.AutoConfigStore(context).setSelectedCountry(code)
                     homeXrayCountriesVisible = false
+                    if (code.uppercase() != com.yosra.vpn.auto.AutoConfigStore(context).selectedCountry().uppercase()) {
+                        pendingHomeChange = code.ifBlank { "Auto" } to {
+                            com.yosra.vpn.auto.AutoConfigStore(context).setSelectedCountry(code)
+                        }
+                    }
                 },
                 onManage = {
                     homeXrayCountriesVisible = false
@@ -779,6 +797,7 @@ fun MainScreen(
                 selectedCode = torSettings.exitCountryCode,
                 connected = state == ConnectionState.CONNECTED,
                 onSelect = { code ->
+                    homeTorCountriesVisible = false
                     val next = torEngineStore.snapshot().copy(
                         exitCountryCode = code,
                         exitStrict = code.isNotEmpty(),
@@ -786,15 +805,10 @@ fun MainScreen(
                     val changed = next.exitCountryCode != torSettings.exitCountryCode ||
                         next.exitStrict != torSettings.exitStrict
                     if (changed) {
-                        torEngineStore.save(next)
-                        if (
-                            state == ConnectionState.CONNECTED ||
-                            state == ConnectionState.CONNECTING
-                        ) {
-                            VpnController.applyTorExit(context)
+                        pendingHomeChange = code.ifBlank { "Auto" } to {
+                            torEngineStore.save(next)
                         }
                     }
-                    homeTorCountriesVisible = false
                 },
                 onManage = {
                     homeTorCountriesVisible = false
@@ -807,13 +821,14 @@ fun MainScreen(
                 selectedCode = powSettings.requestedExitCountry,
                 connected = state == ConnectionState.CONNECTED,
                 onSelect = { code ->
+                    homePowCountriesVisible = false
                     val cur = powEngineStore.snapshot()
                     val next = cur.withRequestedExitCountry(code)
                     if (next != cur) {
-                        powEngineStore.save(next)
-                        VpnController.applyPowExit(context)
+                        pendingHomeChange = code.ifBlank { "Auto" } to {
+                            powEngineStore.save(next)
+                        }
                     }
-                    homePowCountriesVisible = false
                 },
                 onManage = {
                     homePowCountriesVisible = false
@@ -829,6 +844,7 @@ fun MainScreen(
                     selectedDestination = DrawerDestination.OPENVPN_SETTINGS
                 },
                 onDismissRequest = { homeProtonCountriesVisible = false },
+                onApplied = { homeProtonCountriesVisible = false },
             )
             if (updateDialogVisible) {
                 AppUpdateDialog(

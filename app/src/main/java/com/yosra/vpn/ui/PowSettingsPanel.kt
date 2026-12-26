@@ -1165,7 +1165,23 @@ internal fun PowSwitchRow(
     accent: Color,
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
+    guardReconnect: Boolean = true,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<Boolean?>(null) }
+    pending?.let { v ->
+        ReconnectConfirmDialog(
+            changeLabel = title,
+            connectOnly = false,
+            onConfirm = {
+                pending = null
+                onCheckedChange(v)
+                scope.launch { restartConnectionAfterChange(context) }
+            },
+            onDismiss = { pending = null },
+        )
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1175,7 +1191,10 @@ internal fun PowSwitchRow(
                 value = checked,
                 enabled = enabled,
                 role = Role.Switch,
-                onValueChange = onCheckedChange,
+                onValueChange = { v ->
+                    if (guardReconnect && connectionLive()) pending = v
+                    else onCheckedChange(v)
+                },
             )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1272,8 +1291,24 @@ internal fun PowPickerRow(
     subtitle: String? = null,
     unlistedTitle: String? = null,
     enabled: Boolean = true,
+    guardReconnect: Boolean = true,
 ) {
     var open by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<String?>(null) }
+    pending?.let { id ->
+        ReconnectConfirmDialog(
+            changeLabel = label,
+            connectOnly = false,
+            onConfirm = {
+                pending = null
+                onSelect(id)
+                scope.launch { restartConnectionAfterChange(context) }
+            },
+            onDismiss = { pending = null },
+        )
+    }
     val selected = choices.firstOrNull { it.id == selectedId }
         ?: unlistedTitle?.let { PowMenuChoice(selectedId, it) }
         ?: choices.first()
@@ -1328,7 +1363,12 @@ internal fun PowPickerRow(
             choices = choices,
             selectedId = selected.id,
             accent = accent,
-            onSelect = { if (it != selected.id) onSelect(it) },
+            onSelect = {
+                if (it != selected.id) {
+                    if (guardReconnect && connectionLive()) pending = it
+                    else onSelect(it)
+                }
+            },
             onDismiss = { open = false },
         )
     }
@@ -1347,6 +1387,21 @@ internal fun PowMtuPickerRow(
     tileTint: Color = accent,
 ) {
     var open by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<String?>(null) }
+    pending?.let { id ->
+        ReconnectConfirmDialog(
+            changeLabel = label,
+            connectOnly = false,
+            onConfirm = {
+                pending = null
+                onSelect(id)
+                scope.launch { restartConnectionAfterChange(context) }
+            },
+            onDismiss = { pending = null },
+        )
+    }
     val selected = choices.firstOrNull { it.id == selectedId }
         ?: PowMenuChoice(selectedId, homeLtr(selectedId), homeText("Custom value", "مقدار دلخواه"))
     Row(
@@ -1378,7 +1433,8 @@ internal fun PowMtuPickerRow(
             selectedId = selectedId,
             accent = accent,
             onSelect = { id ->
-                onSelect(id)
+                if (id != selectedId && connectionLive()) pending = id
+                else onSelect(id)
             },
             onDismiss = { open = false },
         )

@@ -215,9 +215,6 @@ private fun TorSettingsPanel() {
             else -> return
         }
         store.save(next)
-        if (connection == ConnectionState.CONNECTED || connection == ConnectionState.CONNECTING) {
-            VpnController.applyTorExit(context)
-        }
     }
 
     val bridgeSummary = buildString {

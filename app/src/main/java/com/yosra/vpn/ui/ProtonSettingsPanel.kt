@@ -18,7 +18,9 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +39,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yosra.vpn.core.ConnectionState
+import com.yosra.vpn.core.ConnectionStateStore
+import com.yosra.vpn.core.VpnController
+import com.yosra.vpn.engine.canChangeEngineMode
 import com.yosra.vpn.engine.personal.PersonalEngineStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.yosra.vpn.logging.AppLogRepository
 import com.yosra.vpn.logging.LogSource
 import com.yosra.vpn.profiles.CountryMetadata
@@ -50,6 +61,79 @@ import com.yosra.vpn.ui.theme.YosraColors
  * as the Psiphon country list. Home and this page collect the same
  * PersonalEngineStore flow, so both update immediately, either way.
  */
+
+internal fun connectionLive(): Boolean {
+    val st = ConnectionStateStore.state.value
+    return st == ConnectionState.CONNECTED || st == ConnectionState.CONNECTING
+}
+
+internal suspend fun restartConnectionAfterChange(context: android.content.Context) {
+    if (connectionLive()) {
+        ConnectionStateStore.tryBeginDisconnect()
+        runCatching { VpnController.stop(context) }
+        withTimeoutOrNull(15_000L) {
+            ConnectionStateStore.state.first { canChangeEngineMode(it) }
+        } ?: return
+        delay(250)
+    }
+    AppLogRepository.info(LogSource.PERSONAL, "Reconnect after confirmed setting change")
+    VpnController.start(context)
+}
+
+@Composable
+internal fun ReconnectConfirmDialog(
+    changeLabel: String,
+    connectOnly: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = YosraColors.Surface,
+        title = {
+            Text(
+                homeText(
+                    if (connectOnly) "Connect now?" else "Reconnect needed",
+                    if (connectOnly) "الان وصل بشم؟" else "اتصال باید از نو شروع بشه",
+                ),
+                color = YosraColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Text(
+                homeText(
+                    if (connectOnly) {
+                        "Connect with $changeLabel? The connection will start now."
+                    } else {
+                        "Applying $changeLabel needs the connection to restart. Reconnect now?"
+                    },
+                    if (connectOnly) {
+                        "با $changeLabel وصل بشم؟ اتصال همین حالا شروع می‌شه."
+                    } else {
+                        "اعمال $changeLabel نیاز داره اتصال از نو شروع بشه. الان دوباره وصل بشم؟"
+                    },
+                ),
+                color = YosraColors.TextSecondary,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    homeText("Yes, reconnect", "بله، دوباره وصل شو"),
+                    color = YosraColors.DisconnectedBlue,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(homeText("Cancel", "لغو"), color = YosraColors.TextSecondary)
+            }
+        },
+    )
+}
+
 @Composable
 internal fun ProtonSettingsPanel() {
     val context = LocalContext.current
@@ -61,6 +145,13 @@ internal fun ProtonSettingsPanel() {
     var pass by remember(settings.protonPassword) { mutableStateOf(settings.protonPassword) }
     var accountMessage by remember { mutableStateOf<String?>(null) }
     var settingsMessage by remember { mutableStateOf<String?>(null) }
+    var pendingChange by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    val scope = rememberCoroutineScope()
+    fun guardChange(labelEn: String, labelFa: String, action: () -> Unit) {
+        if (connectionLive()) {
+            pendingChange = homeTextFor(persian, labelEn, labelFa) to action
+        } else action()
+    }
     val accountDirty = user.trim() != settings.protonUsername || pass != settings.protonPassword
     val accountSaved = settings.protonUsername.isNotBlank() &&
         settings.protonPassword.isNotBlank() && !accountDirty
@@ -86,16 +177,29 @@ internal fun ProtonSettingsPanel() {
     }
 
     fun applyProtocolChoice(choice: String) {
-        // Applies at once and is used by the next connection's real
-        // handshake attempts; home and settings share the same store.
-        store.save(settings.copy(protonProtocol = choice))
+        if (choice == settings.protonProtocol) return
+        guardChange("connection type ${choice.uppercase()}", "نوع اتصال ${choice.uppercase()}") {
+        store.save(store.snapshot().copy(protonProtocol = choice))
         settingsMessage = homeTextFor(
             persian,
             "Connection type applied: ${choice.uppercase()} \u2713",
             "نوع اتصال اعمال شد: ${choice.uppercase()} \u2713",
         )
+        }
     }
 
+    pendingChange?.let { (label, action) ->
+        ReconnectConfirmDialog(
+            changeLabel = label,
+            connectOnly = false,
+            onConfirm = {
+                pendingChange = null
+                action()
+                scope.launch { restartConnectionAfterChange(context) }
+            },
+            onDismiss = { pendingChange = null },
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(PowGap)) {
         // ---- Account ----
         CountrySectionLabel(homeText("Proton account", "حساب Proton"))
@@ -137,7 +241,9 @@ internal fun ProtonSettingsPanel() {
                     accent = accent,
                     filled = true,
                     modifier = Modifier.fillMaxWidth(),
-                ) { saveAccount() }
+                ) {
+                    guardChange("the new account", "حساب جدید") { saveAccount() }
+                }
                 when {
                     accountMessage != null -> ProtonMessage(accountMessage.orEmpty(), accountSaved)
                     accountSaved -> ProtonMessage(
@@ -186,6 +292,7 @@ internal fun ProtonSettingsPanel() {
                 selectedId = settings.protonProtocol,
                 accent = accent,
                 onSelect = ::applyProtocolChoice,
+                guardReconnect = false,
             )
             PowRowDivider()
             PowSwitchRow(
@@ -198,12 +305,15 @@ internal fun ProtonSettingsPanel() {
                 checked = settings.protonFreeOnly,
                 accent = accent,
                 onCheckedChange = { v ->
-                    store.save(settings.copy(protonFreeOnly = v))
+                guardReconnect = false,
+                    guardChange("free-servers-only change", "تغییر فقط سرورهای رایگان") {
+                    store.save(store.snapshot().copy(protonFreeOnly = v))
                     settingsMessage = homeTextFor(
                         persian,
                         if (v) "Free servers only ✓" else "All servers shown ✓",
                         if (v) "فقط سرورهای رایگان ✓" else "همهٔ سرورها نشان داده می‌شن ✓",
                     )
+                    }
                 },
             )
             PowRowDivider()
@@ -241,12 +351,15 @@ internal fun ProtonSettingsPanel() {
                 selectedId = settings.protonSpeedRanking,
                 accent = accent,
                 onSelect = { choice ->
-                    store.save(settings.copy(protonSpeedRanking = choice))
+                guardReconnect = false,
+                    if (choice != settings.protonSpeedRanking) guardChange("speed ranking change", "تغییر رتبه‌بندی سرعت") {
+                    store.save(store.snapshot().copy(protonSpeedRanking = choice))
                     settingsMessage = homeTextFor(
                         persian,
                         "Speed ranking applied ✓",
                         "رتبه‌بندی سرعت اعمال شد ✓",
                     )
+                    }
                 },
             )
             PowRowDivider()
@@ -263,14 +376,17 @@ internal fun ProtonSettingsPanel() {
                 selectedId = settings.protonSpeedMinKbps.toString(),
                 accent = accent,
                 onSelect = { choice ->
+                guardReconnect = false,
+                    if ((choice.toIntOrNull() ?: 600) != settings.protonSpeedMinKbps) guardChange("minimum speed change", "تغییر حداقل سرعت") {
                     store.save(
-                        settings.copy(protonSpeedMinKbps = choice.toIntOrNull() ?: 600),
+                        store.snapshot().copy(protonSpeedMinKbps = choice.toIntOrNull() ?: 600),
                     )
                     settingsMessage = homeTextFor(
                         persian,
                         "Minimum speed applied ✓",
                         "حداقل سرعت اعمال شد ✓",
                     )
+                    }
                 },
             )
         }
@@ -363,12 +479,15 @@ internal fun ProtonMessage(text: String, ok: Boolean) {
 internal fun ProtonCountryPicker(
     onNeedAccount: () -> Boolean = { true },
     onApplied: () -> Unit = {},
+    fromHome: Boolean = false,
 ) {
     val context = LocalContext.current
     val persian = LocalHomePersian.current
     val store = remember(context) { PersonalEngineStore.get(context) }
     val settings by store.settings.collectAsStateWithLifecycle()
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var pendingCountry by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     val allServers = remember(context) { ProtonOpenVpnCatalog.servers(context) }
     val visible = remember(allServers, settings.protonFreeOnly) {
@@ -395,7 +514,7 @@ internal fun ProtonCountryPicker(
     fun countryLabel(country: String): String =
         if (persian) ProtonOpenVpnCatalog.countryNameFa(country) else country
 
-    fun select(country: String) {
+    fun select(country: String, confirmed: Boolean = false) {
         if (!onNeedAccount()) {
             message = homeTextFor(
                 persian,
@@ -411,6 +530,14 @@ internal fun ProtonCountryPicker(
                 "Save your Proton account first",
                 "اول حساب Proton رو ذخیره کن",
             ) to false
+            return
+        }
+        if (country == current.protonCountry && !fromHome) return
+        // Home: always ask, then connect/reconnect. Settings: select
+        // only when disconnected; ask + reconnect when live.
+        if (!confirmed && (fromHome || connectionLive())) {
+            if (country == current.protonCountry && connectionLive()) return
+            pendingCountry = country
             return
         }
         // Country applied immediately; server re-picked by real
@@ -448,8 +575,25 @@ internal fun ProtonCountryPicker(
                 "سرورها حین اتصال زنده تست می‌شن",
         ) to true
         onApplied()
+        if (fromHome || confirmed) {
+            scope.launch { restartConnectionAfterChange(context) }
+        }
     }
 
+    pendingCountry?.let { country ->
+        val label = if (country.isBlank()) {
+            homeTextFor(persian, "Auto", "خودکار")
+        } else countryLabel(country)
+        ReconnectConfirmDialog(
+            changeLabel = label,
+            connectOnly = fromHome && !connectionLive(),
+            onConfirm = {
+                pendingCountry = null
+                select(country, confirmed = true)
+            },
+            onDismiss = { pendingCountry = null },
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         message?.let { (text, ok) -> ProtonMessage(text, ok) }
         TorCountryRow(
@@ -526,6 +670,7 @@ internal fun HomeProtonCountryDialog(
     visible: Boolean,
     onManage: () -> Unit,
     onDismissRequest: () -> Unit,
+    onApplied: () -> Unit = {},
 ) {
     AnimatedHomeMetricDialog(
         visible = visible,
@@ -543,7 +688,7 @@ internal fun HomeProtonCountryDialog(
             modifier = Modifier.weight(1f).fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            PowDirectional { ProtonCountryPicker() }
+            PowDirectional { ProtonCountryPicker(onApplied = onApplied, fromHome = true) }
         }
         androidx.compose.foundation.layout.Spacer(Modifier.height(7.dp))
         PowButton(
