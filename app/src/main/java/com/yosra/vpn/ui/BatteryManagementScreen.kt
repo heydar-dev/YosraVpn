@@ -141,8 +141,8 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                                 ),
                                 checked = powOptimized,
                                 accent = accent,
-                                onCheckedChange = { powStore.save(powStore.snapshot().copy(optimizedMode = it)) },
                                 guardReconnect = false,
+                                onCheckedChange = { powStore.save(powStore.snapshot().copy(optimizedMode = it)) },
                             )
                             PowRowDivider()
                         }
@@ -155,8 +155,8 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                             ),
                             checked = settings.slowBackgroundStats,
                             accent = accent,
-                            onCheckedChange = { store.save(settings.copy(slowBackgroundStats = it)) },
                             guardReconnect = false,
+                            onCheckedChange = { store.save(settings.copy(slowBackgroundStats = it)) },
                         )
                         PowRowDivider()
                         PowSwitchRow(
@@ -168,8 +168,8 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                             ),
                             checked = settings.slowNotification,
                             accent = accent,
-                            onCheckedChange = { store.save(settings.copy(slowNotification = it)) },
                             guardReconnect = false,
+                            onCheckedChange = { store.save(settings.copy(slowNotification = it)) },
                         )
                         PowRowDivider()
                         PowSwitchRow(
@@ -181,8 +181,8 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
                             ),
                             checked = settings.staticHomeEffects,
                             accent = accent,
-                            onCheckedChange = { store.save(settings.copy(staticHomeEffects = it)) },
                             guardReconnect = false,
+                            onCheckedChange = { store.save(settings.copy(staticHomeEffects = it)) },
                         )
                     }
                 }

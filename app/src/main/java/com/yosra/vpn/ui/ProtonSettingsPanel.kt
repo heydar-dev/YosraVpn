@@ -291,8 +291,8 @@ internal fun ProtonSettingsPanel() {
                 ),
                 selectedId = settings.protonProtocol,
                 accent = accent,
-                onSelect = ::applyProtocolChoice,
                 guardReconnect = false,
+                onSelect = ::applyProtocolChoice,
             )
             PowRowDivider()
             PowSwitchRow(
@@ -304,8 +304,8 @@ internal fun ProtonSettingsPanel() {
                 ),
                 checked = settings.protonFreeOnly,
                 accent = accent,
-                onCheckedChange = { v ->
                 guardReconnect = false,
+                onCheckedChange = { v ->
                     guardChange("free-servers-only change", "تغییر فقط سرورهای رایگان") {
                     store.save(store.snapshot().copy(protonFreeOnly = v))
                     settingsMessage = homeTextFor(
@@ -350,8 +350,8 @@ internal fun ProtonSettingsPanel() {
                 ),
                 selectedId = settings.protonSpeedRanking,
                 accent = accent,
-                onSelect = { choice ->
                 guardReconnect = false,
+                onSelect = { choice ->
                     if (choice != settings.protonSpeedRanking) guardChange("speed ranking change", "تغییر رتبه‌بندی سرعت") {
                     store.save(store.snapshot().copy(protonSpeedRanking = choice))
                     settingsMessage = homeTextFor(
@@ -375,8 +375,8 @@ internal fun ProtonSettingsPanel() {
                 },
                 selectedId = settings.protonSpeedMinKbps.toString(),
                 accent = accent,
-                onSelect = { choice ->
                 guardReconnect = false,
+                onSelect = { choice ->
                     if ((choice.toIntOrNull() ?: 600) != settings.protonSpeedMinKbps) guardChange("minimum speed change", "تغییر حداقل سرعت") {
                     store.save(
                         store.snapshot().copy(protonSpeedMinKbps = choice.toIntOrNull() ?: 600),
