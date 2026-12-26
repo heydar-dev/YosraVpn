@@ -186,6 +186,7 @@ fun MainScreen(
     var homeXrayCountriesVisible by remember { mutableStateOf(false) }
     var homeProtonCountriesVisible by remember { mutableStateOf(false) }
     var pendingHomeChange by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var protonNoAccountVisible by remember { mutableStateOf(false) }
     val homeScope = rememberCoroutineScope()
     var homeConfigsLibrary by remember { mutableStateOf(profileStore.snapshot()) }
     var homeConfigLatencies by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -197,6 +198,17 @@ fun MainScreen(
     var installPermissionExplained by remember { mutableStateOf(false) }
     var backPromptVisible by remember { mutableStateOf(false) }
     var backPromptConnected by remember { mutableStateOf(false) }
+
+    val guardedConnect: () -> Unit = {
+        if (engineMode.isOpenVpn &&
+            (personalSettings.protonUsername.isBlank() ||
+                personalSettings.protonPassword.isBlank())
+        ) {
+            protonNoAccountVisible = true
+        } else {
+            onConnect()
+        }
+    }
 
     suspend fun performUpdateCheck() {
         updateState = UpdateUiState.Checking
@@ -644,7 +656,7 @@ fun MainScreen(
                             ConnectionState.CONNECTING -> onDisconnect
                             ConnectionState.DISCONNECTING -> ({})
                             ConnectionState.DISCONNECTED,
-                            ConnectionState.ERROR -> onConnect
+                            ConnectionState.ERROR -> guardedConnect
                         },
                         onMenuClick = openDrawer,
                         showProfileSelector = true,
@@ -676,7 +688,7 @@ fun MainScreen(
                         engineMode.isXray || engineMode.isPersonal -> ({ connectFlowVisible = true })
                         else -> null
                     },
-                    onRetry = onConnect,
+                    onRetry = guardedConnect,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(WindowInsets.safeDrawing.asPaddingValues())
@@ -757,6 +769,16 @@ fun MainScreen(
                 },
                 onDismissRequest = { homeConfigsVisible = false },
             )
+            if (protonNoAccountVisible) {
+                ProtonNoAccountDialog(
+                    onGoToAccountSettings = {
+                        protonNoAccountVisible = false
+                        personalSettingsBack = DrawerDestination.HOME
+                        selectedDestination = DrawerDestination.OPENVPN_SETTINGS
+                    },
+                    onDismiss = { protonNoAccountVisible = false },
+                )
+            }
             pendingHomeChange?.let { (label, action) ->
                 ReconnectConfirmDialog(
                     changeLabel = label,
@@ -1317,7 +1339,7 @@ private fun SelectedProfileRow(
         engineMode.isOpenVpn -> when {
             personalSettings.protonUsername.isBlank() ||
                 personalSettings.protonPassword.isBlank() ->
-                homeText("Proton · account needed", "Proton · حساب لازم است")
+                homeText("Proton · OpenVPN username/password needed", "Proton · نام کاربری و رمز OpenVPN لازم است")
             else -> {
                 val country = if (personalSettings.protonCountry.isBlank()) {
                     homeText("Auto", "خودکار")

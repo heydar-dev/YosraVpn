@@ -134,6 +134,168 @@ internal fun ReconnectConfirmDialog(
     )
 }
 
+internal const val PROTON_OPENVPN_GUIDE_URL =
+    "https://account.protonvpn.com/downloads#openvpn-configuration-files"
+
+/** Guide button target: where/how to get the Proton OpenVPN
+ *  username/password (not the Proton account login password). */
+@Composable
+internal fun ProtonCredentialsGuideDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = YosraColors.Surface,
+        title = {
+            Text(
+                homeText(
+                    "Get your Proton OpenVPN username/password",
+                    "گرفتن نام کاربری و رمز OpenVPN پروتون",
+                ),
+                color = YosraColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    homeText(
+                        "1. Open the link below and sign in to your Proton account.\n" +
+                            "2. Go to Downloads, then OpenVPN configuration files.\n" +
+                            "3. Your OpenVPN username and password are shown there — " +
+                            "they are different from your Proton account login password.\n" +
+                            "4. Copy them into the Proton account settings here and save.",
+                        "۱. لینک زیر رو باز کن و وارد حساب پروتونت شو.\n" +
+                            "۲. برو به Downloads و بعد OpenVPN configuration files.\n" +
+                            "۳. نام کاربری و رمز OpenVPN اونجا نشان داده می‌شن — " +
+                            "با رمز ورود حساب پروتون فرق دارن.\n" +
+                            "۴. اون‌ها رو در تنظیمات حساب Proton اینجا وارد و ذخیره کن.",
+                    ),
+                    color = YosraColors.TextSecondary,
+                )
+                Text(
+                    PROTON_OPENVPN_GUIDE_URL,
+                    color = YosraColors.DisconnectedBlue,
+                    fontSize = 12.sp,
+                )
+                if (copied) {
+                    Text(
+                        homeText("Link copied ✓", "لینک کپی شد ✓"),
+                        color = YosraColors.DisconnectedBlue,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(PROTON_OPENVPN_GUIDE_URL),
+                        ),
+                    )
+                }
+            }) {
+                Text(
+                    homeText("Open link", "باز کردن لینک"),
+                    color = YosraColors.DisconnectedBlue,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    runCatching {
+                        val clipboard = context.getSystemService(
+                            android.content.ClipboardManager::class.java,
+                        )
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "Proton OpenVPN guide", PROTON_OPENVPN_GUIDE_URL,
+                            ),
+                        )
+                        copied = true
+                    }
+                }) {
+                    Text(
+                        homeText("Copy link", "کپی لینک"),
+                        color = YosraColors.TextSecondary,
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(homeText("Close", "بستن"), color = YosraColors.TextSecondary)
+                }
+            }
+        },
+    )
+}
+
+/** Connect pressed with no Proton OpenVPN credentials saved. */
+@Composable
+internal fun ProtonNoAccountDialog(
+    onGoToAccountSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var guideVisible by remember { mutableStateOf(false) }
+    if (guideVisible) {
+        ProtonCredentialsGuideDialog(onDismiss = { guideVisible = false })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = YosraColors.Surface,
+        title = {
+            Text(
+                homeText(
+                    "Proton OpenVPN username/password needed",
+                    "نام کاربری و رمز OpenVPN پروتون لازم است",
+                ),
+                color = YosraColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    homeText(
+                        "First enter your Proton OpenVPN username and password " +
+                            "(not your Proton account login password), then connect.",
+                        "اول نام کاربری و رمز OpenVPN پروتون رو وارد کن " +
+                            "(نه رمز ورود حساب پروتون)، بعد وصل شو.",
+                    ),
+                    color = YosraColors.TextSecondary,
+                )
+                TextButton(onClick = { guideVisible = true }) {
+                    Text(
+                        homeText(
+                            "Guide: where do I get them?",
+                            "راهنما: از کجا بگیرمشون؟",
+                        ),
+                        color = YosraColors.DisconnectedBlue,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onGoToAccountSettings) {
+                Text(
+                    homeText("Go to account settings", "رفتن به تنظیمات حساب"),
+                    color = YosraColors.DisconnectedBlue,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(homeText("Cancel", "لغو"), color = YosraColors.TextSecondary)
+            }
+        },
+    )
+}
+
 @Composable
 internal fun ProtonSettingsPanel() {
     val context = LocalContext.current
@@ -146,6 +308,7 @@ internal fun ProtonSettingsPanel() {
     var accountMessage by remember { mutableStateOf<String?>(null) }
     var settingsMessage by remember { mutableStateOf<String?>(null) }
     var pendingChange by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var guideVisible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun guardChange(labelEn: String, labelFa: String, action: () -> Unit) {
         if (connectionLive()) {
@@ -200,6 +363,9 @@ internal fun ProtonSettingsPanel() {
             onDismiss = { pendingChange = null },
         )
     }
+    if (guideVisible) {
+        ProtonCredentialsGuideDialog(onDismiss = { guideVisible = false })
+    }
     Column(verticalArrangement = Arrangement.spacedBy(PowGap)) {
         // ---- Account ----
         CountrySectionLabel(homeText("Proton account", "حساب Proton"))
@@ -231,6 +397,16 @@ internal fun ProtonSettingsPanel() {
                     accent = accent,
                     password = true,
                 )
+                PowButton(
+                    text = homeText(
+                        "Guide: where do I get the OpenVPN username/password?",
+                        "راهنما: نام کاربری و رمز OpenVPN رو از کجا بگیرم؟",
+                    ),
+                    enabled = true,
+                    accent = accent,
+                    filled = false,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { guideVisible = true }
                 PowButton(
                     text = if (accountSaved) {
                         homeText("Account saved ✓", "حساب ذخیره شده ✓")
@@ -401,8 +577,8 @@ internal fun ProtonSettingsPanel() {
                 } else if (!accountSaved) {
                     accountMessage = homeTextFor(
                         persian,
-                        "Save your Proton account above first, then pick a country",
-                        "اول حسابت رو بالا ذخیره کن، بعد کشور رو انتخاب کن",
+                        "Save your Proton OpenVPN username/password above first, then pick a country",
+                        "اول نام کاربری و رمز OpenVPN پروتون رو بالا ذخیره کن، بعد کشور رو انتخاب کن",
                     )
                 }
                 accountSaved || (user.isNotBlank() && pass.isNotBlank())
@@ -518,8 +694,8 @@ internal fun ProtonCountryPicker(
         if (!onNeedAccount()) {
             message = homeTextFor(
                 persian,
-                "Save your Proton account first",
-                "اول حساب Proton رو ذخیره کن",
+                "Save your Proton OpenVPN username/password first",
+                "اول نام کاربری و رمز OpenVPN پروتون رو ذخیره کن",
             ) to false
             return
         }
@@ -527,8 +703,8 @@ internal fun ProtonCountryPicker(
         if (current.protonUsername.isBlank() || current.protonPassword.isBlank()) {
             message = homeTextFor(
                 persian,
-                "Save your Proton account first",
-                "اول حساب Proton رو ذخیره کن",
+                "Save your Proton OpenVPN username/password first",
+                "اول نام کاربری و رمز OpenVPN پروتون رو ذخیره کن",
             ) to false
             return
         }
