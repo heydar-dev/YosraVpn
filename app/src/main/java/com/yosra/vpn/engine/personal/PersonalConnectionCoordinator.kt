@@ -44,6 +44,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.supervisorScope
@@ -601,9 +602,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 val jobs = batch.map { entry ->
                     async(Dispatchers.IO) {
                         val t0 = System.currentTimeMillis()
+                        val job = currentCoroutineContext()[Job]
                         val ok = runCatching {
                             probeOpenVpnHandshake(entry.first.ip, entry.second, key) { close ->
-                                currentCoroutineContext()[Job]?.invokeOnCancellation { close() }
+                                job?.invokeOnCancellation { close() }
                             }
                         }.getOrDefault(false)
                         Triple(entry, ok, System.currentTimeMillis() - t0)
