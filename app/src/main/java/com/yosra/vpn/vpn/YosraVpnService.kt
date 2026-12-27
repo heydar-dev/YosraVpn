@@ -124,6 +124,10 @@ class YosraVpnService : VpnService() {
     @Volatile private var chainEntryActive = false
     @Volatile private var connectJob: Job? = null
     @Volatile private var healthJob: Job? = null
+    @Volatile private var protonLastProbeAtMs = 0L
+    @Volatile private var protonRxAtLastProbe = 0L
+    @Volatile private var protonProbeFailures = 0
+    @Volatile private var protonRxAtFirstProbeFailure = -1L
     @Volatile private var statsJob: Job? = null
     /** Live traffic line of the ongoing notification; see [startNotificationTraffic]. */
     @Volatile private var lastNotifiedCountry: String? = null
@@ -1792,6 +1796,10 @@ class YosraVpnService : VpnService() {
         }
         runCatching { updateNotification(connected = true) }
             .onFailure { Log.w(TAG, "connected notification update failed", it) }
+        protonLastProbeAtMs = System.currentTimeMillis()
+        protonRxAtLastProbe = personalCoordinator.stats().rxBytes
+        protonProbeFailures = 0
+        protonRxAtFirstProbeFailure = -1L
         startStatsMonitor(token)
         startHealthMonitor(token)
         onSessionUp()
@@ -2366,59 +2374,119 @@ class YosraVpnService : VpnService() {
                     continue
                 }
                 if (activeEngine.isPersonal) {
-                    // Personal/Proton has NO local SOCKS: never probe
-                    // 127.0.0.1:10808. Stall = uplink grows with no
-                    // downlink, or OpenVPN stuck out of CONNECTED.
+                    // Personal/Proton has NO local SOCKS. Mid-session
+                    // pause (run175: rx flat 1-2min, then resumes):
+                    // active IP-literal probe through TUN every ~15s
+                    // when rx is not flowing; 2 failed probes + rx
+                    // flat ~30s -> switch from known candidates, no
+                    // full rescan, rollback keeps old server.
                     val stats = activeStats()
-                    // Tiny rx growth (keepalive/handshake bytes) is
-                    // not data: require >=1KB down, or little up.
                     val rxDelta = stats.rxBytes - previousStats.rxBytes
-                    val txDelta = stats.txBytes - previousStats.txBytes
-                    val down = rxDelta >= 1_024L || (rxDelta > 0L && txDelta < 20_480L)
-                    val up = txDelta > 0L
                     previousStats = stats
                     val ovpn = personalCoordinator.ovpnStateName()
                     val stateBad = ovpn != null && ovpn != "CONNECTED"
-                    if (down && !stateBad) {
-                        guard.recordHealthy()
+                    if (stateBad) {
+                        when (guard.recordFailure(coreRunning = true)) {
+                            RuntimeHealthAction.KEEP_CONNECTED -> {
+                                nextDelayMs = MciConfig.RUNTIME_HEALTH_RETRY_DELAY_MS
+                                AppLogRepository.warning(
+                                    LogSource.PERSONAL,
+                                    "Proton health ${guard.consecutiveFailures}/" +
+                                        "${MciConfig.RUNTIME_HEALTH_MAX_FAILURES}: " +
+                                        "openVpnState=$ovpn tx=${stats.txBytes} rx=${stats.rxBytes}",
+                                )
+                            }
+                            RuntimeHealthAction.RECOVER -> {
+                                AppLogRepository.warning(
+                                    LogSource.PERSONAL,
+                                    "Proton state bad ($ovpn); auto-reconnecting",
+                                )
+                                scheduleRuntimeRecovery(
+                                    token, "Proton state $ovpn",
+                                    penalizeCandidate = false,
+                                )
+                                return@launch
+                            }
+                        }
+                        continue
+                    }
+                    guard.recordHealthy()
+                    if (rxDelta >= 1_024L) {
+                        protonProbeFailures = 0
+                        protonRxAtFirstProbeFailure = -1L
                         runtimeHealthSuccesses.incrementAndGet()
-                        nextDelayMs = 5_000L
                         AppLogRepository.debug(
                             LogSource.TUN,
                             "Proton traffic healthy tx=${stats.txBytes} rx=${stats.rxBytes} state=${ovpn ?: "wg"}",
                         )
-                        continue
                     }
-                    if (!up && !stateBad) {
-                        // Idle tunnel: no traffic either way is not a stall.
-                        nextDelayMs = 5_000L
-                        continue
-                    }
-                    val detail = "Proton stall uplink=$up downlink=$down " +
-                        "openVpnState=${ovpn ?: "wg"} tx=${stats.txBytes} rx=${stats.rxBytes}"
-                    when (guard.recordFailure(coreRunning = true)) {
-                        RuntimeHealthAction.KEEP_CONNECTED -> {
-                            nextDelayMs = MciConfig.RUNTIME_HEALTH_RETRY_DELAY_MS
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - protonLastProbeAtMs >= 15_000L) {
+                        val rxSinceProbe = stats.rxBytes - protonRxAtLastProbe
+                        protonLastProbeAtMs = nowMs
+                        protonRxAtLastProbe = stats.rxBytes
+                        if (rxSinceProbe >= 16_384L) {
+                            protonProbeFailures = 0
+                            protonRxAtFirstProbeFailure = -1L
+                        } else if (personalCoordinator.probeProtonDataPath()) {
+                            protonProbeFailures = 0
+                            protonRxAtFirstProbeFailure = -1L
+                            runtimeHealthSuccesses.incrementAndGet()
+                        } else {
+                            if (protonProbeFailures == 0) {
+                                protonRxAtFirstProbeFailure = stats.rxBytes
+                            }
+                            protonProbeFailures++
+                            val rxFlat = protonRxAtFirstProbeFailure >= 0L &&
+                                stats.rxBytes - protonRxAtFirstProbeFailure < 1_024L
                             AppLogRepository.warning(
                                 LogSource.PERSONAL,
-                                "Proton health ${guard.consecutiveFailures}/" +
-                                    "${MciConfig.RUNTIME_HEALTH_MAX_FAILURES}: $detail",
+                                "Proton mid-session probe failure " +
+                                    "$protonProbeFailures/2 rxFlat=$rxFlat " +
+                                    "tx=${stats.txBytes} rx=${stats.rxBytes}",
                             )
-                        }
-                        RuntimeHealthAction.RECOVER -> {
-                            val stalledHost = personalCoordinator.markActiveProtonNoData()
-                            AppLogRepository.warning(
-                                LogSource.PERSONAL,
-                                "Proton stalled; auto-reconnecting next server " +
-                                    "(not same first, stalled=${stalledHost ?: "?"}): $detail",
-                            )
-                            com.yosra.vpn.engine.personal.ProtonStepStore.note(
-                                "Proton stalled · trying next server",
-                            )
-                            scheduleRuntimeRecovery(token, detail, penalizeCandidate = false)
-                            return@launch
+                            if (protonProbeFailures >= 2 && rxFlat) {
+                                protonProbeFailures = 0
+                                protonRxAtFirstProbeFailure = -1L
+                                val result = runCatching {
+                                    personalCoordinator.switchProtonAfterStall()
+                                }.getOrNull()
+                                if (token != generation.get() || !resourcesActive) {
+                                    return@launch
+                                }
+                                if (result == null) {
+                                    AppLogRepository.warning(
+                                        LogSource.PERSONAL,
+                                        "Proton stall switch+rollback failed; full recovery",
+                                    )
+                                    scheduleRuntimeRecovery(
+                                        token, "Proton stall switch failed",
+                                        penalizeCandidate = false,
+                                    )
+                                    return@launch
+                                }
+                                val (profile, switched) = result
+                                profileStore.importProfiles(listOf(profile))
+                                profileStore.selectPersonal(profile.id)
+                                profileStore.markActive(
+                                    profile.id,
+                                    com.yosra.vpn.profiles.ProfileEndpoint(
+                                        profile.serverHost, profile.serverPort,
+                                    ),
+                                )
+                                runCatching { updateNotification(connected = true) }
+                                previousStats = activeStats()
+                                protonRxAtLastProbe = previousStats.rxBytes
+                                protonLastProbeAtMs = System.currentTimeMillis()
+                                AppLogRepository.success(
+                                    LogSource.PERSONAL,
+                                    "Proton stall handled switched=$switched " +
+                                        "server=${profile.name}",
+                                )
+                            }
                         }
                     }
+                    nextDelayMs = 5_000L
                     continue
                 }
                 if (!activeCoreRunning()) {

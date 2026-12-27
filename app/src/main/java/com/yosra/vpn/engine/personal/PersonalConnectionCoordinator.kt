@@ -68,6 +68,13 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     @Volatile private var lastLoggedState: OvpnState? = null
     @Volatile private var ovpnState: OvpnState = OvpnState.IDLE
     @Volatile private var ovpnStopped = false
+    // Answering candidates from the current connection (probe+race
+    // order). Mid-session stall switch reuses these: no 126 rescan.
+    @Volatile private var lastProtonCandidates:
+        List<Pair<com.yosra.vpn.profiles.ProtonServer, String>> = emptyList()
+    @Volatile private var activeProtonEntry:
+        Pair<com.yosra.vpn.profiles.ProtonServer, String>? = null
+    private val protonStallCounts = mutableMapOf<String, Int>()
 
     // OpenVPN TUN builder accumulation (server-pushed values).
     private var ovpnMtu = 1500
@@ -172,6 +179,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         // Ping-like parallel probe first (v2rayNG style) over known-IP
         // servers; hostname-only entries never attempted (no A record).
         val candidates = shortlistProtonCandidates(allCandidates, settings.protonProtocol)
+        lastProtonCandidates = candidates
         ProtonStepStore.note(
             "Proton connecting · " +
                 "${settings.protonCountry.ifBlank { "auto" }} · " +
@@ -311,6 +319,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                         "rx=${stats().rxBytes} tx=${stats().txBytes}",
                 )
             }
+            activeProtonEntry = entry
             if (settings.protonSpeedRanking == "off") {
                 remember(server.name, server.hostname, proto)
                 ProtonStepStore.note("Proton connected · ${candidate.name}")
@@ -376,6 +385,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     "Proton ${fallback.name} carried no data on reconnect"
                 }
             }
+            activeProtonEntry = candidates.firstOrNull {
+                it.first.hostname == bestServer.first && it.second == bestServer.second
+            } ?: activeProtonEntry
             remember(fallback.name, bestServer.first, bestServer.second)
             ProtonStepStore.note("Proton connected · ${fallback.name}")
             ProtonStepStore.finish(ok = true)
@@ -821,6 +833,182 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 "recovery will try next server first",
         )
         return hostname
+    }
+
+    /**
+     * Lightweight mid-session data-path probe through the TUN:
+     * IP-literal TLS (no DNS), small download, ~3.5s cap. True =
+     * data really passes now. Own app is inside the Proton TUN and
+     * the OpenVPN socket is protect()ed, so this tests the tunnel.
+     */
+    suspend fun probeProtonDataPath(): Boolean {
+        if (tunDescriptor == null) return false
+        val rxStart = stats().rxBytes
+        val ok = withContext(Dispatchers.IO) {
+            var socket: SSLSocket? = null
+            try {
+                val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                socket = factory.createSocket() as SSLSocket
+                socket.connect(InetSocketAddress("104.16.123.96", 443), 2_000)
+                socket.soTimeout = 2_000
+                socket.sslParameters = SSLParameters().apply {
+                    serverNames = listOf(SNIHostName("speed.cloudflare.com"))
+                }
+                socket.startHandshake()
+                socket.outputStream.write(
+                    ("GET /__down?bytes=4096 HTTP/1.1\r\n" +
+                        "Host: speed.cloudflare.com\r\n" +
+                        "Connection: close\r\n\r\n").toByteArray(),
+                )
+                socket.outputStream.flush()
+                val buffer = ByteArray(4096)
+                socket.inputStream.read(buffer) > 0
+            } catch (e: Throwable) {
+                AppLogRepository.warning(
+                    LogSource.PERSONAL,
+                    "Proton mid-session probe failed " +
+                        "${e.javaClass.simpleName}: " +
+                        e.message.orEmpty().take(70),
+                )
+                false
+            } finally {
+                runCatching { socket?.close() }
+            }
+        }
+        val rxDelta = stats().rxBytes - rxStart
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "Proton mid-session probe ok=$ok rxDelta=$rxDelta",
+        )
+        return ok || rxDelta >= 4_096L
+    }
+
+    /**
+     * Mid-session stall switch WITHOUT a full rescan: reuse the
+     * answering candidates from this connection (already country-
+     * filtered), handshake-race the head, try at most 3 bounded
+     * attempts. The stalled server is blacklisted only after a
+     * successful switch (or repeated stalls). If every switch
+     * attempt fails, reconnect the old server (rollback) so the
+     * user is never left disconnected by the switch itself.
+     * Returns (profile, switched) or null if even rollback failed.
+     */
+    suspend fun switchProtonAfterStall(): Pair<ProxyProfile, Boolean>? {
+        val oldProfile = activeProfile ?: return null
+        val oldEntry = activeProtonEntry
+        val settings = store.snapshot()
+        val stalls = (oldEntry?.first?.hostname ?: oldProfile.id).let { host ->
+            val n = (protonStallCounts[host] ?: 0) + 1
+            protonStallCounts[host] = n
+            n
+        }
+        val pool = lastProtonCandidates.filter {
+            it.first.hostname != oldEntry?.first?.hostname ||
+                it.second != oldEntry.second
+        }.take(12)
+        AppLogRepository.warning(
+            LogSource.PERSONAL,
+            "Proton stall switch start old=${oldEntry?.first?.name ?: oldProfile.name} " +
+                "stalls=$stalls knownCandidates=${pool.size} rescan=false",
+        )
+        ProtonStepStore.note("Proton data stalled · switching server (no rescan)")
+        if (pool.isNotEmpty()) {
+            val ordered = raceProtonHandshake(pool)
+            val deadline = System.currentTimeMillis() + 35_000L
+            for (entry in ordered.take(3)) {
+                currentCoroutineContext().ensureActive()
+                if (System.currentTimeMillis() > deadline) break
+                val (server, proto) = entry
+                val candidate = ProtonOpenVpnCatalog.profile(
+                    server, proto,
+                    settings.protonUsername, settings.protonPassword,
+                )
+                val port = if (proto == "tcp") 443 else 1194
+                AppLogRepository.info(
+                    LogSource.PERSONAL,
+                    "Proton stall switch attempt server=${server.name} " +
+                        "host=${server.ip}:$port/$proto",
+                )
+                try {
+                    stop()
+                    activeProfile = candidate
+                    connectOpenVpn(candidate, timeoutMs = 8_000L)
+                    if (verifyProtonData() == null) {
+                        updateProtonScore(server.hostname, proto, server.ip, -1)
+                        markProtonNoData(server.hostname, proto)
+                        AppLogRepository.warning(
+                            LogSource.PERSONAL,
+                            "Proton stall switch no-data server=${server.name}; next",
+                        )
+                        continue
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    updateProtonScore(server.hostname, proto, server.ip, -1)
+                    AppLogRepository.warning(
+                        LogSource.PERSONAL,
+                        "Proton stall switch attempt failed server=${server.name} " +
+                            "reason=${error.message.orEmpty().take(80)}",
+                    )
+                    continue
+                }
+                // Success: only now blacklist the stalled server.
+                activeProtonEntry = entry
+                lastProtonCandidates = ordered
+                updateProtonScore(server.hostname, proto, server.ip, +2)
+                if (oldEntry != null) {
+                    markProtonNoData(oldEntry.first.hostname, oldEntry.second)
+                    updateProtonScore(
+                        oldEntry.first.hostname, oldEntry.second,
+                        oldEntry.first.ip, -1,
+                    )
+                }
+                val current = store.snapshot()
+                store.save(current.copy(
+                    protonServerHostname = server.hostname,
+                    protonServerProtocol = proto,
+                ))
+                ProtonStepStore.note("Proton switched · ${candidate.name}")
+                AppLogRepository.success(
+                    LogSource.PERSONAL,
+                    "Proton stall switch ok server=${server.name} " +
+                        "host=${server.ip}:$port/$proto oldBlacklisted=true",
+                )
+                return candidate to true
+            }
+        }
+        // Rollback: keep the old server rather than disconnecting.
+        AppLogRepository.warning(
+            LogSource.PERSONAL,
+            "Proton stall switch failed; rolling back to old server " +
+                "${oldEntry?.first?.name ?: oldProfile.name}",
+        )
+        ProtonStepStore.note("Proton switch failed · keeping previous server")
+        return try {
+            stop()
+            activeProfile = oldProfile
+            connectOpenVpn(oldProfile, timeoutMs = PROTON_ATTEMPT_TIMEOUT_MS)
+            if (verifyProtonData() == null && stalls >= 2 && oldEntry != null) {
+                // Repeated stall: blacklist for next connection, but
+                // stay on it now instead of leaving user offline.
+                markProtonNoData(oldEntry.first.hostname, oldEntry.second)
+            }
+            AppLogRepository.success(
+                LogSource.PERSONAL,
+                "Proton stall rollback ok server=${oldProfile.name}",
+            )
+            oldProfile to false
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            AppLogRepository.error(
+                LogSource.PERSONAL,
+                "Proton stall rollback failed: " +
+                    error.message.orEmpty().take(80),
+            )
+            null
+        }
     }
 
     /**
