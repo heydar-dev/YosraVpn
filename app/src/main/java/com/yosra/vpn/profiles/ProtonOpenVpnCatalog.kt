@@ -174,6 +174,14 @@ object ProtonOpenVpnCatalog {
         ).copy(country = CountryMetadata.resolve(server.countryCode, server.country))
     }
 
+    /** Raw 256-byte tls-crypt static key, for the parallel handshake
+     *  probe (same public Proton template key as in the config). */
+    fun tlsCryptKeyBytes(): ByteArray =
+        TLS_AUTH_KEY.lines()
+            .filter { it.length == 32 && it.all { c -> c.isDigit() || c in 'a'..'f' } }
+            .joinToString("")
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
     private const val CA_CERT = """-----BEGIN CERTIFICATE-----
 MIIFnTCCA4WgAwIBAgIUCI574SM3Lyh47GyNl0WAOYrqb5QwDQYJKoZIhvcNAQEL
 BQAwXjELMAkGA1UEBhMCQ0gxHzAdBgNVBAoMFlByb3RvbiBUZWNobm9sb2dpZXMg

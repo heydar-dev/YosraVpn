@@ -17,10 +17,22 @@ import com.yosra.vpn.profiles.OpenVpnConfParser
 import com.yosra.vpn.profiles.ProxyProfile
 import com.yosra.vpn.profiles.ProxyProtocol
 import com.yosra.vpn.profiles.ProtonOpenVpnCatalog
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLParameters
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.vpn.AppRoutingPreferences
 import com.yosra.vpn.vpn.TunStats
@@ -223,6 +235,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 stop()
                 throw error
             } catch (error: Throwable) {
+                updateProtonScore(server.hostname, proto, server.ip, -1)
                 lastError = error
                 val reason = error.message.orEmpty().take(90)
                 ProtonStepStore.scan(
@@ -237,6 +250,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 )
                 continue
             }
+            updateProtonScore(server.hostname, proto, server.ip, +2)
             ProtonStepStore.scan(
                 server.name, accepted = true,
                 detail = "${server.ip}:$port/${proto.uppercase()} " +
@@ -254,6 +268,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             ProtonStepStore.note("Proton verifying data · ${server.name}")
             val proof = verifyProtonData()
             if (proof == null) {
+                updateProtonScore(server.hostname, proto, server.ip, -1)
                 markProtonNoData(server.hostname, proto)
                 lastError = IllegalStateException(
                     "Proton ${server.name} handshook but carried no data",
@@ -459,11 +474,20 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             val bad = protonNoDataSet()
             val remembered = known.firstOrNull()
                 ?.takeIf { (it.first.hostname to it.second) !in bad }
+            val scores = protonScores()
+            fun scoreOf(e: Pair<com.yosra.vpn.profiles.ProtonServer, String>): Int {
+                val own = scores[e.first.hostname to e.second]?.first ?: 0
+                val subnet = e.first.ip.substringBeforeLast('.')
+                val sub = scores.values.filter { it.second == subnet }
+                    .sumOf { it.first }.coerceIn(-3, 3)
+                return own * 2 + sub
+            }
             val answering = known.filter { rtt.containsKey(it.first.hostname) }
                 .sortedWith(
                     compareBy<Pair<com.yosra.vpn.profiles.ProtonServer, String>> {
                         if ((it.first.hostname to it.second) in bad) 1 else 0
-                    }.thenBy {
+                    }.thenByDescending { scoreOf(it) }
+                    .thenBy {
                         if (it.second == "tcp") 0 else 1
                     }.thenBy { rtt[it.first.hostname] ?: Long.MAX_VALUE },
                 )
@@ -488,11 +512,237 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             // No-data servers only as last resort, never first while a
             // clean answering server exists.
             val clean = ordered.filter { (it.first.hostname to it.second) !in bad }
-            return if (clean.isNotEmpty()) clean + ordered.filter { it !in clean }
+            val base = if (clean.isNotEmpty()) clean + ordered.filter { it !in clean }
             else ordered
+            return raceProtonHandshake(base)
         } finally {
             cancelHook?.dispose()
         }
+    }
+
+    // ---- Persistent ordering memory ----
+    /** hostname|proto -> (score, /24 subnet). Older than 7d ignored. */
+    private fun protonScores(): Map<Pair<String, String>, Pair<Int, String>> {
+        val cutoff = System.currentTimeMillis() - 7 * 24 * 3600_000L
+        return store.snapshot().protonServerScores.split(';').mapNotNull { e ->
+            val p = e.split('|')
+            if (p.size < 5) return@mapNotNull null
+            val at = p[4].toLongOrNull() ?: return@mapNotNull null
+            if (at < cutoff) return@mapNotNull null
+            (p[0] to p[1].lowercase()) to
+                ((p[3].toIntOrNull() ?: 0).coerceIn(-3, 3) to
+                    p[2].substringBeforeLast('.'))
+        }.toMap()
+    }
+
+    private fun updateProtonScore(hostname: String, proto: String, ip: String, delta: Int) {
+        if (hostname.isBlank()) return
+        runCatching {
+            val cur = store.snapshot()
+            val cutoff = System.currentTimeMillis() - 7 * 24 * 3600_000L
+            val entries = cur.protonServerScores.split(';').mapNotNull { e ->
+                val p = e.split('|')
+                if (p.size < 5 || (p[4].toLongOrNull() ?: 0L) < cutoff) null
+                else p
+            }.toMutableList()
+            val idx = entries.indexOfFirst {
+                it[0] == hostname && it[1].equals(proto, true)
+            }
+            val old = if (idx >= 0) entries[idx][3].toIntOrNull() ?: 0 else 0
+            val entry = listOf(
+                hostname, proto.lowercase(), ip,
+                (old + delta).coerceIn(-3, 3).toString(),
+                System.currentTimeMillis().toString(),
+            )
+            if (idx >= 0) entries[idx] = entry else entries += entry
+            store.save(cur.copy(
+                protonServerScores = entries.takeLast(80)
+                    .joinToString(";") { it.joinToString("|") },
+            ))
+        }
+    }
+
+    /**
+     * Simultaneous handshake race: batches of 6 servers get a real
+     * OpenVPN tls-crypt hard-reset control packet in parallel (no TUN,
+     * no credentials, no session kept). A server whose control channel
+     * answers with a valid hard-reset is handshake-responsive; dead /
+     * filtered servers (TCP ping answers, OpenVPN handshake dropped —
+     * the 4x12s NL timeouts of 27 Dec) simply never reply and cost one
+     * parallel 5s batch instead of 12s each in sequence. First batch
+     * with responders wins and real connection starts at once with the
+     * fastest responder; non-responders stay as ordered fallback, so
+     * if the probe itself ever misbehaves the old path still connects.
+     * The library is single-instance (one TUN/state), so parallel real
+     * tunnels are unsafe; this races the handshake, one TUN follows.
+     */
+    private suspend fun raceProtonHandshake(
+        base: List<Pair<com.yosra.vpn.profiles.ProtonServer, String>>,
+    ): List<Pair<com.yosra.vpn.profiles.ProtonServer, String>> {
+        if (base.size <= 1) return base
+        val key = runCatching { ProtonOpenVpnCatalog.tlsCryptKeyBytes() }
+            .getOrDefault(ByteArray(0))
+        if (key.size != 256) return base
+        val head = base.take(24)
+        val rest = base.drop(24)
+        val tried = mutableListOf<Pair<com.yosra.vpn.profiles.ProtonServer, String>>()
+        for (batch in head.chunked(6)) {
+            currentCoroutineContext().ensureActive()
+            val started = System.currentTimeMillis()
+            val results = coroutineScope {
+                batch.map { entry ->
+                    async(Dispatchers.IO) {
+                        val t0 = System.currentTimeMillis()
+                        val ok = runCatching {
+                            probeOpenVpnHandshake(entry.first.ip, entry.second, key)
+                        }.getOrDefault(false)
+                        Triple(entry, ok, System.currentTimeMillis() - t0)
+                    }
+                }.awaitAll()
+            }
+            val responders = results.filter { it.second }.sortedBy { it.third }
+            for ((entry, ok, ms) in results) {
+                ProtonStepStore.scan(
+                    entry.first.name, accepted = ok,
+                    detail = "${entry.first.ip} " +
+                        if (ok) "handshake ${ms}ms" else "handshake no answer",
+                )
+                if (!ok) updateProtonScore(
+                    entry.first.hostname, entry.second, entry.first.ip, -1,
+                )
+            }
+            AppLogRepository.info(
+                LogSource.PERSONAL,
+                "Proton handshake race batch=${batch.size} " +
+                    "responders=${responders.size} " +
+                    "elapsedMs=${System.currentTimeMillis() - started} " +
+                    "servers=${batch.joinToString(",") { it.first.name }}",
+            )
+            tried += batch
+            if (responders.isNotEmpty()) {
+                val winnerOrder = responders.map { it.first }
+                val others = (tried + head.drop(tried.size) + rest)
+                    .filter { it !in winnerOrder }
+                ProtonStepStore.note(
+                    "Proton handshake race · ${responders.size} answering · " +
+                        "fastest ${winnerOrder.first().first.name}",
+                )
+                return winnerOrder + others
+            }
+        }
+        AppLogRepository.warning(
+            LogSource.PERSONAL,
+            "Proton handshake race: no responder in ${head.size}; " +
+                "falling back to ordered real attempts",
+        )
+        return base
+    }
+
+    /** One tls-crypt P_CONTROL_HARD_RESET_CLIENT_V2, expects a valid
+     *  P_CONTROL_HARD_RESET_SERVER_V2 back. Client encrypts with key
+     *  direction inverse (key[1]), server replies with key[0]. */
+    private fun probeOpenVpnHandshake(ip: String, proto: String, key: ByteArray): Boolean {
+        val sessionId = ByteArray(8).also { SecureRandom().nextBytes(it) }
+        val packetId = ByteArray(8)
+        val now = (System.currentTimeMillis() / 1000L).toInt()
+        packetId[3] = 1 // packet id 1, big-endian
+        packetId[4] = (now ushr 24).toByte()
+        packetId[5] = (now ushr 16).toByte()
+        packetId[6] = (now ushr 8).toByte()
+        packetId[7] = now.toByte()
+        val header = byteArrayOf((7 shl 3).toByte()) + sessionId + packetId
+        val plain = byteArrayOf(0, 0, 0, 0, 0) // ack count 0 + msg packet id 0
+        val packet = tlsCryptWrap(header, plain, key, client = true)
+        val reply: ByteArray = if (proto == "udp") {
+            DatagramSocket().use { socket ->
+                runCatching { service.protect(socket) }
+                socket.soTimeout = 5_000
+                val addr = InetAddress.getByName(ip)
+                socket.send(DatagramPacket(packet, packet.size, addr, 1194))
+                val buf = ByteArray(2048)
+                val resp = DatagramPacket(buf, buf.size)
+                socket.receive(resp)
+                buf.copyOf(resp.length)
+            }
+        } else {
+            Socket().use { socket ->
+                runCatching { service.protect(socket) }
+                socket.connect(InetSocketAddress(ip, 443), 3_000)
+                socket.soTimeout = 5_000
+                val out = socket.getOutputStream()
+                out.write(byteArrayOf(
+                    (packet.size ushr 8).toByte(), packet.size.toByte(),
+                ))
+                out.write(packet)
+                out.flush()
+                val input = socket.getInputStream()
+                val lenBuf = ByteArray(2)
+                var read = 0
+                while (read < 2) {
+                    val n = input.read(lenBuf, read, 2 - read)
+                    if (n <= 0) return false
+                    read += n
+                }
+                val len = ((lenBuf[0].toInt() and 0xff) shl 8) or
+                    (lenBuf[1].toInt() and 0xff)
+                if (len !in 1..4096) return false
+                val buf = ByteArray(len)
+                read = 0
+                while (read < len) {
+                    val n = input.read(buf, read, len - read)
+                    if (n <= 0) return false
+                    read += n
+                }
+                buf
+            }
+        }
+        if (reply.size < 1 + 8 + 8 + 32) return false
+        val opcode = (reply[0].toInt() and 0xff) ushr 3
+        if (opcode != 8) return false // HARD_RESET_SERVER_V2
+        return tlsCryptVerify(reply, key, client = false)
+    }
+
+    private fun tlsCryptKeys(key: ByteArray, client: Boolean): Pair<ByteArray, ByteArray> {
+        // struct key2 { key[2] }; each key = cipher[64] + hmac[64],
+        // first 32 bytes of each used. Client encrypt = key[1].
+        val idx = if (client) 1 else 0
+        val base = idx * 128
+        return key.copyOfRange(base, base + 32) to
+            key.copyOfRange(base + 64, base + 96)
+    }
+
+    private fun tlsCryptWrap(
+        header: ByteArray, plain: ByteArray, key: ByteArray, client: Boolean,
+    ): ByteArray {
+        val (ke, ka) = tlsCryptKeys(key, client)
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(ka, "HmacSHA256"))
+        mac.update(header)
+        val tag = mac.doFinal(plain)
+        val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(
+            Cipher.ENCRYPT_MODE, SecretKeySpec(ke, "AES"),
+            IvParameterSpec(tag.copyOfRange(0, 16)),
+        )
+        return header + tag + cipher.doFinal(plain)
+    }
+
+    private fun tlsCryptVerify(packet: ByteArray, key: ByteArray, client: Boolean): Boolean {
+        val header = packet.copyOfRange(0, 17)
+        val tag = packet.copyOfRange(17, 49)
+        val cipherText = packet.copyOfRange(49, packet.size)
+        val (ke, ka) = tlsCryptKeys(key, client)
+        val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE, SecretKeySpec(ke, "AES"),
+            IvParameterSpec(tag.copyOfRange(0, 16)),
+        )
+        val plain = cipher.doFinal(cipherText)
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(ka, "HmacSHA256"))
+        mac.update(header)
+        val expected = mac.doFinal(plain)
+        return expected.contentEquals(tag)
     }
 
     private fun pruneNoData(raw: String): List<Triple<String, String, Long>> {
@@ -578,6 +828,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         val rxStart = stats().rxBytes
         var lastFailure = ""
         var mechanismFailure = false
+        fun t0(dl: Long): Int =
+            (dl - System.currentTimeMillis()).coerceIn(1_000L, 4_000L).toInt()
         for (round in 1..2) {
             currentCoroutineContext().ensureActive()
             if (System.currentTimeMillis() >= deadline) break
@@ -586,6 +838,36 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 var bytes = 0L
                 var ok = false
                 try {
+                    if (round == 1) {
+                        // IP-literal first: PL-FREE#2 handshook but the
+                        // proof died on DNS (UnknownHost speed.
+                        // cloudflare.com, rxDelta=42). No DNS needed.
+                        val factory = SSLSocketFactory.getDefault()
+                            as SSLSocketFactory
+                        val socket = factory.createSocket() as SSLSocket
+                        socket.connect(
+                            InetSocketAddress("104.16.123.96", 443), t0(deadline),
+                        )
+                        socket.soTimeout = t0(deadline)
+                        socket.sslParameters = SSLParameters().apply {
+                            serverNames = listOf(SNIHostName("speed.cloudflare.com"))
+                        }
+                        socket.startHandshake()
+                        val req = "GET /__down?bytes=32768 HTTP/1.1\r\n" +
+                            "Host: speed.cloudflare.com\r\n" +
+                            "Connection: close\r\n\r\n"
+                        socket.outputStream.write(req.toByteArray())
+                        socket.outputStream.flush()
+                        val buffer = ByteArray(16 * 1024)
+                        while (bytes < 32_768L) {
+                            val read = socket.inputStream.read(buffer)
+                            if (read <= 0) break
+                            bytes += read
+                        }
+                        socket.close()
+                        ok = bytes > 0L
+                        return@withContext Triple(ok, bytes, failure)
+                    }
                     val conn = URL(
                         "https://speed.cloudflare.com/__down?bytes=32768",
                     ).openConnection() as HttpsURLConnection
