@@ -555,7 +555,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
      * app was disallowed from TUN: every probe EPERM, good servers
      * rejected. Now Proton TUN includes own app (OpenVPN socket is
      * protect()ed) and probes are normal unbound sockets routed by
-     * TUN. Cap ~6s, max 2 rounds, one summary log line.
+     * TUN. Cap ~6s, max 2 rounds, one summary log line. rxDelta >=32KB
+     * accepts even if the proof download times out incomplete;
+     * only small rxDelta rejects. Handshake budget 12s, CONNECTED
+     * checked before deadline so a late connect is never killed.
      */
     private suspend fun verifyProtonData(): Long? {
         val started = System.currentTimeMillis()
@@ -604,6 +607,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     }
                     conn.disconnect()
                 } catch (e: Throwable) {
+                    // A read timeout after real bytes arrived is data
+                    // passing slowly, not no data (CA-FREE#28/#27:
+                    // rxDelta 131827/102119 rejected on timeout).
+                    if (bytes > 0L) ok = true
                     failure = "${e.javaClass.simpleName}: " +
                         e.message.orEmpty().take(80)
                 }
@@ -618,10 +625,14 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 mechanismFailure = true
                 break
             }
-            // Let OpenVPN counters catch up briefly.
+            // rx growth through the tunnel IS the proof. The proof
+            // download itself need not complete: CA-FREE#28/#27
+            // moved 131827/102119 rx bytes, then the download timed
+            // out and they were wrongly rejected as no-data.
+            // Only a small rxDelta is a genuine no-data server.
             repeat(5) {
-                if (ok && bytes >= 32_768L &&
-                    stats().rxBytes - rxStart >= 32_768L
+                if (stats().rxBytes - rxStart >= 32_768L ||
+                    bytes >= 32_768L
                 ) {
                     return System.currentTimeMillis() - started
                 }
@@ -633,6 +644,9 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             if (round == 1) delay(400)
         }
         val rxDelta = stats().rxBytes - rxStart
+        if (rxDelta >= 32_768L) {
+            return System.currentTimeMillis() - started
+        }
         if (mechanismFailure) {
             AppLogRepository.warning(
                 LogSource.PERSONAL,
@@ -873,7 +887,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         ovpnJavaThread = Thread(thread, "yosra-openvpn").apply { isDaemon = true }
         ovpnJavaThread?.start()
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
+        while (true) {
+            // CONNECTED is checked before the deadline on every pass:
+            // SG-FREE#28 reached CONNECTED at ~5.8s of a 6s budget and
+            // the old deadline-first loop killed it anyway.
             if (ovpnState == OvpnState.CONNECTED) {
                 if (proton) {
                     ProtonStepStore.note(
@@ -895,7 +912,17 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                     "OpenVPN disconnected before connecting (${profile.serverHost}:${profile.serverPort})",
                 )
             }
-            delay(250)
+            if (System.currentTimeMillis() >= deadline) break
+            delay(100)
+        }
+        // Final check: a CONNECTED landing exactly on the deadline
+        // is a success, never a timeout.
+        if (ovpnState == OvpnState.CONNECTED) {
+            AppLogRepository.success(
+                LogSource.PERSONAL,
+                "OpenVPN connected remote=${profile.serverHost}:${profile.serverPort}",
+            )
+            return
         }
         throw IllegalStateException(
             "OpenVPN connect timeout at stage $ovpnState: " +
@@ -1025,7 +1052,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     private companion object {
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
-        const val PROTON_ATTEMPT_TIMEOUT_MS = 6_000L
+        const val PROTON_ATTEMPT_TIMEOUT_MS = 12_000L
         const val PROTON_DATA_TIMEOUT_MS = 6_000L
         const val PROTON_NO_DATA_TTL_MS = 30 * 60_000L
     }
