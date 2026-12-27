@@ -46,6 +46,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.selects.select
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -589,43 +591,60 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         for (batch in head.chunked(6)) {
             currentCoroutineContext().ensureActive()
             val started = System.currentTimeMillis()
-            val results = coroutineScope {
-                batch.map { entry ->
+            // Exit on the FIRST responder (27 Dec log: batch waited the
+            // full 5.3s for all 6 although SG-FREE#33 answered early).
+            // Losers are cancelled and their sockets closed via the
+            // cancellation hook, so no probe lingers or blocks return.
+            var winner: Triple<Pair<com.yosra.vpn.profiles.ProtonServer, String>, Boolean, Long>? = null
+            var completed = 0
+            supervisorScope {
+                val jobs = batch.map { entry ->
                     async(Dispatchers.IO) {
                         val t0 = System.currentTimeMillis()
                         val ok = runCatching {
-                            probeOpenVpnHandshake(entry.first.ip, entry.second, key)
+                            probeOpenVpnHandshake(entry.first.ip, entry.second, key) { close ->
+                                currentCoroutineContext()[Job]?.invokeOnCancellation { close() }
+                            }
                         }.getOrDefault(false)
                         Triple(entry, ok, System.currentTimeMillis() - t0)
                     }
-                }.awaitAll()
-            }
-            val responders = results.filter { it.second }.sortedBy { it.third }
-            for ((entry, ok, ms) in results) {
-                ProtonStepStore.scan(
-                    entry.first.name, accepted = ok,
-                    detail = "${entry.first.ip} " +
-                        if (ok) "handshake ${ms}ms" else "handshake no answer",
-                )
-                if (!ok) updateProtonScore(
-                    entry.first.hostname, entry.second, entry.first.ip, -1,
-                )
+                }
+                val pending = jobs.toMutableList()
+                while (pending.isNotEmpty() && winner == null) {
+                    val done = select {
+                        pending.forEach { job -> job.onAwait { it to job } }
+                    }
+                    pending.remove(done.second)
+                    completed++
+                    val (entry, ok, ms) = done.first
+                    ProtonStepStore.scan(
+                        entry.first.name, accepted = ok,
+                        detail = "${entry.first.ip} " +
+                            if (ok) "handshake ${ms}ms" else "handshake no answer",
+                    )
+                    if (!ok) updateProtonScore(
+                        entry.first.hostname, entry.second, entry.first.ip, -1,
+                    ) else winner = done.first
+                }
+                jobs.forEach { it.cancel() }
             }
             AppLogRepository.info(
                 LogSource.PERSONAL,
                 "Proton handshake race batch=${batch.size} " +
-                    "responders=${responders.size} " +
+                    "responders=${if (winner != null) 1 else 0} " +
+                    "completed=$completed earlyExit=${winner != null} " +
                     "elapsedMs=${System.currentTimeMillis() - started} " +
                     "servers=${batch.joinToString(",") { it.first.name }}",
             )
             tried += batch
-            if (responders.isNotEmpty()) {
-                val winnerOrder = responders.map { it.first }
+            val w = winner
+            if (w != null) {
+                val winnerOrder = listOf(w.first)
                 val others = (tried + head.drop(tried.size) + rest)
                     .filter { it !in winnerOrder }
                 ProtonStepStore.note(
-                    "Proton handshake race · ${responders.size} answering · " +
-                        "fastest ${winnerOrder.first().first.name}",
+                    "Proton handshake race · first answering " +
+                        "${w.first.first.name} · ${w.third}ms",
                 )
                 return winnerOrder + others
             }
@@ -641,7 +660,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
     /** One tls-crypt P_CONTROL_HARD_RESET_CLIENT_V2, expects a valid
      *  P_CONTROL_HARD_RESET_SERVER_V2 back. Client encrypts with key
      *  direction inverse (key[1]), server replies with key[0]. */
-    private fun probeOpenVpnHandshake(ip: String, proto: String, key: ByteArray): Boolean {
+    private fun probeOpenVpnHandshake(
+        ip: String, proto: String, key: ByteArray,
+        registerClose: (() -> Unit) -> Unit = {},
+    ): Boolean {
         val sessionId = ByteArray(8).also { SecureRandom().nextBytes(it) }
         val packetId = ByteArray(8)
         val now = (System.currentTimeMillis() / 1000L).toInt()
@@ -655,6 +677,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         val packet = tlsCryptWrap(header, plain, key, client = true)
         val reply: ByteArray = if (proto == "udp") {
             DatagramSocket().use { socket ->
+                registerClose { runCatching { socket.close() } }
+                registerClose { runCatching { socket.close() } }
                 runCatching { service.protect(socket) }
                 socket.soTimeout = 5_000
                 val addr = InetAddress.getByName(ip)
@@ -666,6 +690,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             }
         } else {
             Socket().use { socket ->
+                registerClose { runCatching { socket.close() } }
                 runCatching { service.protect(socket) }
                 socket.connect(InetSocketAddress(ip, 443), 3_000)
                 socket.soTimeout = 5_000
@@ -805,7 +830,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
      * app was disallowed from TUN: every probe EPERM, good servers
      * rejected. Now Proton TUN includes own app (OpenVPN socket is
      * protect()ed) and probes are normal unbound sockets routed by
-     * TUN. Cap ~6s, max 2 rounds, one summary log line. rxDelta >=32KB
+     * TUN. Cap ~5s, IP-literal rounds only, no DNS, one summary log line. rxDelta >=32KB
      * accepts even if the proof download times out incomplete;
      * only small rxDelta rejects. Handshake budget 12s, CONNECTED
      * checked before deadline so a late connect is never killed.
@@ -815,7 +840,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         val deadline = started + PROTON_DATA_TIMEOUT_MS
         while (tunDescriptor == null && System.currentTimeMillis() < deadline) {
             currentCoroutineContext().ensureActive()
-            delay(200)
+            delay(100)
         }
         if (tunDescriptor == null) {
             AppLogRepository.warning(
@@ -824,77 +849,64 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             )
             return 0L
         }
-        delay(700)
+        delay(400)
         val rxStart = stats().rxBytes
         var lastFailure = ""
         var mechanismFailure = false
-        fun t0(dl: Long): Int =
-            (dl - System.currentTimeMillis()).coerceIn(1_000L, 4_000L).toInt()
-        for (round in 1..2) {
+        // IP-literal ONLY, both rounds (27 Dec run172: PL-FREE#2 and
+        // SG-FREE#18 still died on UnknownHost speed.cloudflare.com
+        // after 12.6s — round 1 IP target timed out, round 2 fell
+        // back to DNS). No hostname is ever resolved here; SNI/Host
+        // still name speed.cloudflare.com. Whole proof capped ~5s,
+        // so a no-data server is rejected fast, next tried.
+        val targets = listOf("104.16.123.96", "104.16.124.96")
+        for ((index, ip) in targets.withIndex()) {
             currentCoroutineContext().ensureActive()
-            if (System.currentTimeMillis() >= deadline) break
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining < 600L) break
+            val roundDeadline = if (index == 0) {
+                minOf(deadline, System.currentTimeMillis() + 2_600L)
+            } else deadline
             val result = withContext(Dispatchers.IO) {
                 var failure = ""
                 var bytes = 0L
                 var ok = false
+                var socket: SSLSocket? = null
                 try {
-                    if (round == 1) {
-                        // IP-literal first: PL-FREE#2 handshook but the
-                        // proof died on DNS (UnknownHost speed.
-                        // cloudflare.com, rxDelta=42). No DNS needed.
-                        val factory = SSLSocketFactory.getDefault()
-                            as SSLSocketFactory
-                        val socket = factory.createSocket() as SSLSocket
-                        socket.connect(
-                            InetSocketAddress("104.16.123.96", 443), t0(deadline),
-                        )
-                        socket.soTimeout = t0(deadline)
-                        socket.sslParameters = SSLParameters().apply {
-                            serverNames = listOf(SNIHostName("speed.cloudflare.com"))
-                        }
-                        socket.startHandshake()
-                        val req = "GET /__down?bytes=32768 HTTP/1.1\r\n" +
-                            "Host: speed.cloudflare.com\r\n" +
-                            "Connection: close\r\n\r\n"
-                        socket.outputStream.write(req.toByteArray())
-                        socket.outputStream.flush()
-                        val buffer = ByteArray(16 * 1024)
-                        while (bytes < 32_768L) {
-                            val read = socket.inputStream.read(buffer)
-                            if (read <= 0) break
-                            bytes += read
-                        }
-                        socket.close()
-                        ok = bytes > 0L
-                        return@withContext Triple(ok, bytes, failure)
+                    fun left(): Int =
+                        (roundDeadline - System.currentTimeMillis())
+                            .coerceIn(200L, 5_000L).toInt()
+                    val factory = SSLSocketFactory.getDefault()
+                        as SSLSocketFactory
+                    socket = factory.createSocket() as SSLSocket
+                    socket.connect(InetSocketAddress(ip, 443), left())
+                    socket.soTimeout = left()
+                    socket.sslParameters = SSLParameters().apply {
+                        serverNames = listOf(SNIHostName("speed.cloudflare.com"))
                     }
-                    val conn = URL(
-                        "https://speed.cloudflare.com/__down?bytes=32768",
-                    ).openConnection() as HttpsURLConnection
-                    val t = (deadline - System.currentTimeMillis())
-                        .coerceIn(1_000L, 4_000L).toInt()
-                    conn.connectTimeout = t
-                    conn.readTimeout = t
-                    conn.instanceFollowRedirects = false
-                    if (conn.responseCode in 200..399) {
-                        conn.inputStream.use { input ->
-                            val buffer = ByteArray(16 * 1024)
-                            while (bytes < 32_768L) {
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                bytes += read
-                            }
-                        }
-                        ok = bytes > 0L
+                    socket.startHandshake()
+                    socket.soTimeout = left()
+                    val req = "GET /__down?bytes=32768 HTTP/1.1\r\n" +
+                        "Host: speed.cloudflare.com\r\n" +
+                        "Connection: close\r\n\r\n"
+                    socket.outputStream.write(req.toByteArray())
+                    socket.outputStream.flush()
+                    val buffer = ByteArray(16 * 1024)
+                    while (bytes < 32_768L &&
+                        System.currentTimeMillis() < roundDeadline
+                    ) {
+                        socket.soTimeout = left()
+                        val read = socket.inputStream.read(buffer)
+                        if (read <= 0) break
+                        bytes += read
                     }
-                    conn.disconnect()
+                    ok = bytes > 0L
                 } catch (e: Throwable) {
-                    // A read timeout after real bytes arrived is data
-                    // passing slowly, not no data (CA-FREE#28/#27:
-                    // rxDelta 131827/102119 rejected on timeout).
                     if (bytes > 0L) ok = true
-                    failure = "${e.javaClass.simpleName}: " +
-                        e.message.orEmpty().take(80)
+                    failure = "ip=$ip ${e.javaClass.simpleName}: " +
+                        e.message.orEmpty().take(70)
+                } finally {
+                    runCatching { socket?.close() }
                 }
                 Triple(ok, bytes, failure)
             }
@@ -907,23 +919,19 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 mechanismFailure = true
                 break
             }
-            // rx growth through the tunnel IS the proof. The proof
-            // download itself need not complete: CA-FREE#28/#27
-            // moved 131827/102119 rx bytes, then the download timed
-            // out and they were wrongly rejected as no-data.
-            // Only a small rxDelta is a genuine no-data server.
-            repeat(5) {
+            // rx growth through the tunnel IS the proof; download
+            // need not complete. Accept rx>=16KB (CA#28/#27 lesson).
+            repeat(4) {
                 if (stats().rxBytes - rxStart >= 16_384L ||
                     bytes >= 16_384L
                 ) {
                     return System.currentTimeMillis() - started
                 }
-                delay(150)
+                delay(120)
             }
             if (ok && stats().rxBytes - rxStart >= 16_384L) {
                 return System.currentTimeMillis() - started
             }
-            if (round == 1) delay(400)
         }
         val rxDelta = stats().rxBytes - rxStart
         if (rxDelta >= 16_384L) {
@@ -1335,7 +1343,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
         const val PROTON_ATTEMPT_TIMEOUT_MS = 12_000L
-        const val PROTON_DATA_TIMEOUT_MS = 10_000L
+        const val PROTON_DATA_TIMEOUT_MS = 5_000L
         const val PROTON_NO_DATA_TTL_MS = 30 * 60_000L
     }
 }
