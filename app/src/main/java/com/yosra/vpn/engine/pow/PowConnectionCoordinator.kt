@@ -2083,7 +2083,7 @@ class PowConnectionCoordinator(
         while (true) {
             AppLogRepository.info(
                 LogSource.POW,
-                "Gateway speed probe: kbps=${result.kbps} bytes=${result.bytes} " +
+                "Gateway speed probe: kbps=${result.kbps} bytes=${result.bytes} elapsedMs=${result.elapsedMs} cap=4s/2MB " +
                     "stalled=${result.stalled} valid=${result.valid} " +
                     "gateway=${gatewayLabel ?: aetherCore.selectedGateway} " +
                     "carrier=${carrierLabel ?: aetherCore.activeCarrier} port=$port " +

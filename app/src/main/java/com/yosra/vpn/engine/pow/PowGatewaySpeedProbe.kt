@@ -54,6 +54,7 @@ internal object PowGatewaySpeedProbe {
         val reason: String = "",
         /** HTTP status when the endpoint answered non-200; 0 = no answer. */
         val httpStatus: Int = 0,
+        val elapsedMs: Long = 0L,
     )
 
     enum class Decision {
@@ -126,7 +127,7 @@ internal object PowGatewaySpeedProbe {
     const val FAST_SWITCH_MARGIN_PERCENT = 25
 
     /** The single measurement endpoint (Heydar: one is enough). */
-    private val ENDPOINT = Endpoint("speed.cloudflare.com", "/__down?bytes=8000000")
+    private val ENDPOINT = Endpoint("speed.cloudflare.com", "/__down?bytes=2000000")
 
     private data class Endpoint(val host: String, val path: String)
 
@@ -335,7 +336,11 @@ internal object PowGatewaySpeedProbe {
                 val nowMs = SystemClock.elapsedRealtime()
                 if (firstByteAtMs < 0L) firstByteAtMs = nowMs
                 bytes += read
-                if (nowMs - firstByteAtMs >= WINDOW_MS) break
+                // Time-boxed sample: max 4s or 2MB, whichever first;
+                // kbps from partial bytes, never wait full download.
+                if (nowMs - firstByteAtMs >= WINDOW_MS ||
+                    bytes >= MAX_SAMPLE_BYTES
+                ) break
             }
         } catch (_: SocketTimeoutException) {
             if (firstByteAtMs < 0L) {
@@ -362,6 +367,7 @@ internal object PowGatewaySpeedProbe {
             bytes = bytes,
             stalled = stalled,
             valid = true,
+            elapsedMs = elapsedMs,
         )
     }
 
@@ -369,9 +375,10 @@ internal object PowGatewaySpeedProbe {
     const val TLS_VERIFY_BUDGET_MS = 12_000L
 
     /** Total cap for one speed measurement (3 tries max). */
-    const val MEASURE_BUDGET_MS = 20_000L
+    const val MEASURE_BUDGET_MS = 10_000L
 
     private const val WINDOW_MS = 4_000L
+    private const val MAX_SAMPLE_BYTES = 2_000_000L
     private const val STALL_TIMEOUT_MS = 1_500
     private const val CONNECT_TIMEOUT_MS = 6_000
     private const val HEADER_TIMEOUT_MS = 6_000

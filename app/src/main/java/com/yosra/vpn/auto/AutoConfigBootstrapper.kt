@@ -568,17 +568,33 @@ class AutoConfigBootstrapper(context: Context) {
                 }
                 val input = it.inputStream
                 if (!statusLine(input).contains(" 200")) return null
+                // Time-boxed sample: max 4s or 2MB, whichever first;
+                // kbps from partial bytes on a slow server.
                 val started = SystemClock.elapsedRealtime()
+                val deadline = started + SPEED_SAMPLE_MS
                 val buf = ByteArray(16 * 1024)
                 var total = 0L
-                while (total < SPEED_BYTES) {
-                    val n = input.read(buf)
+                while (total < SPEED_BYTES &&
+                    SystemClock.elapsedRealtime() < deadline
+                ) {
+                    it.soTimeout = (deadline -
+                        SystemClock.elapsedRealtime())
+                        .coerceIn(200L, SPEED_TIMEOUT_MS.toLong()).toInt()
+                    val n = try {
+                        input.read(buf)
+                    } catch (e: Exception) {
+                        if (total > 0L) break else throw e
+                    }
                     if (n < 0) break
                     total += n
                 }
                 val ms = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1)
-                if (total < SPEED_BYTES / 2) return null
-                return total * 8 / ms
+                val kbps = if (total < 16_384L) null else total * 8 / ms
+                log(
+                    "AUTO speed sample bytes=$total elapsedMs=$ms " +
+                        "kbps=${kbps ?: -1} cap=4s/2MB",
+                )
+                return kbps
             }
         }
     }
@@ -770,8 +786,9 @@ class AutoConfigBootstrapper(context: Context) {
         const val SPEED_INTERVAL_MS = 6L * 60 * 60 * 1000
         const val SPEED_CONFIGS = 3
         const val MAX_SPEED_CANDIDATES = 10
-        const val SPEED_BYTES = 2_097_152L
-        const val SPEED_TIMEOUT_MS = 20_000
+        const val SPEED_BYTES = 2_000_000L
+        const val SPEED_SAMPLE_MS = 4_000L
+        const val SPEED_TIMEOUT_MS = 6_000
         private const val SPEED_HOST = "speed.cloudflare.com"
         /** Set to "debug" to see each batch outbound error in logcat. */
         const val BATCH_LOG_LEVEL = "warning"

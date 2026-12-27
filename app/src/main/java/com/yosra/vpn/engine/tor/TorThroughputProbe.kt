@@ -1,43 +1,32 @@
 package com.yosra.vpn.engine.tor
 
+import com.yosra.vpn.logging.AppLogRepository
+import com.yosra.vpn.logging.LogSource
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 
-/** One small HTTP download through Tor SOCKS; returns KB/s or 0. */
+/** Time-boxed HTTP download sample through Tor SOCKS: max 4s or
+ *  2MB, whichever first; KB/s from partial bytes, never wait for
+ *  the full download on a slow circuit. */
 internal object TorThroughputProbe {
-    const val BYTES = 262_144
+    const val BYTES = 2_000_000
     private const val HOST = "speed.cloudflare.com"
-    private const val TIMEOUT_MS = 20_000
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val SAMPLE_MS = 4_000L
 
-    fun measureKbps(socksPort: Int): Int {
-        Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))).use { socket ->
-            socket.soTimeout = TIMEOUT_MS
-            socket.connect(InetSocketAddress.createUnresolved(HOST, 80), TIMEOUT_MS)
-            socket.getOutputStream().apply {
-                write("GET /__down?bytes=$BYTES HTTP/1.0\r\nHost: $HOST\r\nUser-Agent: Mozilla/5.0\r\n\r\n".toByteArray())
-                flush()
-            }
-            val input = socket.getInputStream()
-            val buffer = ByteArray(16 * 1024)
-            val first = input.read(buffer)
-            if (first <= 0) return 0
-            val started = System.nanoTime()
-            var total = 0L
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                total += n
-            }
-            return kbps(total, System.nanoTime() - started)
-        }
-    }
+    fun measureKbps(socksPort: Int): Int =
+        measureCappedKbps(socksPort, BYTES, SAMPLE_MS)
 
-    /** Bigger, time-capped download test: up to [bytes] or [maxMs] of body. */
-    fun measureCappedKbps(socksPort: Int, bytes: Int = 2_000_000, maxMs: Long = 3_500): Int {
+    fun measureCappedKbps(
+        socksPort: Int, bytes: Int = BYTES, maxMs: Long = SAMPLE_MS,
+    ): Int {
         Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))).use { socket ->
-            socket.soTimeout = TIMEOUT_MS
-            socket.connect(InetSocketAddress.createUnresolved(HOST, 80), TIMEOUT_MS)
+            socket.soTimeout = CONNECT_TIMEOUT_MS
+            socket.connect(
+                InetSocketAddress.createUnresolved(HOST, 80),
+                CONNECT_TIMEOUT_MS,
+            )
             socket.getOutputStream().apply {
                 write("GET /__down?bytes=$bytes HTTP/1.0\r\nHost: $HOST\r\nUser-Agent: Mozilla/5.0\r\n\r\n".toByteArray())
                 flush()
@@ -48,12 +37,25 @@ internal object TorThroughputProbe {
             val started = System.nanoTime()
             val deadline = started + maxMs * 1_000_000L
             var total = 0L
-            while (System.nanoTime() < deadline) {
-                val n = input.read(buffer)
+            while (total < bytes && System.nanoTime() < deadline) {
+                socket.soTimeout = ((deadline - System.nanoTime()) /
+                    1_000_000L).coerceIn(200L, maxMs).toInt()
+                val n = try {
+                    input.read(buffer)
+                } catch (e: Exception) {
+                    if (total > 0L) break else throw e
+                }
                 if (n < 0) break
                 total += n
             }
-            return kbps(total, System.nanoTime() - started)
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            val result = kbps(total, System.nanoTime() - started)
+            AppLogRepository.info(
+                LogSource.TOR,
+                "Tor speed sample bytes=$total elapsedMs=$elapsedMs " +
+                    "kbps=$result cap=${maxMs}ms/${bytes}B",
+            )
+            return result
         }
     }
 
