@@ -112,9 +112,16 @@ object AppRoutingPreferences {
     }
 
     
-    fun applyTo(builder: android.net.VpnService.Builder, context: Context) {
+    fun applyTo(builder: android.net.VpnService.Builder, context: Context, includeOwnApp: Boolean = false) {
         val current = snapshot(context)
-        val plan = planFor(context.packageName, current)
+        val basePlan = planFor(context.packageName, current)
+        // Proton: own app must be inside TUN so normal (unbound) probe
+        // sockets route through tunnel; OpenVPN socket is protect()ed.
+        // Binding to own VPN network while disallowed gave EPERM (run168).
+        val plan = if (!includeOwnApp) basePlan else basePlan.copy(
+            allowed = basePlan.allowed?.let { (it + context.packageName).distinct() },
+            disallowed = basePlan.disallowed?.filter { it != context.packageName },
+        )
         var allowedCount = 0
         var disallowedCount = 0
         plan.allowed?.forEach { packageName ->
