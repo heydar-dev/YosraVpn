@@ -149,10 +149,20 @@ object ProtonOpenVpnCatalog {
             appendLine("cipher AES-256-GCM")
             appendLine("setenv CLIENT_CERT 0")
             appendLine("tun-mtu 1500")
-            appendLine("mssfix 0")
+            // mssfix matches the real 1280 TUN clamp (mssfix 0 derived
+            // from tun-mtu 1500 let oversized TCP segments blackhole).
+            appendLine("mssfix 1240")
             appendLine("persist-key")
             appendLine("persist-tun")
             appendLine("reneg-sec 0")
+            // Keepalive like ics-openvpn/OpenVPN Connect defaults:
+            // detect a dead peer and restart instead of hanging.
+            appendLine("ping 10")
+            appendLine("ping-restart 60")
+            // OS socket-buffer autotuning (0 = default), no fixed cap.
+            appendLine("sndbuf 0")
+            appendLine("rcvbuf 0")
+            if (tcp) appendLine("tcp-nodelay")
             appendLine("remote-cert-tls server")
             appendLine("auth-user-pass")
             appendLine("<ca>")
