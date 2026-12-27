@@ -587,17 +587,17 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                 var ok = false
                 try {
                     val conn = URL(
-                        "https://speed.cloudflare.com/__down?bytes=65536",
+                        "https://speed.cloudflare.com/__down?bytes=32768",
                     ).openConnection() as HttpsURLConnection
                     val t = (deadline - System.currentTimeMillis())
-                        .coerceIn(1_000L, 3_000L).toInt()
+                        .coerceIn(1_000L, 4_000L).toInt()
                     conn.connectTimeout = t
                     conn.readTimeout = t
                     conn.instanceFollowRedirects = false
                     if (conn.responseCode in 200..399) {
                         conn.inputStream.use { input ->
                             val buffer = ByteArray(16 * 1024)
-                            while (bytes < 65_536L) {
+                            while (bytes < 32_768L) {
                                 val read = input.read(buffer)
                                 if (read <= 0) break
                                 bytes += read
@@ -631,8 +631,8 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             // out and they were wrongly rejected as no-data.
             // Only a small rxDelta is a genuine no-data server.
             repeat(5) {
-                if (stats().rxBytes - rxStart >= 32_768L ||
-                    bytes >= 32_768L
+                if (stats().rxBytes - rxStart >= 16_384L ||
+                    bytes >= 16_384L
                 ) {
                     return System.currentTimeMillis() - started
                 }
@@ -644,7 +644,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             if (round == 1) delay(400)
         }
         val rxDelta = stats().rxBytes - rxStart
-        if (rxDelta >= 32_768L) {
+        if (rxDelta >= 16_384L) {
             return System.currentTimeMillis() - started
         }
         if (mechanismFailure) {
@@ -1053,7 +1053,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         const val HANDSHAKE_TIMEOUT_MS = 30_000L
         const val OPENVPN_TIMEOUT_MS = 30_000L
         const val PROTON_ATTEMPT_TIMEOUT_MS = 12_000L
-        const val PROTON_DATA_TIMEOUT_MS = 6_000L
+        const val PROTON_DATA_TIMEOUT_MS = 10_000L
         const val PROTON_NO_DATA_TTL_MS = 30 * 60_000L
     }
 }
