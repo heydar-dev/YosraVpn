@@ -7,8 +7,8 @@ package com.yosra.vpn.engine.pow
  * A missing process must be seen twice before reconnect.
  */
 internal object PowWatchdog {
-    const val INTERVAL_MS = 30_000L
-    const val INTERVAL_SCREEN_OFF_MS = 120_000L
+    const val INTERVAL_MS = 15_000L
+    const val INTERVAL_SCREEN_OFF_MS = 60_000L
 
     /**
      * Battery: screen off + no active streams means idle — the liveness poll can

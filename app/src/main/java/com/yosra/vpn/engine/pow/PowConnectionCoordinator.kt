@@ -199,6 +199,7 @@ class PowConnectionCoordinator(
     private var watchdogRx = -1L
     private var watchdogProcessMisses = 0
     private var watchdogStallStrikes = 0
+    private val healthEvictGateway = AtomicBoolean(false)
     private val psiphonTunnelCount = AtomicInteger(0)
     private val outerGeneration = AtomicInteger(0)
     /**
@@ -642,7 +643,14 @@ class PowConnectionCoordinator(
                 crashRecovers.set(0)
             }
             // Outer must accept SOCKS and actually forward traffic — isRunning alone can be a zombie.
-            val outerAlive = !escalateCleanRestart && !psiphonOnly &&
+            val evictDead = healthEvictGateway.getAndSet(false)
+            if (evictDead) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "EoW health: evicting dead gateway ${aetherCore.selectedGateway}; fresh scan, cached gateway skipped",
+                )
+            }
+            val outerAlive = !evictDead && !escalateCleanRestart && !psiphonOnly &&
                 aetherCore.isRunning() &&
                 aetherCore.isReady() &&
                 outerProxyResponsive()
@@ -651,7 +659,7 @@ class PowConnectionCoordinator(
                 retuneInnerOnly(reason)
             } else {
                 AppLogRepository.info(LogSource.POW, "Outer down or SOCKS dead — full outer then Psiphon rebuild")
-                retuneLocked(reason, freshScan = escalateCleanRestart)
+                retuneLocked(reason, freshScan = escalateCleanRestart || evictDead)
             }
             if (recovered) resetWatchdogBaseline()
             recovered
@@ -864,6 +872,10 @@ class PowConnectionCoordinator(
         crashRecovers.set(0)
         restoreJob = null
         publishConnected()
+        // beginNetworkRestore cancelled the watchdog; restart the
+        // health monitor or the recovered session is unguarded.
+        resetWatchdogBaseline()
+        startWatchdog()
     }
 
     private fun cancelNetworkRestore() {
@@ -2081,22 +2093,17 @@ class PowConnectionCoordinator(
             LogSource.POW,
             "Carrier TLS verification started gateway=$gateway port=$port",
         )
-        val first = PowGatewaySpeedProbe.verifyTls(port)
-        if (first.isEmpty() || stopRequested.get()) return first
-        AppLogRepository.warning(
-            LogSource.POW,
-            "Carrier TLS verification attempt 1/2 failed gateway=$gateway " +
-                "reason=$first; retrying once before rejecting",
-        )
-        val second = PowGatewaySpeedProbe.verifyTls(port)
-        if (second.isNotEmpty()) {
+        // One call tries Cloudflare then Hetzner fallback (6s each);
+        // the old 2x retry wasted ~37s on good gool gateways.
+        val result = PowGatewaySpeedProbe.verifyTls(port)
+        if (result.isNotEmpty() && !stopRequested.get()) {
             AppLogRepository.warning(
                 LogSource.POW,
-                "Carrier TLS verification attempt 2/2 failed gateway=$gateway " +
-                    "reason=$second; gateway rejected",
+                "Carrier TLS verification failed gateway=$gateway " +
+                    "reason=$result; gateway rejected",
             )
         }
-        return second
+        return result
     }
 
     /**
@@ -3773,50 +3780,80 @@ class PowConnectionCoordinator(
     private suspend fun watchLiveness() {
         delay(PowWatchdog.SETTLE_MS)
         if (stopRequested.get() || !innerReady) return
+        AppLogRepository.info(
+            LogSource.POW,
+            "EoW health monitor active: probe every ${PowWatchdog.INTERVAL_MS / 1000}s " +
+                "through SOCKS $socksPort, 2 failed probes with flat rx reconnects",
+        )
         while (!stopRequested.get()) {
             delay(PowWatchdog.intervalMs(isScreenOn(), PowSocksConnectOnly.activeStreamCount()))
             if (stopRequested.get() || retuning.get() || !innerReady) continue
+            if (VpnPauseStore.isPaused() || restoreWaiting.get()) continue
             val stats = tunStats()
-            when (
-                val verdict = PowWatchdog.judge(
-                    processesAlive = processesAlive(),
-                    txBytes = stats.txBytes,
-                    rxBytes = stats.rxBytes,
-                    previousTx = watchdogTx,
-                    previousRx = watchdogRx,
-                    processMisses = watchdogProcessMisses,
-                    stallStrikes = watchdogStallStrikes,
+            val rxDelta = if (watchdogRx < 0L) Long.MAX_VALUE else stats.rxBytes - watchdogRx
+            val txDelta = if (watchdogTx < 0L) 0L else stats.txBytes - watchdogTx
+            if (!processesAlive()) {
+                watchdogProcessMisses++
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "EoW health probe: engine process missing strike=$watchdogProcessMisses/2",
                 )
-            ) {
-                is PowWatchdog.Verdict.Healthy -> {
+                if (watchdogProcessMisses >= 2) {
                     watchdogProcessMisses = 0
-                    watchdogStallStrikes = 0
-                    watchdogTx = stats.txBytes
-                    watchdogRx = stats.rxBytes
+                    healthEvictGateway.set(true)
+                    PowStatusStore.note("Reconnecting: scanning for a gateway", true)
+                    notifyPathLost("engine process exited (health monitor)")
                 }
-                is PowWatchdog.Verdict.Strike -> {
-                    if (verdict.reason == "engine process exited") {
-                        watchdogProcessMisses = verdict.nextStrikes
-                    } else {
-                        watchdogProcessMisses = 0
-                        watchdogStallStrikes = verdict.nextStrikes
-                    }
-                    watchdogTx = stats.txBytes
-                    watchdogRx = stats.rxBytes
+                watchdogTx = stats.txBytes; watchdogRx = stats.rxBytes
+                continue
+            }
+            watchdogProcessMisses = 0
+            // Data flowing: healthy, no probe traffic needed.
+            if (rxDelta >= HEALTH_RX_FLOW_BYTES) {
+                if (watchdogStallStrikes > 0) {
+                    AppLogRepository.info(LogSource.POW, "EoW health recovered: rxDelta=$rxDelta")
+                }
+                watchdogStallStrikes = 0
+                watchdogTx = stats.txBytes; watchdogRx = stats.rxBytes
+                continue
+            }
+            // Flat rx: prove the path with real bytes (gool stall
+            // 30 Dec: connected, worked, then no data and no log).
+            val probeOk = PowGatewaySpeedProbe.probeData(socksPort)
+            if (stopRequested.get() || retuning.get()) continue
+            if (probeOk) {
+                if (watchdogStallStrikes > 0) {
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "EoW health probe ok after strike; rxDelta=$rxDelta txDelta=$txDelta",
+                    )
+                } else {
                     AppLogRepository.debug(
                         LogSource.POW,
-                        "Watchdog strike ${verdict.nextStrikes}: ${verdict.reason}",
+                        "EoW health probe ok rxDelta=$rxDelta txDelta=$txDelta",
                     )
                 }
-                is PowWatchdog.Verdict.Dead -> {
-                    watchdogProcessMisses = 0
+                watchdogStallStrikes = 0
+            } else {
+                watchdogStallStrikes++
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "EoW health probe failed strike=$watchdogStallStrikes/2 " +
+                        "rxDelta=$rxDelta txDelta=$txDelta gateway=${aetherCore.selectedGateway}",
+                )
+                PowStatusStore.note("Reconnecting: scanning for a gateway", true)
+                if (watchdogStallStrikes >= 2) {
                     watchdogStallStrikes = 0
-                    watchdogTx = stats.txBytes
-                    watchdogRx = stats.rxBytes
-                    AppLogRepository.warning(LogSource.POW, "Watchdog: ${verdict.reason}")
-                    notifyPathLost(verdict.reason)
+                    healthEvictGateway.set(true)
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "EoW health stall confirmed (~30s flat rx, probes failed); " +
+                            "evicting gateway=${aetherCore.selectedGateway} and reconnecting same settings",
+                    )
+                    notifyPathLost("EoW health stall: no data through tunnel")
                 }
             }
+            watchdogTx = stats.txBytes; watchdogRx = stats.rxBytes
         }
     }
 
@@ -3945,6 +3982,7 @@ class PowConnectionCoordinator(
         /** Official Aether WARP carrier SOCKS; Psiphon dials through it. */
         internal const val CHAIN_SOCKS_PORT = 1820
         private const val CONNECT_GRACE_MS = 8_000L
+        private const val HEALTH_RX_FLOW_BYTES = 8_192L
         // The H2 setup timeout is 10s; leave room for handing off to SOCKS.
         private const val MASQUE_H2_PEER_STARTUP_MS = 12_000L
         private const val MASQUE_PATH_RECOVERY_MS = 45_000L

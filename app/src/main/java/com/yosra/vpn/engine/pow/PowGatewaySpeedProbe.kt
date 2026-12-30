@@ -161,38 +161,59 @@ internal object PowGatewaySpeedProbe {
      * rejected without measuring speed on it.
      */
     suspend fun verifyTls(port: Int): String = withContext(Dispatchers.IO) {
-        runCatching {
-            // Real data proof, not headers alone (Heydar 25 Dec):
-            // a zero-speed gateway answered TLS/200 headers, Fast
-            // committed it, and Psiphon burned every method on a
-            // dead carrier. Require actual body bytes, no stall.
-            val result = measureOnce(
+        // Primary timeout/403/zero-data all fall back to Hetzner:
+        // 30 Dec gool log, speed.cloudflare.com read-timed-out twice
+        // (37s) rejecting good NL gateways; fallback was speed-only.
+        val primary = runCatching {
+            measureOnce(
                 port, Endpoint(ENDPOINT.host, "/__down?bytes=32768"),
                 download = true, budgetMs = TLS_VERIFY_BUDGET_MS,
             )
-            if (result.valid && result.bytes > 0L && !result.stalled) {
-                ""
-            } else if (result.httpStatus in 400..499) {
-                // 403 on a WARP/gool exit only proves headers. Require
-                // real body bytes from the fallback endpoint; a gateway
-                // passing no data is rejected here, before commit.
-                val fb = measureOnce(
+        }.getOrElse { error ->
+            Result(0, 0L, false, false,
+                "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
+                    (error.message?.let { " $it" } ?: ""))
+        }
+        if (primary.valid && primary.bytes > 0L && !primary.stalled) {
+            ""
+        } else {
+            val fb = runCatching {
+                measureOnce(
                     port, FALLBACK, download = true,
                     budgetMs = TLS_VERIFY_BUDGET_MS, maxBytes = 32_768L,
                 )
-                if (fb.bytes >= 8_192L) {
-                    ""
-                } else {
-                    "zero-data gateway: fallback bytes=${fb.bytes} " +
-                        "stalled=${fb.stalled} ${fb.reason}"
-                }
-            } else {
-                "zero-data gateway: bytes=${result.bytes} " +
-                    "stalled=${result.stalled} ${result.reason}"
+            }.getOrElse { error ->
+                Result(0, 0L, false, false,
+                    "${FALLBACK.host}: ${error.javaClass.simpleName}")
             }
-        }.getOrElse { error ->
-            "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
-                (error.message?.let { " $it" } ?: "")
+            if (fb.bytes >= 8_192L && !fb.stalled) {
+                ""
+            } else {
+                "zero-data gateway: primary=${primary.reason} " +
+                    "fallback bytes=${fb.bytes} stalled=${fb.stalled} ${fb.reason}"
+            }
+        }
+    }
+
+    /**
+     * Mid-session health probe: real body bytes through the session
+     * SOCKS, Hetzner first (Cloudflare 403s/times out on WARP exits),
+     * Cloudflare second. Hostname goes to SOCKS (remote DNS), so no
+     * local resolver dependence. True only on >=8KB real data.
+     */
+    suspend fun probeData(port: Int): Boolean = withContext(Dispatchers.IO) {
+        val fb = runCatching {
+            measureOnce(port, FALLBACK, download = true,
+                budgetMs = HEALTH_PROBE_BUDGET_MS, maxBytes = 32_768L)
+        }.getOrNull()
+        if (fb != null && fb.bytes >= 8_192L && !fb.stalled) {
+            true
+        } else {
+            val primary = runCatching {
+                measureOnce(port, Endpoint(ENDPOINT.host, "/__down?bytes=32768"),
+                    download = true, budgetMs = HEALTH_PROBE_BUDGET_MS)
+            }.getOrNull()
+            primary != null && primary.valid && primary.bytes > 0L && !primary.stalled
         }
     }
 
@@ -417,7 +438,8 @@ internal object PowGatewaySpeedProbe {
     }
 
     /** Total cap for one TLS verification attempt (2 attempts max). */
-    const val TLS_VERIFY_BUDGET_MS = 12_000L
+    const val TLS_VERIFY_BUDGET_MS = 6_000L
+    const val HEALTH_PROBE_BUDGET_MS = 6_000L
 
     /** Total cap for one speed measurement (3 tries max). */
     const val MEASURE_BUDGET_MS = 10_000L
