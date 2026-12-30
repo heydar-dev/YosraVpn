@@ -130,7 +130,7 @@ class PowConnectionCoordinator(
     /** Temporary handshake-helper Psiphon; separate from exit and tunnel 2. */
     private val handshakeHelper by lazy { PowHandshakeHelper(service) }
     private val sidecar by lazy {
-        PowPsiphonSidecar(service) { sent, received ->
+        PowPsiphonSidecar(service, { sent, received ->
             if (sent > 0) {
                 txBytes.addAndGet(sent)
                 txPackets.incrementAndGet()
@@ -139,7 +139,7 @@ class PowConnectionCoordinator(
                 rxBytes.addAndGet(received)
                 rxPackets.incrementAndGet()
             }
-        }
+        })
     }
 
     @Volatile private var tunFd: ParcelFileDescriptor? = null

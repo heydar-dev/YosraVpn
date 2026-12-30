@@ -1324,7 +1324,7 @@ class OfficialAetherCore(
          * (about 4.4s in the run-107 log), so a longer wait only
          * stalls on a gateway that is not carrying data.
          */
-        const val weakProfile.dataProofMs = 8_000L
+        const val DATA_PROOF_TIMEOUT_MS = 8_000L
 
         /**
          * Fair window for ONE cached gateway's verification before

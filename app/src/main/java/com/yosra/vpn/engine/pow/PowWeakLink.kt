@@ -17,7 +17,7 @@ import android.os.Build
  * low signal, is weak; WiFi/ethernet keep every current value
  * exactly. Manual on/off in settings overrides detection.
  */
-internal object PowWeakLink {
+object PowWeakLink {
     data class Profile(
         val weak: Boolean,
         val reason: String,
