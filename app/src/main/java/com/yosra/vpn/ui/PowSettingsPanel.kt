@@ -747,6 +747,41 @@ private fun PowAdvancedCard(
                     accent = accent,
                     onSelect = { store.save(settings.copy(masqueOpenerMode = it)) },
                 )
+                PowRowDivider()
+                PowPickerRow(
+                    icon = Icons.Outlined.NetworkCheck,
+                    label = homeText("Weak network mode", "حالت شبکهٔ ضعیف"),
+                    enabled = !psiphonOnly,
+                    sheetTitle = homeText("Weak network mode", "حالت شبکهٔ ضعیف"),
+                    subtitle = homeText(
+                        "Gentle on mobile data: fewer standby tunnels, no background scan storm, longer timeouts",
+                        "روی نت سیم‌کارت ملایم‌تر: تونل آماده کمتر، بدون اسکن پس‌زمینهٔ سنگین، مهلت‌های طولانی‌تر",
+                    ),
+                    choices = listOf(
+                        PowMenuChoice(
+                            PowEngineSettings.WEAK_LINK_AUTO,
+                            homeText("Auto (default)", "خودکار (پیش‌فرض)"),
+                            homeText(
+                                "On for mobile data or a weak link; WiFi keeps full speed behaviour.",
+                                "روی نت سیم‌کارت یا لینک ضعیف روشن می‌شود؛ وای‌فای همان رفتار سریع قبلی را دارد.",
+                            ),
+                            icon = Icons.Outlined.NetworkCheck,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.WEAK_LINK_ON,
+                            homeText("Always on", "همیشه روشن"),
+                            icon = Icons.Outlined.Bolt,
+                        ),
+                        PowMenuChoice(
+                            PowEngineSettings.WEAK_LINK_OFF,
+                            homeText("Off", "خاموش"),
+                            icon = Icons.Outlined.Block,
+                        ),
+                    ),
+                    selectedId = settings.weakLinkMode,
+                    accent = accent,
+                    onSelect = { store.save(settings.copy(weakLinkMode = it)) },
+                )
                 // Handshake exit moves a QUIC connection: MASQUE
                 // HTTP/3 + WARP-only only. Shown disabled with the
                 // reason on gool/Auto/HTTP/2/Psiphon exit instead of

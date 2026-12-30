@@ -160,14 +160,15 @@ internal object PowGatewaySpeedProbe {
      * the failure reason for the raw log; a failed gateway is
      * rejected without measuring speed on it.
      */
-    suspend fun verifyTls(port: Int): String = withContext(Dispatchers.IO) {
+    suspend fun verifyTls(port: Int, weak: Boolean = false): String = withContext(Dispatchers.IO) {
+        val profile = PowWeakLink.profile(weak)
         // Primary timeout/403/zero-data all fall back to Hetzner:
         // 30 Dec gool log, speed.cloudflare.com read-timed-out twice
         // (37s) rejecting good NL gateways; fallback was speed-only.
         val primary = runCatching {
             measureOnce(
                 port, Endpoint(ENDPOINT.host, "/__down?bytes=32768"),
-                download = true, budgetMs = TLS_VERIFY_BUDGET_MS,
+                download = true, budgetMs = profile.tlsBudgetMs, stallTimeoutMs = if (weak) 4_000 else STALL_TIMEOUT_MS,
             )
         }.getOrElse { error ->
             Result(0, 0L, false, false,
@@ -180,13 +181,13 @@ internal object PowGatewaySpeedProbe {
             val fb = runCatching {
                 measureOnce(
                     port, FALLBACK, download = true,
-                    budgetMs = TLS_VERIFY_BUDGET_MS, maxBytes = 32_768L,
+                    budgetMs = profile.tlsBudgetMs, maxBytes = 32_768L, stallTimeoutMs = if (weak) 4_000 else STALL_TIMEOUT_MS,
                 )
             }.getOrElse { error ->
                 Result(0, 0L, false, false,
                     "${FALLBACK.host}: ${error.javaClass.simpleName}")
             }
-            if (fb.bytes >= 8_192L && !fb.stalled) {
+            if (fb.bytes >= profile.probeMinBytes && !fb.stalled) {
                 ""
             } else {
                 "zero-data gateway: primary=${primary.reason} " +
@@ -201,28 +202,30 @@ internal object PowGatewaySpeedProbe {
      * Cloudflare second. Hostname goes to SOCKS (remote DNS), so no
      * local resolver dependence. True only on >=8KB real data.
      */
-    suspend fun probeData(port: Int): Boolean = withContext(Dispatchers.IO) {
+    suspend fun probeData(port: Int, weak: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val profile = PowWeakLink.profile(weak)
         val fb = runCatching {
             measureOnce(port, FALLBACK, download = true,
-                budgetMs = HEALTH_PROBE_BUDGET_MS, maxBytes = 32_768L)
+                budgetMs = profile.probeBudgetMs, maxBytes = 32_768L, stallTimeoutMs = if (weak) 4_000 else STALL_TIMEOUT_MS)
         }.getOrNull()
-        if (fb != null && fb.bytes >= 8_192L && !fb.stalled) {
+        if (fb != null && fb.bytes >= profile.probeMinBytes && !fb.stalled) {
             true
         } else {
             val primary = runCatching {
                 measureOnce(port, Endpoint(ENDPOINT.host, "/__down?bytes=32768"),
-                    download = true, budgetMs = HEALTH_PROBE_BUDGET_MS)
+                    download = true, budgetMs = profile.probeBudgetMs, stallTimeoutMs = if (weak) 4_000 else STALL_TIMEOUT_MS)
             }.getOrNull()
             primary != null && primary.valid && primary.bytes > 0L && !primary.stalled
         }
     }
 
-    suspend fun measure(port: Int): Result = withContext(Dispatchers.IO) {
+    suspend fun measure(port: Int, weak: Boolean = false): Result = withContext(Dispatchers.IO) {
+        val maxBytes = PowWeakLink.profile(weak).speedSampleBytes
         runCatching {
-            val primary = measureOnce(port, ENDPOINT, budgetMs = MEASURE_BUDGET_MS)
+            val primary = measureOnce(port, ENDPOINT, budgetMs = MEASURE_BUDGET_MS, maxBytes = maxBytes)
             if (primary.httpStatus == 403 || primary.httpStatus == 429) {
                 val fb = runCatching {
-                    measureOnce(port, FALLBACK, budgetMs = MEASURE_BUDGET_MS)
+                    measureOnce(port, FALLBACK, budgetMs = MEASURE_BUDGET_MS, maxBytes = maxBytes)
                 }.getOrElse { error ->
                     Result(
                         kbps = 0, bytes = 0L, stalled = false, valid = false,
@@ -256,6 +259,7 @@ internal object PowGatewaySpeedProbe {
         download: Boolean = true,
         budgetMs: Long = MEASURE_BUDGET_MS,
         maxBytes: Long = MAX_SAMPLE_BYTES,
+        stallTimeoutMs: Int = STALL_TIMEOUT_MS,
     ): Result {
         // One total deadline for the whole probe: per-read socket
         // timeouts alone let a trickling peer stretch every phase
@@ -304,7 +308,7 @@ internal object PowGatewaySpeedProbe {
                 return Result(kbps = 0, bytes = 0L, stalled = false, valid = true, reason = endpoint.host)
             }
             // From here a stall is the gateway's fault, not the endpoint's.
-            tls.soTimeout = minOf(STALL_TIMEOUT_MS, remainingMs())
+            tls.soTimeout = minOf(stallTimeoutMs, remainingMs())
             return readWindow(input, maxBytes).copy(reason = endpoint.host)
         } finally {
             runCatching { plain.close() }

@@ -114,6 +114,8 @@ data class PowEngineSettings(
      * HTTP/3 only; inactive with a Psiphon exit or the gool carrier.
      */
     val handshakeExitMode: String = HANDSHAKE_OFF,
+    /** Weak-link adaptation: auto (cellular/low bandwidth), on, or off. Default auto. */
+    val weakLinkMode: String = WEAK_LINK_AUTO,
 ) {
     /** True only when gool will actually run: the gool carrier is chosen. */
     val goolActive: Boolean
@@ -297,6 +299,8 @@ data class PowEngineSettings(
             // exists on HTTP/3 (hidden on auto / HTTP/2 / gool).
             handshakeExitMode = handshakeExitMode.trim().lowercase()
                 .let { if (it in HANDSHAKE_MODES) it else HANDSHAKE_OFF },
+            weakLinkMode = weakLinkMode.trim().lowercase()
+                .let { if (it in WEAK_LINK_MODES) it else WEAK_LINK_AUTO },
             masqueCarrierMode = CARRIER_AUTO,
         )
     }
@@ -350,6 +354,10 @@ data class PowEngineSettings(
          * Cloudflare node this line reaches, and from Iran DE does. */
         val HANDSHAKE_COUNTRIES = listOf("de", "nl", "fr", "gb", "us", "ca", "se")
         val HANDSHAKE_MODES = listOf(HANDSHAKE_OFF) + HANDSHAKE_COUNTRIES
+        const val WEAK_LINK_AUTO = "auto"
+        const val WEAK_LINK_ON = "on"
+        const val WEAK_LINK_OFF = "off"
+        val WEAK_LINK_MODES = listOf(WEAK_LINK_AUTO, WEAK_LINK_ON, WEAK_LINK_OFF)
         const val GATEWAY_SPEED_MIN_KBPS = 300
         const val GATEWAY_SPEED_MAX_KBPS = 10_000
         const val CARRIER_AUTO = "auto"

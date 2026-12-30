@@ -133,6 +133,7 @@ class OfficialAetherCore(
     // log: ~66s of it in turbo, ~28s in balanced).
     @Volatile private var noIpv6RouteSeen: Boolean = false
     @Volatile private var activeIpFamily: String = ""
+    @Volatile private var weakProfile: PowWeakLink.Profile = PowWeakLink.profile(false)
 
     /** "h3" / "h2" while a MASQUE attempt is live, "" otherwise. */
     @Volatile var activeCarrier: String = ""
@@ -359,6 +360,16 @@ class OfficialAetherCore(
         withContext<Ready>(Dispatchers.IO) {
             val startedAtMs = SystemClock.elapsedRealtime()
             val validated = settings.validated()
+            weakProfile = PowWeakLink.detect(appContext, validated)
+            if (weakProfile.weak) {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Weak-link mode active (${weakProfile.reason}): pool target " +
+                        "${weakProfile.poolTarget}, cached budget " +
+                        "${weakProfile.cachedBudgetMs / 1000}s/${weakProfile.cachedTotalMs / 1000}s, " +
+                        "data proof ${weakProfile.dataProofMs / 1000}s, thorough scan runs balanced",
+                )
+            }
             availabilityError()?.let { reason ->
                 val kind = if (Build.VERSION.SDK_INT < MIN_SDK) {
                     FailureKind.UNSUPPORTED_ANDROID
@@ -467,7 +478,7 @@ class OfficialAetherCore(
                         // no tunnel yet, the coordinator pins pool
                         // members from here. Stop the core cleanly
                         // before returning the pool.
-                        val pool = capBalancedPool(scanPoolSnapshot())
+                        val pool = capBalancedPool(scanPoolSnapshot(), weakProfile)
                         val wasCached = cachedWasTried || cachedTryingAttempt
                         stopProcessLocked()
                         AppLogRepository.info(
@@ -686,6 +697,7 @@ class OfficialAetherCore(
             handshakeViaUrl = handshakeViaUrl,
             socksPort = socksPort,
             balancedPoolScan = balancedPoolScan,
+            weak = weakProfile.weak,
         )
         AppLogRepository.info(
             LogSource.POW,
@@ -938,8 +950,8 @@ class OfficialAetherCore(
                 !scanStartedAttempt && selectedGateway == null &&
                 !greetingAnswered && cachedTryingStartedAtMs > 0L &&
                 nowMs > minOf(
-                    cachedTryingStartedAtMs + CACHED_GATEWAY_TOTAL_BUDGET_MS,
-                    cachedCurrentStartedAtMs + CACHED_GATEWAY_BUDGET_MS,
+                    cachedTryingStartedAtMs + weakProfile.cachedTotalMs,
+                    cachedCurrentStartedAtMs + weakProfile.cachedBudgetMs,
                 )
             ) {
                 // The core checks its cached ring one by one (5s
@@ -956,12 +968,12 @@ class OfficialAetherCore(
                 throw Failure(
                     FailureKind.CACHED_TIMEOUT,
                     "$attemptLabel cached gateways did not answer in " +
-                        "${CACHED_GATEWAY_TOTAL_BUDGET_MS / 1000}s",
+                        "${weakProfile.cachedTotalMs / 1000}s",
                 )
             }
             if (attemptLabel.contains("HTTP/2") && scanStartedAttempt &&
                 !greetingAnswered && scanStartedAtMs > 0L &&
-                nowMs - scanStartedAtMs > 90_000L
+                nowMs - scanStartedAtMs > if (weakProfile.weak) 150_000L else 90_000L
             ) {
                 throw Failure(
                     FailureKind.NO_DATA,
@@ -969,7 +981,7 @@ class OfficialAetherCore(
                 )
             }
             if (greetingAnswered && exitLocation == null &&
-                nowMs - greetingSinceMs > DATA_PROOF_TIMEOUT_MS
+                nowMs - greetingSinceMs > weakProfile.dataProofMs
             ) {
                 // Checked outside the greeting probe too: SOCKS may
                 // answer once and then go silent, and the 8s cap
@@ -980,11 +992,11 @@ class OfficialAetherCore(
                 throw Failure(
                     FailureKind.NO_DATA,
                     "$attemptLabel answered SOCKS but carried no data " +
-                        "in ${DATA_PROOF_TIMEOUT_MS / 1000}s",
+                        "in ${weakProfile.dataProofMs / 1000}s",
                 )
             }
             if (!greetingAnswered && exitSeenSinceMs > 0L &&
-                nowMs - exitSeenSinceMs > DATA_PROOF_TIMEOUT_MS
+                nowMs - exitSeenSinceMs > weakProfile.dataProofMs
             ) {
                 // Exit report arrived (data proof) but the SOCKS
                 // listener never answered its greeting: fail this
@@ -992,7 +1004,7 @@ class OfficialAetherCore(
                 throw Failure(
                     FailureKind.NO_DATA,
                     "$attemptLabel reported its WARP exit but SOCKS " +
-                        "did not answer in ${DATA_PROOF_TIMEOUT_MS / 1000}s",
+                        "did not answer in ${weakProfile.dataProofMs / 1000}s",
                 )
             }
             if (activeIpFamily == "v6" && noUsableScanCount >= 2 &&
@@ -1021,7 +1033,7 @@ class OfficialAetherCore(
                 } else {
                     0L
                 }
-                balancedPoolStopReason(poolSize, scanElapsedMs, idleMs)
+                balancedPoolStopReason(poolSize, scanElapsedMs, idleMs, weakProfile)
                     ?.let { return it }
                 if (poolSize == 0 && scanElapsedMs >= BALANCED_POOL_EMPTY_MS) {
                     // Empty pool: do not ride the thorough core
@@ -1046,13 +1058,13 @@ class OfficialAetherCore(
                         LogSource.POW,
                         "Official Aether core $attemptLabel SOCKS answering; " +
                             "waiting for data proof (exit report or probe, " +
-                            "max ${DATA_PROOF_TIMEOUT_MS / 1000}s)",
+                            "max ${weakProfile.dataProofMs / 1000}s)",
                     )
                 }
                 greetingAnswered = true
                 if (exitLocation == null &&
                     SystemClock.elapsedRealtime() - greetingSinceMs >
-                    DATA_PROOF_TIMEOUT_MS
+                    weakProfile.dataProofMs
                 ) {
                     // SOCKS answers but no data proof arrived: fail
                     // this gateway clearly instead of silently
@@ -1062,7 +1074,7 @@ class OfficialAetherCore(
                     throw Failure(
                         FailureKind.NO_DATA,
                         "$attemptLabel answered SOCKS but carried no data " +
-                            "in ${DATA_PROOF_TIMEOUT_MS / 1000}s",
+                            "in ${weakProfile.dataProofMs / 1000}s",
                     )
                 }
                 // The core reporting an exit location already proved
@@ -1251,15 +1263,16 @@ class OfficialAetherCore(
             poolSize: Int,
             scanElapsedMs: Long,
             idleMs: Long,
+            profile: PowWeakLink.Profile = PowWeakLink.profile(false),
         ): String? = when {
-            poolSize >= BALANCED_POOL_TARGET ->
-                "$BALANCED_POOL_TARGET accepted"
-            poolSize >= BALANCED_POOL_IDLE_MIN &&
-                idleMs >= BALANCED_POOL_IDLE_MS ->
-                "no new gateway for ${BALANCED_POOL_IDLE_MS / 1000}s, " +
+            poolSize >= profile.poolTarget ->
+                "${profile.poolTarget} accepted"
+            poolSize >= profile.poolIdleMin &&
+                idleMs >= profile.poolIdleMs ->
+                "no new gateway for ${profile.poolIdleMs / 1000}s, " +
                     "$poolSize accepted"
-            poolSize > 0 && scanElapsedMs >= BALANCED_POOL_SCAN_MS ->
-                "${BALANCED_POOL_SCAN_MS / 1000}s scan window, " +
+            poolSize > 0 && scanElapsedMs >= profile.poolScanMs ->
+                "${profile.poolScanMs / 1000}s scan window, " +
                     "$poolSize accepted"
             else -> null
         }
@@ -1271,7 +1284,8 @@ class OfficialAetherCore(
          */
         fun capBalancedPool(
             pool: List<ScanCandidate>,
-        ): List<ScanCandidate> = pool.take(BALANCED_POOL_TARGET)
+            profile: PowWeakLink.Profile = PowWeakLink.profile(false),
+        ): List<ScanCandidate> = pool.take(profile.poolTarget)
 
         /** Address family of a gateway ip:port ("v6" contains colons in host). */
         fun gatewayFamily(gateway: String): String {
@@ -1310,7 +1324,7 @@ class OfficialAetherCore(
          * (about 4.4s in the run-107 log), so a longer wait only
          * stalls on a gateway that is not carrying data.
          */
-        const val DATA_PROOF_TIMEOUT_MS = 8_000L
+        const val weakProfile.dataProofMs = 8_000L
 
         /**
          * Fair window for ONE cached gateway's verification before
@@ -1432,7 +1446,16 @@ class OfficialAetherCore(
         fun effectiveScanMode(
             settings: PowEngineSettings,
             balancedPoolScan: Boolean = false,
+            weak: Boolean = false,
         ): String {
+            // Weak link: thorough (20 concurrent, all candidates)
+            // saturates mobile data; core balanced is gentler and
+            // the app pool stop still bounds it. Turbo stays: first
+            // healthy gateway wins and scanning stops.
+            if (weak && (balancedPoolScan ||
+                    PowCoreConfig.normalizeScanMode(settings.validated().scanMode) ==
+                    PowCoreConfig.SCAN_THOROUGH)
+            ) return PowCoreConfig.SCAN_BALANCED
             if (balancedPoolScan) return PowCoreConfig.SCAN_THOROUGH
             return PowCoreConfig.normalizeScanMode(settings.validated().scanMode)
         }
@@ -1535,6 +1558,7 @@ class OfficialAetherCore(
             handshakeViaUrl: String? = null,
             socksPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT,
             balancedPoolScan: Boolean = false,
+            weak: Boolean = false,
         ): List<String> {
             val validated = settings.validated()
             return buildList {
@@ -1546,7 +1570,7 @@ class OfficialAetherCore(
                 add("--protocol")
                 add(protocol.flagValue)
                 add("--scan")
-                add(effectiveScanMode(validated, balancedPoolScan))
+                add(effectiveScanMode(validated, balancedPoolScan, weak))
                 add("--ip")
                 add(ipFlag(validated, protocol))
                 if (protocol == Protocol.MASQUE) {

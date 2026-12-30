@@ -210,6 +210,7 @@ class PowConnectionCoordinator(
     private val standbys = mutableListOf<Standby>()
     @Volatile private var standbyJob: Job? = null
     private var standbyProbeIndex = 0
+    @Volatile private var lastStandbyProbeAtMs = 0L
     private val psiphonTunnelCount = AtomicInteger(0)
     private val outerGeneration = AtomicInteger(0)
     /**
@@ -388,6 +389,18 @@ class PowConnectionCoordinator(
                 }
                 PowStatusStore.note("Carrier type $carrierLabel")
                 AppLogRepository.info(LogSource.POW, "Carrier type=$carrierLabel")
+                weakProfile().takeIf { it.weak }?.let { profile ->
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Weak-link mode active (${profile.reason}): standby " +
+                            "${profile.standbyTarget} deferred " +
+                            "${profile.standbyStartDelayMs / 1000}s, Fast background " +
+                            "search off, health ${profile.healthStrikes} strikes, " +
+                            "speed sample ${profile.speedSampleBytes / 1000}KB, " +
+                            "effective minimum ${effectiveMinKbps()}kbps",
+                    )
+                    PowStatusStore.note("Weak network: gentle mode on")
+                }
                 // The opener choice is a user setting, so it shows in the
                 // steps like the carrier; the raw log keeps the exact flag.
                 val openerMode = currentSettings.masqueOpenerMode
@@ -441,7 +454,7 @@ class PowConnectionCoordinator(
                 if (!proxyMode) {
                     PowTun2Socks.selectPrivateAddress()
                     sessionMtu = PowTunRelayConfig.mtuForChain(
-                        currentSettings.tunMtu,
+                        minOf(currentSettings.tunMtu, weakProfile().mtuCap),
                         underlyingLinkMtu(),
                         PowTunRelayConfig.MAX_CUSTOM_MTU,
                     )
@@ -536,7 +549,7 @@ class PowConnectionCoordinator(
                             tunAddress,
                             tunBackend,
                             udp = false,
-                            tcpBufferKb = currentSettings.tunTcpBufferKb,
+                            tcpBufferKb = minOf(currentSettings.tunTcpBufferKb, weakProfile().tcpBufferCapKb),
                         )
                     ) {
                         PowSocksConnectOnly.stop()
@@ -1775,7 +1788,7 @@ class PowConnectionCoordinator(
             }
             val decision = PowGatewaySpeedProbe.decide(
                 result = result,
-                minKbps = currentSettings.gatewaySpeedMinKbps,
+                minKbps = effectiveMinKbps(),
                 attemptsUsed = if (poolHasNext()) {
                     minOf(attemptsUsed, maxAttempts - 1)
                 } else {
@@ -1879,7 +1892,7 @@ class PowConnectionCoordinator(
                             "poolBuilt=$poolBuilt poolLeft=${pool.size} " +
                             "lastKbps=${result.kbps} valid=${result.valid} " +
                             "stalled=${result.stalled} " +
-                            "minKbps=${currentSettings.gatewaySpeedMinKbps}; " +
+                            "minKbps=${effectiveMinKbps()}; " +
                             "no rescan, Psiphon/final exit not started",
                     )
                     stopOuterLeg()
@@ -2108,7 +2121,7 @@ class PowConnectionCoordinator(
         )
         // One call tries Cloudflare then Hetzner fallback (6s each);
         // the old 2x retry wasted ~37s on good gool gateways.
-        val result = PowGatewaySpeedProbe.verifyTls(port)
+        val result = PowGatewaySpeedProbe.verifyTls(port, weakProfile().weak)
         if (result.isNotEmpty() && !stopRequested.get()) {
             AppLogRepository.warning(
                 LogSource.POW,
@@ -2141,7 +2154,7 @@ class PowConnectionCoordinator(
             "Gateway speed measurement started " +
                 "gateway=${gatewayLabel ?: aetherCore.selectedGateway} port=$port",
         )
-        var result = PowGatewaySpeedProbe.measure(port)
+        var result = PowGatewaySpeedProbe.measure(port, weakProfile().weak)
         var tries = 1
         while (true) {
             AppLogRepository.info(
@@ -2150,7 +2163,7 @@ class PowConnectionCoordinator(
                     "stalled=${result.stalled} valid=${result.valid} " +
                     "gateway=${gatewayLabel ?: aetherCore.selectedGateway} " +
                     "carrier=${carrierLabel ?: aetherCore.activeCarrier} port=$port " +
-                    "minKbps=${currentSettings.gatewaySpeedMinKbps} " +
+                    "minKbps=${effectiveMinKbps()} " +
                     "mode=${currentSettings.gatewaySpeedRankingMode} " +
                     "try=$tries/$GATEWAY_SPEED_MEASURE_TRIES speedUnknown=${result.speedUnknown} reason=${result.reason}",
             )
@@ -2163,7 +2176,7 @@ class PowConnectionCoordinator(
             if (!silent) {
                 PowStatusStore.note("Gateway speed check failed; retrying", true)
             }
-            result = PowGatewaySpeedProbe.measure(port)
+            result = PowGatewaySpeedProbe.measure(port, weakProfile().weak)
         }
     }
 
@@ -2200,6 +2213,7 @@ class PowConnectionCoordinator(
             currentSettings.handshakeActive -> "handshake helper active"
             xrayExitActive -> "Xray exit active"
             !outerCommitted || !aetherCore.isReady() -> "outer leg not ready"
+            weakProfile().weak -> "weak link (background scan would saturate mobile data)"
             else -> null
         }
         if (skipReason != null) {
@@ -2239,7 +2253,7 @@ class PowConnectionCoordinator(
     private suspend fun runFastBackgroundRanking(session: Int) {
         delay(FAST_RANK_START_DELAY_MS)
         if (!fastRankSessionLive(session) || retuning.get()) return
-        val minKbps = currentSettings.gatewaySpeedMinKbps
+        val minKbps = effectiveMinKbps()
         val currentGateway = aetherCore.selectedGateway
         val currentCarrier = aetherCore.activeCarrier
         val current = measureGatewaySpeedGated(
@@ -3803,22 +3817,41 @@ class PowConnectionCoordinator(
 
     private fun standbyReadyCount(): Int = synchronized(standbys) { standbys.count { it.ready } }
 
+    private fun weakProfile(): PowWeakLink.Profile =
+        PowWeakLink.detect(appContext, currentSettings)
+
+    private fun effectiveMinKbps(): Int =
+        minOf(currentSettings.gatewaySpeedMinKbps, weakProfile().effectiveMinKbpsCap)
+
     private fun startStandbyPool() {
         if (!standbyEligible()) return
         if (standbyJob?.isActive == true) return
         val session = sessionGeneration.get()
+        val profile = weakProfile()
+        val target = profile.standbyTarget
         standbyJob = sessionScope.launch {
+            if (profile.standbyStartDelayMs > 0L) {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Standby pool: weak link, deferring $target tunnels " +
+                        "${profile.standbyStartDelayMs / 1000}s so the live link settles",
+                )
+                delay(profile.standbyStartDelayMs)
+                if (stopRequested.get() || session != sessionGeneration.get() ||
+                    !standbyEligible()
+                ) return@launch
+            }
             AppLogRepository.info(
                 LogSource.POW,
-                "Standby pool: preparing up to $STANDBY_TARGET tunnels in background (staggered)",
+                "Standby pool: preparing up to $target tunnels in background (staggered)",
             )
             PowStatusStore.note("Preparing standby tunnels in background")
             var poolGateways: List<String> = emptyList()
-            for (slot in 0 until STANDBY_TARGET) {
+            for (slot in 0 until target) {
                 if (stopRequested.get() || session != sessionGeneration.get() ||
                     retuning.get() || !standbyEligible()
                 ) return@launch
-                if (slot > 0) delay(STANDBY_STAGGER_MS)
+                if (slot > 0) delay(profile.standbyStaggerMs)
                 val standby = synchronized(standbys) {
                     standbys.firstOrNull { it.slot == slot } ?: Standby(
                         slot, STANDBY_BASE_PORT + slot,
@@ -3840,7 +3873,7 @@ class PowConnectionCoordinator(
                 }
                 if (standby.ready && standby.core.isRunning()) continue
                 val pin = poolGateways.getOrNull(slot)
-                val ready = prepareStandby(standby, pin, balancedScan = slot == 0)
+                val ready = prepareStandby(standby, pin, balancedScan = slot == 0 && !profile.weak)
                 if (slot == 0 && ready != null) {
                     val liveIp = gatewayIp(aetherCore.selectedGateway.orEmpty())
                     poolGateways = ready.scanCandidates.map { it.gateway }
@@ -3854,10 +3887,10 @@ class PowConnectionCoordinator(
                 }
                 AppLogRepository.info(
                     LogSource.POW,
-                    "Standby pool ready=${standbyReadyCount()}/$STANDBY_TARGET",
+                    "Standby pool ready=${standbyReadyCount()}/${weakProfile().standbyTarget}",
                 )
                 PowStatusStore.note(
-                    "Standby tunnels ready ${standbyReadyCount()}/$STANDBY_TARGET",
+                    "Standby tunnels ready ${standbyReadyCount()}/${weakProfile().standbyTarget}",
                 )
             }
         }
@@ -3875,7 +3908,11 @@ class PowConnectionCoordinator(
         return try {
             standby.core.discardSharedIdentityFrom(OfficialAetherCore.WORK_DIR_NAME)
             val ready = standby.core.start(
-                currentSettings,
+                if (weakProfile().weak) {
+                    currentSettings.copy(scanMode = PowCoreConfig.SCAN_TURBO)
+                } else {
+                    currentSettings
+                },
                 OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
                 quickReconnect = false,
                 peerGateway = pinGateway,
@@ -3906,7 +3943,7 @@ class PowConnectionCoordinator(
                 runCatching { standby.core.stop() }
                 return null
             }
-            if (!PowGatewaySpeedProbe.probeData(standby.port)) {
+            if (!PowGatewaySpeedProbe.probeData(standby.port, weakProfile().weak)) {
                 AppLogRepository.warning(
                     LogSource.POW,
                     "Standby ${standby.slot + 1} gateway=$gateway passed no data; discarded",
@@ -3938,7 +3975,7 @@ class PowConnectionCoordinator(
         val ready = synchronized(standbys) { standbys.filter { it.ready } }
         if (ready.isEmpty()) return
         val standby = ready[standbyProbeIndex++ % ready.size]
-        if (!standby.core.isRunning() || !PowGatewaySpeedProbe.probeData(standby.port)) {
+        if (!standby.core.isRunning() || !PowGatewaySpeedProbe.probeData(standby.port, weakProfile().weak)) {
             AppLogRepository.warning(
                 LogSource.POW,
                 "Standby ${standby.slot + 1} health probe failed gateway=${standby.gateway}; replenishing",
@@ -3949,7 +3986,7 @@ class PowConnectionCoordinator(
         } else {
             AppLogRepository.debug(
                 LogSource.POW,
-                "Standby ${standby.slot + 1} health probe ok ready=${standbyReadyCount()}/$STANDBY_TARGET",
+                "Standby ${standby.slot + 1} health probe ok ready=${standbyReadyCount()}/${weakProfile().standbyTarget}",
             )
         }
     }
@@ -3961,7 +3998,7 @@ class PowConnectionCoordinator(
         if (candidates.isEmpty()) {
             AppLogRepository.warning(
                 LogSource.POW,
-                "Standby switch: none ready (0/$STANDBY_TARGET); falling back to reconnect",
+                "Standby switch: none ready (0/${weakProfile().standbyTarget}); falling back to reconnect",
             )
             return false
         }
@@ -3971,14 +4008,14 @@ class PowConnectionCoordinator(
             PowStatusStore.note("Switching to a prepared standby tunnel", true)
             PowSocksConnectOnly.setUpstreamPort(standby.port)
             PowSocksConnectOnly.dropRelays()
-            val ok = PowGatewaySpeedProbe.probeData(socksPort)
+            val ok = PowGatewaySpeedProbe.probeData(socksPort, weakProfile().weak)
             val switchMs = SystemClock.elapsedRealtime() - startedAt
             if (ok && !stopRequested.get()) {
                 standby.ready = false
                 AppLogRepository.success(
                     LogSource.POW,
                     "Standby switch ok gateway=${standby.gateway} port=${standby.port} " +
-                        "switchMs=$switchMs (probe included) ready=${standbyReadyCount()}/$STANDBY_TARGET",
+                        "switchMs=$switchMs (probe included) ready=${standbyReadyCount()}/${weakProfile().standbyTarget}",
                 )
                 PowStatusStore.note("Switched to standby tunnel; preparing a new standby")
                 publishConnected()
@@ -3987,12 +4024,12 @@ class PowConnectionCoordinator(
                 }
                 // Replenish the used slot in background.
                 sessionScope.launch {
-                    delay(STANDBY_STAGGER_MS)
+                    delay(weakProfile().standbyStaggerMs)
                     if (standbyEligible()) {
                         prepareStandby(standby, null, balancedScan = false)
                         AppLogRepository.info(
                             LogSource.POW,
-                            "Standby pool ready=${standbyReadyCount()}/$STANDBY_TARGET",
+                            "Standby pool ready=${standbyReadyCount()}/${weakProfile().standbyTarget}",
                         )
                     }
                 }
@@ -4030,7 +4067,12 @@ class PowConnectionCoordinator(
                 "through SOCKS $socksPort, 2 failed probes with flat rx reconnects",
         )
         while (!stopRequested.get()) {
-            delay(PowWatchdog.intervalMs(isScreenOn(), PowSocksConnectOnly.activeStreamCount()))
+            delay(
+                maxOf(
+                    PowWatchdog.intervalMs(isScreenOn(), PowSocksConnectOnly.activeStreamCount()),
+                    if (weakProfile().weak) weakProfile().healthIntervalMs else 0L,
+                ),
+            )
             if (stopRequested.get() || retuning.get() || !innerReady) continue
             if (VpnPauseStore.isPaused() || restoreWaiting.get()) continue
             val stats = tunStats()
@@ -4059,12 +4101,17 @@ class PowConnectionCoordinator(
                 }
                 watchdogStallStrikes = 0
                 watchdogTx = stats.txBytes; watchdogRx = stats.rxBytes
-                probeOneStandby()
+                if (!weakProfile().weak ||
+                    SystemClock.elapsedRealtime() - lastStandbyProbeAtMs >= 80_000L
+                ) {
+                    lastStandbyProbeAtMs = SystemClock.elapsedRealtime()
+                    probeOneStandby()
+                }
                 continue
             }
             // Flat rx: prove the path with real bytes (gool stall
             // 30 Dec: connected, worked, then no data and no log).
-            val probeOk = PowGatewaySpeedProbe.probeData(socksPort)
+            val probeOk = PowGatewaySpeedProbe.probeData(socksPort, weakProfile().weak)
             if (stopRequested.get() || retuning.get()) continue
             if (probeOk) {
                 if (watchdogStallStrikes > 0) {
@@ -4083,16 +4130,16 @@ class PowConnectionCoordinator(
                 watchdogStallStrikes++
                 AppLogRepository.warning(
                     LogSource.POW,
-                    "EoW health probe failed strike=$watchdogStallStrikes/2 " +
+                    "EoW health probe failed strike=$watchdogStallStrikes/${weakProfile().healthStrikes} " +
                         "rxDelta=$rxDelta txDelta=$txDelta gateway=${aetherCore.selectedGateway}",
                 )
                 PowStatusStore.note("Reconnecting: scanning for a gateway", true)
-                if (watchdogStallStrikes >= 2) {
+                if (watchdogStallStrikes >= weakProfile().healthStrikes) {
                     watchdogStallStrikes = 0
                     healthEvictGateway.set(true)
                     AppLogRepository.warning(
                         LogSource.POW,
-                        "EoW health stall confirmed (~30s flat rx, probes failed); " +
+                        "EoW health stall confirmed (flat rx, probes failed); " +
                             "evicting gateway=${aetherCore.selectedGateway} and reconnecting same settings",
                     )
                     if (switchToStandby()) {

@@ -261,6 +261,7 @@ class PowEngineStore private constructor(context: Context) {
             .putString(KEY_MASQUE_OPENER, validated.masqueOpenerMode)
             .putString(KEY_GOOL_EXIT, validated.goolExitMode)
             .putString(KEY_HANDSHAKE_EXIT, validated.handshakeExitMode)
+            .putString(KEY_WEAK_LINK, validated.weakLinkMode)
             .apply()
         AppLogRepository.powLogcatMirror = validated.logcatMirror
         mutableSettings.value = validated
@@ -414,6 +415,7 @@ class PowEngineStore private constructor(context: Context) {
         masqueOpenerMode = readOpenerMode(),
         goolExitMode = prefs.getString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_AUTO).orEmpty(),
         handshakeExitMode = prefs.getString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF).orEmpty(),
+        weakLinkMode = prefs.getString(KEY_WEAK_LINK, PowEngineSettings.WEAK_LINK_AUTO).orEmpty(),
     ).validated()
 
     /**
@@ -500,6 +502,7 @@ class PowEngineStore private constructor(context: Context) {
         private const val KEY_MASQUE_OPENER = "adv_masque_stun_opener"
         private const val KEY_GOOL_EXIT = "adv_gool_exit"
         private const val KEY_HANDSHAKE_EXIT = "adv_handshake_via"
+        private const val KEY_WEAK_LINK = "adv_weak_link_mode"
         private const val KEY_CARRIER_REAL_VERIFY = "adv_carrier_real_verify"
         private const val KEY_DEFAULTS_V2_MIGRATION = "defaults_v2_20261223"
         private const val KEY_TURBO_SCAN_DEFAULT_MIGRATION = "turbo_scan_default_20261223"
