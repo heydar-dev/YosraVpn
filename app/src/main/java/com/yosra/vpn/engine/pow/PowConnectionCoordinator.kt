@@ -667,7 +667,8 @@ class PowConnectionCoordinator(
                 crashRecovers.set(0)
             }
             // Outer must accept SOCKS and actually forward traffic — isRunning alone can be a zombie.
-            val evictDead = healthEvictGateway.getAndSet(false)
+            val evictDead = healthEvictGateway.getAndSet(false) &&
+                !PowTransientFailure.isNetworkDown(appContext)
             if (evictDead) {
                 AppLogRepository.warning(
                     LogSource.POW,
@@ -1134,6 +1135,7 @@ class PowConnectionCoordinator(
         // or scan remains (distinct-first, Heydar 24 Dec log:
         // the same gateway burned attempt 3/3 and disconnected).
         val deferredRechecks = ArrayDeque<BestGateway>()
+        var transientCycles = 0
         val turboScan = bestMode &&
             currentSettings.scanMode == PowCoreConfig.SCAN_TURBO
         val gateFailNote = if (bestMode) {
@@ -1316,8 +1318,61 @@ class PowConnectionCoordinator(
 
         while (true) {
             if (stopRequested.get()) return null
+            // Network momentarily down: do not scan (every gateway
+            // would "fail"), do not reject/evict anything. Back off
+            // and retry the same candidates/cached gateway.
+            if (PowTransientFailure.isNetworkDown(appContext) &&
+                transientCycles < PowTransientFailure.MAX_TRANSIENT_CYCLES
+            ) {
+                val waitMs = PowTransientFailure.backoffMs(transientCycles)
+                transientCycles++
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Transient failure: network down, no gateway rejected; " +
+                        "backing off ${waitMs / 1000}s then retrying same " +
+                        "candidates (cycle $transientCycles/" +
+                        "${PowTransientFailure.MAX_TRANSIENT_CYCLES})",
+                )
+                if (!silent) {
+                    PowStatusStore.note(
+                        "Network down; waiting, gateways not rejected",
+                        true,
+                    )
+                }
+                var waited = 0L
+                while (waited < waitMs && !stopRequested.get() &&
+                    PowTransientFailure.isNetworkDown(appContext)
+                ) {
+                    delay(1_000L); waited += 1_000L
+                }
+                continue
+            }
             val ready = startOuterOnce(attemptPlan, silent)
             if (ready == null) {
+                if (PowTransientFailure.isNetworkDown(appContext) &&
+                    transientCycles < PowTransientFailure.MAX_TRANSIENT_CYCLES
+                ) {
+                    // Failure during a network drop is not evidence
+                    // against any gateway: clear this try's
+                    // rejections, retain remembered-good/cached,
+                    // back off and recheck the same candidates.
+                    transientCycles++
+                    val waitMs = PowTransientFailure.backoffMs(transientCycles - 1)
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "Transient failure: scan failed while network down; " +
+                            "rejections cleared, candidates re-eligible, " +
+                            "backing off ${waitMs / 1000}s (cycle " +
+                            "$transientCycles/${PowTransientFailure.MAX_TRANSIENT_CYCLES})",
+                    )
+                    rejectedReasons.clear(); recheckedGateways.clear()
+                    triedGateways.clear(); deferredRechecks.clear()
+                    rechecksUsed = 0; attemptsUsed = 0; poolBuilt = false
+                    scanAfterCacheUsed = false; turboRescanCycles = 0
+                    attemptPlan = originalPlan
+                    delay(waitMs)
+                    continue
+                }
                 // Core never came up on this attempt (scan/handshake
                 // inside the core failed): no TLS verify, no speed
                 // check, no Psiphon on this gateway.
@@ -3975,6 +4030,14 @@ class PowConnectionCoordinator(
         val ready = synchronized(standbys) { standbys.filter { it.ready } }
         if (ready.isEmpty()) return
         val standby = ready[standbyProbeIndex++ % ready.size]
+        if (PowTransientFailure.isNetworkDown(appContext)) {
+            AppLogRepository.info(
+                LogSource.POW,
+                "Standby health probe skipped: network down (transient); " +
+                    "standby retained for recheck",
+            )
+            return
+        }
         if (!standby.core.isRunning() || !PowGatewaySpeedProbe.probeData(standby.port, weakProfile().weak)) {
             AppLogRepository.warning(
                 LogSource.POW,
