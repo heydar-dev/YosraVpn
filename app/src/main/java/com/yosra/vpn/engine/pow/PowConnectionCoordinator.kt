@@ -1431,6 +1431,44 @@ class PowConnectionCoordinator(
                 }
                 continue
             }
+            // Gool must exit abroad: no NAT64 answered -> core dials
+            // WireGuard directly and exits IR (30 Dec log). That is
+            // not a foreign exit; reject and try the next gateway.
+            val goolExit = ready.exitLocation?.uppercase()
+            val goolWanted = currentSettings.goolCountryCode
+            if (currentSettings.goolActive && goolExit != null &&
+                (goolExit == "IR" || (goolWanted != null && goolExit != goolWanted))
+            ) {
+                attemptsUsed++
+                if (ready.gateway != null) {
+                    rejectedReasons[ready.gateway] = "gool-exit-$goolExit"
+                    triedGateways += ready.gateway
+                    PowStatusStore.scan("Scan ${ready.gateway} rejected", "rejected")
+                }
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Gool exit mismatch gateway=${ready.gateway} exit=$goolExit " +
+                        "wanted=${goolWanted ?: "foreign"} attempt=$attemptsUsed/$maxAttempts; " +
+                        "gateway rejected, trying next",
+                )
+                if (!silent) {
+                    PowStatusStore.note(
+                        "Gool exit was $goolExit, not foreign; trying another gateway",
+                        true,
+                    )
+                }
+                if (!stopOuterLeg() || stopRequested.get()) return null
+                if (attemptsUsed >= maxAttempts && !poolHasNext()) {
+                    outerGateFailed = true
+                    if (!silent) PowStatusStore.note(gateFailNote, true)
+                    return null
+                }
+                attemptPlan = nextBestPlan(ready) ?: gatewayRescanPlan(
+                    ready,
+                    OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
+                )
+                continue
+            }
             if ((bestMode || balancedPool) && ready.scanned &&
                 (!poolBuilt || turboScan)
             ) {
@@ -1731,8 +1769,13 @@ class PowConnectionCoordinator(
                     }
                     if (!silent) {
                         PowStatusStore.note(
-                            "Gateway speed accepted (${formatMbps(result.kbps)} MB/s) " +
-                                ready.gateway.orEmpty(),
+                            if (result.speedUnknown) {
+                                "Gateway speed unknown (endpoint blocked); " +
+                                    "data verified, accepted " + ready.gateway.orEmpty()
+                            } else {
+                                "Gateway speed accepted (${formatMbps(result.kbps)} MB/s) " +
+                                    ready.gateway.orEmpty()
+                            },
                         )
                     }
                     return commitOuterReady(ready, attemptPlan.settings)
@@ -2089,9 +2132,9 @@ class PowConnectionCoordinator(
                     "carrier=${carrierLabel ?: aetherCore.activeCarrier} port=$port " +
                     "minKbps=${currentSettings.gatewaySpeedMinKbps} " +
                     "mode=${currentSettings.gatewaySpeedRankingMode} " +
-                    "try=$tries/$GATEWAY_SPEED_MEASURE_TRIES reason=${result.reason}",
+                    "try=$tries/$GATEWAY_SPEED_MEASURE_TRIES speedUnknown=${result.speedUnknown} reason=${result.reason}",
             )
-            if (result.valid || tries >= GATEWAY_SPEED_MEASURE_TRIES ||
+            if (result.valid || result.speedUnknown || tries >= GATEWAY_SPEED_MEASURE_TRIES ||
                 stopRequested.get()
             ) {
                 return result
@@ -2185,6 +2228,18 @@ class PowConnectionCoordinator(
             carrierLabel = currentCarrier,
         )
         if (!fastRankSessionLive(session)) return
+        if (current.speedUnknown) {
+            AppLogRepository.info(
+                LogSource.POW,
+                "Fast ranking: speed endpoint blocked on this exit " +
+                    "(speedUnknown=true); background search skipped, " +
+                    "staying on data-verified gateway=$currentGateway",
+            )
+            PowStatusStore.note(
+                "Fast ranking: speed unknown; staying on current connection",
+            )
+            return
+        }
         // Live-path trouble baseline: failures from here on count
         // against the background search, which abandons itself
         // rather than compete with a struggling live tunnel.

@@ -55,6 +55,8 @@ internal object PowGatewaySpeedProbe {
         /** HTTP status when the endpoint answered non-200; 0 = no answer. */
         val httpStatus: Int = 0,
         val elapsedMs: Long = 0L,
+        /** Endpoint blocked the WARP exit (403): speed unknown, not zero. */
+        val speedUnknown: Boolean = false,
     )
 
     enum class Decision {
@@ -92,6 +94,12 @@ internal object PowGatewaySpeedProbe {
         maxAttempts: Int,
         poolHasNext: Boolean,
     ): Decision {
+        if (result.speedUnknown) {
+            // 403 from the endpoint on a WARP/gool exit is not a
+            // slow gateway; TLS/data proof already passed, so Best
+            // must not loop rejecting every gateway (30 Dec log).
+            return Decision.ACCEPT
+        }
         if (result.valid && !result.stalled && result.kbps >= minKbps) {
             return Decision.ACCEPT
         }
@@ -129,6 +137,10 @@ internal object PowGatewaySpeedProbe {
     /** The single measurement endpoint (Heydar: one is enough). */
     private val ENDPOINT = Endpoint("speed.cloudflare.com", "/__down?bytes=2000000")
 
+    /** Fallback when Cloudflare 403s the WARP/gool exit (30 Dec log):
+     *  Hetzner's public speed-test file, sampled the same 4s/2MB. */
+    private val FALLBACK = Endpoint("fsn1-speed.hetzner.com", "/100MB.bin")
+
     private data class Endpoint(val host: String, val path: String)
 
     /**
@@ -161,10 +173,19 @@ internal object PowGatewaySpeedProbe {
             if (result.valid && result.bytes > 0L && !result.stalled) {
                 ""
             } else if (result.httpStatus in 400..499) {
-                // TLS handshake + a real HTTP answer (e.g. 403 from
-                // speed.cloudflare.com) proves the carrier passes data;
-                // the endpoint refusing the probe is not a dead gateway.
-                ""
+                // 403 on a WARP/gool exit only proves headers. Require
+                // real body bytes from the fallback endpoint; a gateway
+                // passing no data is rejected here, before commit.
+                val fb = measureOnce(
+                    port, FALLBACK, download = true,
+                    budgetMs = TLS_VERIFY_BUDGET_MS, maxBytes = 32_768L,
+                )
+                if (fb.bytes >= 8_192L) {
+                    ""
+                } else {
+                    "zero-data gateway: fallback bytes=${fb.bytes} " +
+                        "stalled=${fb.stalled} ${fb.reason}"
+                }
             } else {
                 "zero-data gateway: bytes=${result.bytes} " +
                     "stalled=${result.stalled} ${result.reason}"
@@ -176,7 +197,30 @@ internal object PowGatewaySpeedProbe {
     }
 
     suspend fun measure(port: Int): Result = withContext(Dispatchers.IO) {
-        runCatching { measureOnce(port, ENDPOINT, budgetMs = MEASURE_BUDGET_MS) }.getOrElse { error ->
+        runCatching {
+            val primary = measureOnce(port, ENDPOINT, budgetMs = MEASURE_BUDGET_MS)
+            if (primary.httpStatus == 403 || primary.httpStatus == 429) {
+                val fb = runCatching {
+                    measureOnce(port, FALLBACK, budgetMs = MEASURE_BUDGET_MS)
+                }.getOrElse { error ->
+                    Result(
+                        kbps = 0, bytes = 0L, stalled = false, valid = false,
+                        reason = "${FALLBACK.host}: ${error.javaClass.simpleName}",
+                    )
+                }
+                if (fb.valid && fb.bytes > 0L) {
+                    fb.copy(reason = "${FALLBACK.host} fallback after HTTP ${primary.httpStatus}")
+                } else {
+                    primary.copy(
+                        speedUnknown = true,
+                        reason = "${ENDPOINT.host}: HTTP ${primary.httpStatus} " +
+                            "speedUnknown=true fallback=${fb.reason}",
+                    )
+                }
+            } else {
+                primary
+            }
+        }.getOrElse { error ->
             Result(
                 kbps = 0, bytes = 0L, stalled = false, valid = false,
                 reason = "${ENDPOINT.host}: ${error.javaClass.simpleName}" +
@@ -190,6 +234,7 @@ internal object PowGatewaySpeedProbe {
         endpoint: Endpoint,
         download: Boolean = true,
         budgetMs: Long = MEASURE_BUDGET_MS,
+        maxBytes: Long = MAX_SAMPLE_BYTES,
     ): Result {
         // One total deadline for the whole probe: per-read socket
         // timeouts alone let a trickling peer stretch every phase
@@ -239,7 +284,7 @@ internal object PowGatewaySpeedProbe {
             }
             // From here a stall is the gateway's fault, not the endpoint's.
             tls.soTimeout = minOf(STALL_TIMEOUT_MS, remainingMs())
-            return readWindow(input).copy(reason = endpoint.host)
+            return readWindow(input, maxBytes).copy(reason = endpoint.host)
         } finally {
             runCatching { plain.close() }
         }
@@ -323,7 +368,7 @@ internal object PowGatewaySpeedProbe {
         }
     }
 
-    private fun readWindow(input: InputStream): Result {
+    private fun readWindow(input: InputStream, maxBytes: Long = MAX_SAMPLE_BYTES): Result {
         val buffer = ByteArray(BUFFER_BYTES)
         var bytes = 0L
         var firstByteAtMs = -1L
@@ -339,7 +384,7 @@ internal object PowGatewaySpeedProbe {
                 // Time-boxed sample: max 4s or 2MB, whichever first;
                 // kbps from partial bytes, never wait full download.
                 if (nowMs - firstByteAtMs >= WINDOW_MS ||
-                    bytes >= MAX_SAMPLE_BYTES
+                    bytes >= maxBytes
                 ) break
             }
         } catch (_: SocketTimeoutException) {

@@ -111,6 +111,19 @@ class PowGatewaySpeedProbeTest {
     }
 
     @Test
+    fun speedUnknown403AcceptedNotLooped() {
+        val unknown = PowGatewaySpeedProbe.Result(
+            kbps = 0, bytes = 0L, stalled = false, valid = false,
+            httpStatus = 403, speedUnknown = true,
+        )
+        assertEquals(
+            PowGatewaySpeedProbe.Decision.ACCEPT,
+            PowGatewaySpeedProbe.decide(unknown, 600, 1, 6, poolHasNext = true),
+        )
+        assertFalse(PowGatewaySpeedProbe.shouldSwitchFast(result(100), unknown, 600))
+    }
+
+    @Test
     fun settingsDefaultsAreFastRankingTurboScanWithThreshold() {
         val validated = PowEngineSettings().validated()
         assertEquals(PowEngineSettings.GATEWAY_SPEED_FAST, validated.gatewaySpeedRankingMode)
