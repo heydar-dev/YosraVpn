@@ -100,12 +100,6 @@
             android:process=":yosrapow2"
             android:stopWithTask="false" />
 
-        <!-- Temporary handshake-helper Psiphon (foreign WARP exit); own process. -->
-        <service
-            android:name=".engine.pow.PowPsiphonHandshakeService"
-            android:exported="false"
-            android:process=":yosrapow3"
-            android:stopWithTask="false" />
 
         <service
             android:name=".engine.pow.PowPsiphonStandby1Service"

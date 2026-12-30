@@ -130,10 +130,10 @@ data class PowEngineSettings(
      * MASQUE HTTP/3 carrier and a country chosen. Never stacked on a
      * Psiphon exit or the gool carrier — those keep their own path.
      */
+    // Foreign-handshake feature removed (Heydar 31 Dec): always off,
+    // any stored value is migrated to off by validated().
     val handshakeActive: Boolean
-        get() = exitMode == EXIT_WARP &&
-            carrierChoice == PowCoreConfig.CHOICE_MASQUE_H3 &&
-            handshakeExitMode != HANDSHAKE_OFF
+        get() = false
 
     /** Strict handshake country ("DE" first), or null when off. */
     val handshakeCountryCode: String?
@@ -165,7 +165,7 @@ data class PowEngineSettings(
             raw.exitMode == EXIT_WARP
         raw.copy(
             chainPsiphon = raw.exitMode == EXIT_CHAIN || raw.exitMode == EXIT_PSIPHON,
-            handshakeExitMode = if (handshakeOk) raw.handshakeExitMode else HANDSHAKE_OFF,
+            handshakeExitMode = HANDSHAKE_OFF,
         )
     }
 
@@ -297,8 +297,7 @@ data class PowEngineSettings(
             // Stored choice is kept; handshakeActive gates it to the
             // MASQUE HTTP/3 carrier + WARP-only, and the UI row only
             // exists on HTTP/3 (hidden on auto / HTTP/2 / gool).
-            handshakeExitMode = handshakeExitMode.trim().lowercase()
-                .let { if (it in HANDSHAKE_MODES) it else HANDSHAKE_OFF },
+handshakeExitMode = HANDSHAKE_OFF,
             weakLinkMode = weakLinkMode.trim().lowercase()
                 .let { if (it in WEAK_LINK_MODES) it else WEAK_LINK_AUTO },
             masqueCarrierMode = CARRIER_AUTO,

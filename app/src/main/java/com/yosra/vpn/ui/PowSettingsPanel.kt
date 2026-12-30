@@ -270,7 +270,7 @@ private fun PowSettingsPanel(onOpenCountries: () -> Unit) {
             PowCoreConfig.CHOICE_GOOL,
             homeText("Gool (foreign WARP exit)", "گول (خروجی خارجی WARP)"),
             homeText(
-                "Foreign WARP exit through a second tunnel inside MASQUE (H3 first, H2 fallback). Slower than WARP alone; it is the exit, so no Psiphon or handshake exit stacks on it.",
+                "Foreign WARP exit through a second tunnel inside MASQUE (H3 first, H2 fallback). Slower than WARP alone; it is the exit, so no Psiphon exit stacks on it.",
                 "خروجی خارجی WARP با تونل دوم داخل MASQUE (H3 اول، H2 جایگزین). از WARP تنها کندتر است؛ خودش خروجی است و سایفون یا خروجی هندشیک روی آن سوار نمی‌شود.",
             ), icon = Icons.Outlined.Public,
         ),
@@ -634,7 +634,7 @@ private fun PowAdvancedCard(
                             PowEngineSettings.GATEWAY_SPEED_FAST,
                             homeText("Fast", "سریع"),
                             homeText(
-                                "Default ranking. Connects right away after TLS verification, without a speed check. Then, in the background, it measures the current gateway and searches (balanced pool scan stopping at 10 accepted or 45s, at most 3 candidates measured, live gateway excluded) for a clearly faster carrier and switches once; it stops itself if the live tunnel struggles. The search shares your connection; the switch briefly reconnects. Not with the handshake helper.",
+                                "Default ranking. Connects right away after TLS verification, without a speed check. Then, in the background, it measures the current gateway and searches (balanced pool scan stopping at 10 accepted or 45s, at most 3 candidates measured, live gateway excluded) for a clearly faster carrier and switches once; it stops itself if the live tunnel struggles. The search shares your connection; the switch briefly reconnects.",
                                 "رتبه‌بندی پیش‌فرض. بعد از تأیید هندشیک TLS، بدون سنجش سرعت فوراً وصل می‌شود. بعد در پس‌زمینه سرعت گیت‌وی فعلی را می‌سنجد و دنبال حامل سریع‌تر می‌گردد (اسکن متعادل با توقف بعد از ۱۰ قبول‌شده یا ۴۵ ثانیه، حداکثر ۳ کاندیدا، بدون گیت‌وی فعلی) و یک بار سویچ می‌کند؛ اگر تونل زنده به مشکل بخورد جستجو خودش متوقف می‌شود. جستجو از همان اتصال استفاده می‌کند و سویچ یک اتصال کوتاه دوباره دارد. با خروجی هندشیک کار نمی‌کند.",
                             ),
                             icon = Icons.Outlined.Bolt,
@@ -782,100 +782,6 @@ private fun PowAdvancedCard(
                     accent = accent,
                     onSelect = { store.save(settings.copy(weakLinkMode = it)) },
                 )
-                // Handshake exit moves a QUIC connection: MASQUE
-                // HTTP/3 + WARP-only only. Shown disabled with the
-                // reason on gool/Auto/HTTP/2/Psiphon exit instead of
-                // hidden or silently inactive (Heydar 25 Dec).
-                run {
-                    PowRowDivider()
-                    PowPickerRow(
-                        icon = Icons.Outlined.Explore,
-                        label = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
-                        enabled = carrierH3 && warpOnly,
-                        sheetTitle = homeText("Foreign exit via handshake", "خروجی خارجی با هندشیک"),
-                        subtitle = homeText(
-                            "WARP-only and MASQUE HTTP/3 carrier only; slower start, then direct at full speed. Inactive with a Psiphon exit.",
-                            "فقط WARP تنها و حامل MASQUE HTTP/3؛ شروع کندتر، بعد مستقیم با سرعت کامل. با خروجی سایفون غیرفعال است.",
-                        ),
-                        choices = listOf(
-                            PowMenuChoice(
-                                PowEngineSettings.HANDSHAKE_OFF,
-                                homeText("Off", "خاموش"),
-                                homeText(
-                                    "Plain WARP; exit country is wherever WARP lands.",
-                                    "WARP ساده؛ کشور خروجی همان جایی است که WARP فرود می‌آید.",
-                                ),
-                                icon = Icons.Outlined.Block,
-                            ),
-                            PowMenuChoice(
-                                "de",
-                                homeText("Germany", "آلمان"),
-                                homeText(
-                                    "Handshake in Germany; exit stays Germany, traffic then direct.",
-                                    "هندشیک در آلمان؛ خروجی آلمان می‌ماند و ترافیک بعدش مستقیم است.",
-                                ),
-                                icon = Icons.Outlined.Route,
-                            ),
-                            PowMenuChoice(
-                                "nl",
-                                homeText("Netherlands", "هلند"),
-                                homeText(
-                                    "Handshake in Netherlands; exit stays Netherlands, traffic then direct.",
-                                    "هندشیک در هلند؛ خروجی هلند می‌ماند و ترافیک بعدش مستقیم است.",
-                                ),
-                                icon = Icons.Outlined.Route,
-                            ),
-                            PowMenuChoice(
-                                "fr",
-                                homeText("France", "فرانسه"),
-                                homeText(
-                                    "Handshake in France; exit stays France, traffic then direct.",
-                                    "هندشیک در فرانسه؛ خروجی فرانسه می‌ماند و ترافیک بعدش مستقیم است.",
-                                ),
-                                icon = Icons.Outlined.Route,
-                            ),
-                            PowMenuChoice(
-                                "gb",
-                                homeText("Britain", "انگلیس"),
-                                homeText(
-                                    "Handshake in Britain; exit stays Britain, traffic then direct.",
-                                    "هندشیک در انگلیس؛ خروجی انگلیس می‌ماند و ترافیک بعدش مستقیم است.",
-                                ),
-                                icon = Icons.Outlined.Route,
-                            ),
-                            PowMenuChoice(
-                                "us",
-                                homeText("United States", "آمریکا"),
-                                homeText(
-                                    "Handshake in United States; exit stays United States, traffic then direct.",
-                                    "هندشیک در آمریکا؛ خروجی آمریکا می‌ماند و ترافیک بعدش مستقیم است.",
-                                ),
-                                icon = Icons.Outlined.Route,
-                            ),
-                            PowMenuChoice(
-                                "ca",
-                                homeText("Canada", "کانادا"),
-                                homeText(
-                                    "Handshake in Canada; exit stays Canada, traffic then direct.",
-                                    "هندشیک در کانادا؛ خروجی کانادا می‌ماند و ترافیک بعدش مستقیم است.",
-                                ),
-                                icon = Icons.Outlined.Route,
-                            ),
-                            PowMenuChoice(
-                                "se",
-                                homeText("Sweden", "سوئد"),
-                                homeText(
-                                    "Handshake in Sweden; exit stays Sweden, traffic then direct.",
-                                    "هندشیک در سوئد؛ خروجی سوئد می‌ماند و ترافیک بعدش مستقیم است.",
-                                ),
-                                icon = Icons.Outlined.Route,
-                            ),
-                        ),
-                        selectedId = settings.handshakeExitMode,
-                        accent = accent,
-                        onSelect = { store.save(settings.copy(handshakeExitMode = it)) },
-                    )
-                }
                 PowRowDivider()
                 PowSwitchRow(
                     icon = Icons.Outlined.Bolt,

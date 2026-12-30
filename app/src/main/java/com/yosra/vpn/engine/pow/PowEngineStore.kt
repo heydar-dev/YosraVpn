@@ -414,7 +414,7 @@ class PowEngineStore private constructor(context: Context) {
         ),
         masqueOpenerMode = readOpenerMode(),
         goolExitMode = prefs.getString(KEY_GOOL_EXIT, PowEngineSettings.GOOL_AUTO).orEmpty(),
-        handshakeExitMode = prefs.getString(KEY_HANDSHAKE_EXIT, PowEngineSettings.HANDSHAKE_OFF).orEmpty(),
+        handshakeExitMode = PowEngineSettings.HANDSHAKE_OFF, // removed feature; stored value ignored
         weakLinkMode = prefs.getString(KEY_WEAK_LINK, PowEngineSettings.WEAK_LINK_AUTO).orEmpty(),
     ).validated()
 

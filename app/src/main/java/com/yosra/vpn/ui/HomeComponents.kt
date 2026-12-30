@@ -1668,17 +1668,6 @@ private fun psiphonRoute(label: String): String = when {
     else -> label
 }
 
-private fun handshakeCountryFa(detail: String): String = when (detail) {
-    "DE" -> "آلمان"
-    "NL" -> "هلند"
-    "FR" -> "فرانسه"
-    "GB" -> "انگلیس"
-    "US" -> "آمریکا"
-    "CA" -> "کانادا"
-    "SE" -> "سوئد"
-    else -> "خاموش، چون خروجی سایفون یا خروجی خارجی WARP انتخاب شده"
-}
-
 private fun carrierDetailFa(detail: String): String = detail
     .replace("auto (H3 first, H2 fallback)", "خودکار (H3 اول، H2 جایگزین)")
     .replace("MASQUE HTTP/2", "MASQUE روی HTTP/2")
@@ -1939,14 +1928,6 @@ private fun stageLabel(text: String, persian: Boolean): PowStepCopy {
                 "US" -> "آمریکا"
                 else -> "خاموش، چون خروجی سایفون انتخاب شده"
             },
-        )
-        text.startsWith("Waiting for handshake helper") -> PowStepCopy(
-            "منتظر سایفون هندشیک",
-            handshakeCountryFa(text.removePrefix("Waiting for handshake helper ").trim()),
-        )
-        text.startsWith("Handshake helper") -> PowStepCopy(
-            "سایفون هندشیک",
-            handshakeCountryFa(text.removePrefix("Handshake helper ").trim()),
         )
         text.startsWith("Carrier priority") -> PowStepCopy(
             "اولویت حامل",

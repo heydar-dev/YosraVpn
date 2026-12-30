@@ -1614,23 +1614,6 @@ class OfficialAetherCore(
                             add(country)
                         }
                     }
-                    if (validated.handshakeActive && carrier == Carrier.HTTP3 &&
-                        !handshakeViaUrl.isNullOrBlank()
-                    ) {
-                        // Foreign exit via our own helper Psiphon: the
-                        // value is its SOCKS URL, never a country code,
-                        // so the core never looks for its pt binary (we
-                        // do not ship it). Strict --exit-loc with the
-                        // chosen country refuses a tunnel that came out
-                        // elsewhere. HTTP/3 only; ranking rescan and
-                        // peer pin rebuild argv here and keep the flag.
-                        add("--handshake-via")
-                        add(handshakeViaUrl)
-                        validated.handshakeCountryCode?.let { country ->
-                            add("--exit-loc")
-                            add(country)
-                        }
-                    }
                 }
                 if (peerGateway != null) {
                     // Pin one known gateway: the core skips scan/probe and
