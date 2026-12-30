@@ -200,6 +200,16 @@ class PowConnectionCoordinator(
     private var watchdogProcessMisses = 0
     private var watchdogStallStrikes = 0
     private val healthEvictGateway = AtomicBoolean(false)
+    // Five prepared standby gool/WARP cores (Heydar): distinct
+    // gateway IPs, own port/identity/folder, data+exit verified,
+    // ready for an instant relay-upstream switch on stall.
+    private class Standby(val slot: Int, val port: Int, val core: OfficialAetherCore) {
+        @Volatile var gateway: String? = null
+        @Volatile var ready: Boolean = false
+    }
+    private val standbys = mutableListOf<Standby>()
+    @Volatile private var standbyJob: Job? = null
+    private var standbyProbeIndex = 0
     private val psiphonTunnelCount = AtomicInteger(0)
     private val outerGeneration = AtomicInteger(0)
     /**
@@ -567,6 +577,7 @@ class PowConnectionCoordinator(
                 maybeStartFastBackgroundRanking()
             }
             if (!chainEntryMode) startSessionWatch()
+            startStandbyPool()
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { stop() }
             throw cancelled
@@ -876,6 +887,7 @@ class PowConnectionCoordinator(
         // health monitor or the recovered session is unguarded.
         resetWatchdogBaseline()
         startWatchdog()
+        startStandbyPool()
     }
 
     private fun cancelNetworkRestore() {
@@ -918,6 +930,7 @@ class PowConnectionCoordinator(
     private suspend fun retuneInnerOnly(reason: String): Boolean {
         if (stopRequested.get() || warpOnly) return !stopRequested.get() && warpOnly
         setRetuning(true)
+        stopStandbys()
         PowSocksConnectOnly.setFailFast(true)
         AppLogRepository.info(LogSource.POW, "Inner-only rebuild ($reason)")
         innerReady = false
@@ -2832,11 +2845,17 @@ class PowConnectionCoordinator(
         } else {
             val fd = tunFd ?: error("VPN interface missing")
             PowStatusStore.update(PowPhase.BRIDGING, 90, "Routing device traffic through WARP")
-            if (!PowTun2Socks.start(service, fd, warpSocks, sessionMtu, tunAddress, tunBackend, udp = true, tcpBufferKb = currentSettings.tunTcpBufferKb)) {
+            // TUN -> relay (1818) -> core (1820/standby): upstream
+            // can switch instantly to a prepared standby tunnel.
+            if (!PowSocksConnectOnly.start(TUN_SOCKS_PORT, warpSocks)) {
+                error("Could not start whole-device routing")
+            }
+            if (!PowTun2Socks.start(service, fd, TUN_SOCKS_PORT, sessionMtu, tunAddress, tunBackend, udp = true, tcpBufferKb = currentSettings.tunTcpBufferKb)) {
+                PowSocksConnectOnly.stop()
                 error("Could not start whole-device routing")
             }
             routing = true
-            socksPort = warpSocks
+            socksPort = TUN_SOCKS_PORT
         }
         if (!chainEntryMode) PowLiveExit.publish(socksPort, warp = true)
     }
@@ -3234,6 +3253,7 @@ class PowConnectionCoordinator(
             PowTun2Socks.stop()
             PowSocksConnectOnly.stop()
             runCatching { candidateCore?.stop() }
+            stopStandbys()
             stopOuterLeg(waitForExit = true)
         }
         if (ownsTun) {
@@ -3777,6 +3797,230 @@ class PowConnectionCoordinator(
         }
     }
 
+
+    private fun standbyEligible(): Boolean =
+        warpOnly && !proxyMode && !chainEntryMode && !stopRequested.get() && innerReady
+
+    private fun standbyReadyCount(): Int = synchronized(standbys) { standbys.count { it.ready } }
+
+    private fun startStandbyPool() {
+        if (!standbyEligible()) return
+        if (standbyJob?.isActive == true) return
+        val session = sessionGeneration.get()
+        standbyJob = sessionScope.launch {
+            AppLogRepository.info(
+                LogSource.POW,
+                "Standby pool: preparing up to $STANDBY_TARGET tunnels in background (staggered)",
+            )
+            PowStatusStore.note("Preparing standby tunnels in background")
+            var poolGateways: List<String> = emptyList()
+            for (slot in 0 until STANDBY_TARGET) {
+                if (stopRequested.get() || session != sessionGeneration.get() ||
+                    retuning.get() || !standbyEligible()
+                ) return@launch
+                if (slot > 0) delay(STANDBY_STAGGER_MS)
+                val standby = synchronized(standbys) {
+                    standbys.firstOrNull { it.slot == slot } ?: Standby(
+                        slot, STANDBY_BASE_PORT + slot,
+                        OfficialAetherCore(
+                            service,
+                            socksPort = STANDBY_BASE_PORT + slot,
+                            workDirName = "aether-standby${slot + 1}",
+                        ).also { core ->
+                            core.onStep = { _, _ -> }
+                            core.onRawLog = { line ->
+                                AppLogRepository.debug(
+                                    LogSource.POW,
+                                    "Aether standby${slot + 1}: ${line.take(300)}",
+                                )
+                            }
+                            core.onProcessDied = null
+                        },
+                    ).also { standbys += it }
+                }
+                if (standby.ready && standby.core.isRunning()) continue
+                val pin = poolGateways.getOrNull(slot)
+                val ready = prepareStandby(standby, pin, balancedScan = slot == 0)
+                if (slot == 0 && ready != null) {
+                    val liveIp = gatewayIp(aetherCore.selectedGateway.orEmpty())
+                    poolGateways = ready.scanCandidates.map { it.gateway }
+                        .distinctBy { gatewayIp(it) }
+                        .filter { gatewayIp(it) != liveIp }
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Standby pool candidates distinctIPs=${poolGateways.size} " +
+                            "pool=${poolGateways.joinToString(",")}",
+                    )
+                }
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Standby pool ready=${standbyReadyCount()}/$STANDBY_TARGET",
+                )
+                PowStatusStore.note(
+                    "Standby tunnels ready ${standbyReadyCount()}/$STANDBY_TARGET",
+                )
+            }
+        }
+    }
+
+    private fun gatewayIp(gateway: String): String =
+        gateway.substringBeforeLast(':').removeSurrounding("[", "]")
+
+    private suspend fun prepareStandby(
+        standby: Standby,
+        pinGateway: String?,
+        balancedScan: Boolean,
+    ): OfficialAetherCore.Ready? {
+        standby.ready = false
+        return try {
+            standby.core.discardSharedIdentityFrom(OfficialAetherCore.WORK_DIR_NAME)
+            val ready = standby.core.start(
+                currentSettings,
+                OfficialAetherCore.defaultAttemptTimeoutMs(currentSettings),
+                quickReconnect = false,
+                peerGateway = pinGateway,
+                balancedPoolScan = balancedScan,
+            )
+            val gateway = ready.gateway ?: standby.core.selectedGateway
+            val usedIps = synchronized(standbys) {
+                standbys.filter { it !== standby && it.ready }
+                    .mapNotNull { it.gateway?.let(::gatewayIp) }.toSet()
+            } + gatewayIp(aetherCore.selectedGateway.orEmpty())
+            if (gateway == null || gatewayIp(gateway) in usedIps) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Standby ${standby.slot + 1} gateway=$gateway not distinct; discarded",
+                )
+                runCatching { standby.core.stop() }
+                return null
+            }
+            val exit = ready.exitLocation?.uppercase() ?: standby.core.exitLocation?.uppercase()
+            val wanted = currentSettings.goolCountryCode
+            if (currentSettings.goolActive && exit != null &&
+                (exit == "IR" || (wanted != null && exit != wanted))
+            ) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Standby ${standby.slot + 1} gool exit mismatch exit=$exit wanted=${wanted ?: "foreign"}; discarded",
+                )
+                runCatching { standby.core.stop() }
+                return null
+            }
+            if (!PowGatewaySpeedProbe.probeData(standby.port)) {
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Standby ${standby.slot + 1} gateway=$gateway passed no data; discarded",
+                )
+                runCatching { standby.core.stop() }
+                return null
+            }
+            standby.gateway = gateway
+            standby.ready = true
+            AppLogRepository.success(
+                LogSource.POW,
+                "Standby ${standby.slot + 1} ready gateway=$gateway exit=${exit ?: "?"} " +
+                    "port=${standby.port} data-verified",
+            )
+            ready
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Standby ${standby.slot + 1} preparation failed: ${error.message}",
+            )
+            runCatching { standby.core.stop() }
+            null
+        }
+    }
+
+    private suspend fun probeOneStandby() {
+        val ready = synchronized(standbys) { standbys.filter { it.ready } }
+        if (ready.isEmpty()) return
+        val standby = ready[standbyProbeIndex++ % ready.size]
+        if (!standby.core.isRunning() || !PowGatewaySpeedProbe.probeData(standby.port)) {
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Standby ${standby.slot + 1} health probe failed gateway=${standby.gateway}; replenishing",
+            )
+            standby.ready = false
+            runCatching { standby.core.stop() }
+            startStandbyPool()
+        } else {
+            AppLogRepository.debug(
+                LogSource.POW,
+                "Standby ${standby.slot + 1} health probe ok ready=${standbyReadyCount()}/$STANDBY_TARGET",
+            )
+        }
+    }
+
+    /** Instant switch to a prepared standby; false = none worked. */
+    private suspend fun switchToStandby(): Boolean {
+        if (!standbyEligible()) return false
+        val candidates = synchronized(standbys) { standbys.filter { it.ready } }
+        if (candidates.isEmpty()) {
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Standby switch: none ready (0/$STANDBY_TARGET); falling back to reconnect",
+            )
+            return false
+        }
+        val oldPort = PowSocksConnectOnly.activeUpstreamPort()
+        for (standby in candidates) {
+            val startedAt = SystemClock.elapsedRealtime()
+            PowStatusStore.note("Switching to a prepared standby tunnel", true)
+            PowSocksConnectOnly.setUpstreamPort(standby.port)
+            PowSocksConnectOnly.dropRelays()
+            val ok = PowGatewaySpeedProbe.probeData(socksPort)
+            val switchMs = SystemClock.elapsedRealtime() - startedAt
+            if (ok && !stopRequested.get()) {
+                standby.ready = false
+                AppLogRepository.success(
+                    LogSource.POW,
+                    "Standby switch ok gateway=${standby.gateway} port=${standby.port} " +
+                        "switchMs=$switchMs (probe included) ready=${standbyReadyCount()}/$STANDBY_TARGET",
+                )
+                PowStatusStore.note("Switched to standby tunnel; preparing a new standby")
+                publishConnected()
+                if (oldPort == CHAIN_SOCKS_PORT) {
+                    runCatching { stopOuterLeg(waitForExit = false) }
+                }
+                // Replenish the used slot in background.
+                sessionScope.launch {
+                    delay(STANDBY_STAGGER_MS)
+                    if (standbyEligible()) {
+                        prepareStandby(standby, null, balancedScan = false)
+                        AppLogRepository.info(
+                            LogSource.POW,
+                            "Standby pool ready=${standbyReadyCount()}/$STANDBY_TARGET",
+                        )
+                    }
+                }
+                return true
+            }
+            AppLogRepository.warning(
+                LogSource.POW,
+                "Standby switch to gateway=${standby.gateway} failed verification; rolling back",
+            )
+            standby.ready = false
+            runCatching { standby.core.stop() }
+            PowSocksConnectOnly.setUpstreamPort(oldPort)
+            PowSocksConnectOnly.dropRelays()
+        }
+        return false
+    }
+
+    private fun stopStandbys() {
+        standbyJob?.cancel()
+        standbyJob = null
+        synchronized(standbys) {
+            standbys.forEach { standby ->
+                standby.ready = false
+                runCatching { standby.core.signalStop() }
+            }
+        }
+    }
+
     private suspend fun watchLiveness() {
         delay(PowWatchdog.SETTLE_MS)
         if (stopRequested.get() || !innerReady) return
@@ -3815,6 +4059,7 @@ class PowConnectionCoordinator(
                 }
                 watchdogStallStrikes = 0
                 watchdogTx = stats.txBytes; watchdogRx = stats.rxBytes
+                probeOneStandby()
                 continue
             }
             // Flat rx: prove the path with real bytes (gool stall
@@ -3850,6 +4095,10 @@ class PowConnectionCoordinator(
                         "EoW health stall confirmed (~30s flat rx, probes failed); " +
                             "evicting gateway=${aetherCore.selectedGateway} and reconnecting same settings",
                     )
+                    if (switchToStandby()) {
+                        watchdogTx = stats.txBytes; watchdogRx = stats.rxBytes
+                        continue
+                    }
                     notifyPathLost("EoW health stall: no data through tunnel")
                 }
             }
@@ -3935,6 +4184,10 @@ class PowConnectionCoordinator(
                 // whole path; never rebuild a Psiphon inner behind it.
                 innerReady = true
                 lastRetuneAt = SystemClock.elapsedRealtime()
+                if (!proxyMode) {
+                    PowSocksConnectOnly.setUpstreamPort(CHAIN_SOCKS_PORT)
+                    socksPort = TUN_SOCKS_PORT
+                }
                 AppLogRepository.success(
                     LogSource.POW,
                     "WARP-only path refreshed via $outer",
@@ -3983,6 +4236,9 @@ class PowConnectionCoordinator(
         internal const val CHAIN_SOCKS_PORT = 1820
         private const val CONNECT_GRACE_MS = 8_000L
         private const val HEALTH_RX_FLOW_BYTES = 8_192L
+        private const val STANDBY_TARGET = 5
+        private const val STANDBY_BASE_PORT = 1831
+        private const val STANDBY_STAGGER_MS = 15_000L
         // The H2 setup timeout is 10s; leave room for handing off to SOCKS.
         private const val MASQUE_H2_PEER_STARTUP_MS = 12_000L
         private const val MASQUE_PATH_RECOVERY_MS = 45_000L

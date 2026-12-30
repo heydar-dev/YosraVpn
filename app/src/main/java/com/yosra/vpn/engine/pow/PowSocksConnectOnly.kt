@@ -6,6 +6,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
@@ -487,6 +489,12 @@ internal object PowSocksConnectOnly {
             output.write(byteArrayOf(0x05, 0x00))
             output.flush()
             val request = readRequest(input)
+            if ((request[1].toInt() and 0xff) == 0x03) {
+                // UDP ASSOCIATE: forward to the current upstream core
+                // so TUN UDP (DNS/QUIC) survives an upstream switch.
+                upstream = handleUdpAssociate(client, input, output)
+                return
+            }
             if ((request[1].toInt() and 0xff) != CMD_CONNECT) {
                 output.write(COMMAND_NOT_SUPPORTED)
                 output.flush()
@@ -578,6 +586,89 @@ internal object PowSocksConnectOnly {
             runCatching { upstream?.close() }
             runCatching { client.close() }
         }
+    }
+
+    private fun handleUdpAssociate(
+        client: Socket,
+        input: InputStream,
+        output: OutputStream,
+    ): Socket? {
+        val upstream = Socket()
+        track(upstream)
+        var local: DatagramSocket? = null
+        var remote: DatagramSocket? = null
+        try {
+            val timeout = connectTimeoutMs.get()
+            upstream.connect(InetSocketAddress("127.0.0.1", upstreamPort), timeout)
+            upstream.soTimeout = timeout
+            val upIn = upstream.getInputStream()
+            val upOut = upstream.getOutputStream()
+            upOut.write(byteArrayOf(0x05, 0x01, 0x00)); upOut.flush()
+            val auth = readExact(upIn, 2)
+            check(auth[0] == 0x05.toByte() && auth[1] == 0x00.toByte()) { "udp upstream auth" }
+            upOut.write(byteArrayOf(0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0)); upOut.flush()
+            val head = readExact(upIn, 4)
+            check(head[1] == 0x00.toByte()) { "udp associate refused" }
+            val bound: InetSocketAddress = when (head[3].toInt() and 0xff) {
+                0x01 -> {
+                    val rest = readExact(upIn, 6)
+                    InetSocketAddress(
+                        InetAddress.getByAddress(rest.copyOfRange(0, 4)),
+                        ((rest[4].toInt() and 0xff) shl 8) or (rest[5].toInt() and 0xff),
+                    )
+                }
+                0x04 -> {
+                    val rest = readExact(upIn, 18)
+                    InetSocketAddress(
+                        InetAddress.getByAddress(rest.copyOfRange(0, 16)),
+                        ((rest[16].toInt() and 0xff) shl 8) or (rest[17].toInt() and 0xff),
+                    )
+                }
+                else -> error("udp bound atyp")
+            }
+            val boundHost = if (bound.address.isAnyLocalAddress) {
+                InetAddress.getByName("127.0.0.1")
+            } else bound.address
+            val upstreamUdp = InetSocketAddress(boundHost, bound.port)
+            local = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+            remote = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+            val localSock = local; val remoteSock = remote
+            val clientAddr = java.util.concurrent.atomic.AtomicReference<InetSocketAddress?>(null)
+            fun forward(from: DatagramSocket, to: DatagramSocket, dest: () -> InetSocketAddress?) {
+                val t = Thread({
+                    val buf = ByteArray(65535)
+                    while (running.get() && !from.isClosed) {
+                        val packet = DatagramPacket(buf, buf.size)
+                        try { from.receive(packet) } catch (_: Throwable) { break }
+                        if (from === localSock) {
+                            clientAddr.set(InetSocketAddress(packet.address, packet.port))
+                        }
+                        val target = dest() ?: continue
+                        runCatching {
+                            to.send(DatagramPacket(packet.data, packet.length, target))
+                        }
+                    }
+                }, "yosra-pow-udp-relay")
+                t.isDaemon = true; t.start()
+            }
+            forward(localSock, remoteSock) { upstreamUdp }
+            forward(remoteSock, localSock) { clientAddr.get() }
+            val port = localSock.localPort
+            output.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1,
+                (port shr 8).toByte(), port.toByte()))
+            output.flush()
+            client.soTimeout = 0
+            // Association lives until the TCP control closes (or
+            // dropRelays closes it on an upstream switch).
+            val drain = ByteArray(256)
+            while (input.read(drain) >= 0) { /* discard */ }
+        } catch (_: Throwable) {
+            runCatching { output.write(COMMAND_NOT_SUPPORTED); output.flush() }
+        } finally {
+            runCatching { local?.close() }
+            runCatching { remote?.close() }
+        }
+        return upstream
     }
 
     private fun track(socket: Socket) {
