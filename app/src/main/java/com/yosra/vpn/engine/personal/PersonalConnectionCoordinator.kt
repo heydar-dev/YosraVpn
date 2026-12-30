@@ -33,6 +33,9 @@ import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import com.yosra.vpn.engine.pow.PowEngineStore
+import com.yosra.vpn.engine.pow.PowTransientFailure
+import com.yosra.vpn.engine.pow.PowWeakLink
 import com.yosra.vpn.settings.AdvancedSettingsData
 import com.yosra.vpn.vpn.AppRoutingPreferences
 import com.yosra.vpn.vpn.TunStats
@@ -433,6 +436,12 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
             settings.protonProtocol,
         )
         lastProtonCandidates = remembered + scanned
+        AppLogRepository.info(
+            LogSource.PERSONAL,
+            "Proton standby candidates pre-warmed=${lastProtonCandidates.size} " +
+                "(single-instance OpenVPN/one TUN: no true standby tunnel; " +
+                "stall switch races these, no full rescan)",
+        )
         ProtonStepStore.note(
             "Proton ${scanned.size} servers to try",
         )
@@ -475,7 +484,10 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
         }
         try {
             val results = mutableListOf<Triple<com.yosra.vpn.profiles.ProtonServer, Boolean, Long>>()
-            for (batch in servers.chunked(32)) {
+            val weak = PowWeakLink.detect(
+                appContext, PowEngineStore.get(appContext).snapshot(),
+            ).weak
+            for (batch in servers.chunked(if (weak) 8 else 32)) {
                 currentCoroutineContext().ensureActive()
                 results += coroutineScope {
                     batch.map { server ->
@@ -486,7 +498,7 @@ class PersonalConnectionCoordinator(private val service: VpnService) : IOpenVPNS
                             openSockets += socket
                             try {
                                 runCatching { service.protect(socket) }
-                                socket.connect(InetSocketAddress(server.ip, 443), 1_800)
+                                socket.connect(InetSocketAddress(server.ip, 443), if (weak) 3_000 else 1_800)
                                 true
                             } finally {
                                 openSockets -= socket

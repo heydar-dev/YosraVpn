@@ -203,10 +203,16 @@ class PowConnectionCoordinator(
     // Five prepared standby gool/WARP cores (Heydar): distinct
     // gateway IPs, own port/identity/folder, data+exit verified,
     // ready for an instant relay-upstream switch on stall.
-    private class Standby(val slot: Int, val port: Int, val core: OfficialAetherCore) {
+    private class Standby(val slot: Int, val port: Int, var core: OfficialAetherCore) {
         @Volatile var gateway: String? = null
         @Volatile var ready: Boolean = false
+        /** Ready Psiphon exit through this core (Psiphon-exit mode). */
+        @Volatile var psiphon: PowPsiphonSidecar? = null
+        @Volatile var exitPort: Int = port
     }
+    /** Standby core/Psiphon detached into live service after a switch. */
+    private val liveStandbyCores = mutableListOf<OfficialAetherCore>()
+    private val liveStandbyPsiphons = mutableListOf<PowPsiphonSidecar>()
     private val standbys = mutableListOf<Standby>()
     @Volatile private var standbyJob: Job? = null
     private var standbyProbeIndex = 0
@@ -3868,7 +3874,9 @@ class PowConnectionCoordinator(
 
 
     private fun standbyEligible(): Boolean =
-        warpOnly && !proxyMode && !chainEntryMode && !stopRequested.get() && innerReady
+        !proxyMode && !chainEntryMode && !stopRequested.get() && innerReady &&
+            (warpOnly || (!psiphonOnly && !directPsiphon &&
+                currentSettings.chainPsiphon && lastPsiphonConfig.isNotBlank()))
 
     private fun standbyReadyCount(): Int = synchronized(standbys) { standbys.count { it.ready } }
 
@@ -4006,12 +4014,47 @@ class PowConnectionCoordinator(
                 runCatching { standby.core.stop() }
                 return null
             }
+            if (!warpOnly) {
+                // Psiphon exit mode: standby is only ready with a
+                // connected, data-verified Psiphon exit through this
+                // core, so the switch is truly instant.
+                val sidecar = PowPsiphonSidecar(
+                    service,
+                    { sent, received ->
+                        if (sent > 0) txBytes.addAndGet(sent)
+                        if (received > 0) rxBytes.addAndGet(received)
+                    },
+                    serviceClass = PowPsiphonIpc.STANDBY_SERVICE_CLASSES[standby.slot],
+                    socksPort = STANDBY_PSIPHON_BASE_PORT + standby.slot,
+                    dataRootName = "psiphon-standby${standby.slot + 1}",
+                    label = "standby${standby.slot + 1}",
+                )
+                val prepared = withTimeoutOrNull(75_000L) {
+                    sidecar.prepareSwitch(lastPsiphonConfig, standby.port)
+                } ?: false
+                if (!prepared ||
+                    !PowGatewaySpeedProbe.probeData(sidecar.socksPort, weakProfile().weak)
+                ) {
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "Standby ${standby.slot + 1} Psiphon exit not ready; discarded",
+                    )
+                    runCatching { sidecar.stop() }
+                    runCatching { standby.core.stop() }
+                    return null
+                }
+                standby.psiphon = sidecar
+                standby.exitPort = sidecar.socksPort
+            } else {
+                standby.exitPort = standby.port
+            }
             standby.gateway = gateway
             standby.ready = true
             AppLogRepository.success(
                 LogSource.POW,
                 "Standby ${standby.slot + 1} ready gateway=$gateway exit=${exit ?: "?"} " +
-                    "port=${standby.port} data-verified",
+                    "port=${standby.port} exitPort=${standby.exitPort} " +
+                    "psiphonExit=${standby.psiphon != null} data-verified",
             )
             ready
         } catch (cancelled: CancellationException) {
@@ -4038,12 +4081,13 @@ class PowConnectionCoordinator(
             )
             return
         }
-        if (!standby.core.isRunning() || !PowGatewaySpeedProbe.probeData(standby.port, weakProfile().weak)) {
+        if (!standby.core.isRunning() || !PowGatewaySpeedProbe.probeData(standby.exitPort, weakProfile().weak)) {
             AppLogRepository.warning(
                 LogSource.POW,
                 "Standby ${standby.slot + 1} health probe failed gateway=${standby.gateway}; replenishing",
             )
             standby.ready = false
+            runCatching { standby.psiphon?.stop() }; standby.psiphon = null
             runCatching { standby.core.stop() }
             startStandbyPool()
         } else {
@@ -4069,20 +4113,47 @@ class PowConnectionCoordinator(
         for (standby in candidates) {
             val startedAt = SystemClock.elapsedRealtime()
             PowStatusStore.note("Switching to a prepared standby tunnel", true)
-            PowSocksConnectOnly.setUpstreamPort(standby.port)
+            PowSocksConnectOnly.setUpstreamPort(standby.exitPort)
             PowSocksConnectOnly.dropRelays()
             val ok = PowGatewaySpeedProbe.probeData(socksPort, weakProfile().weak)
             val switchMs = SystemClock.elapsedRealtime() - startedAt
             if (ok && !stopRequested.get()) {
                 standby.ready = false
+                if (!warpOnly) {
+                    socksPort = standby.exitPort
+                    fastSwitchExitActive = true
+                    PowLiveExit.publish(standby.exitPort, false)
+                }
                 AppLogRepository.success(
                     LogSource.POW,
-                    "Standby switch ok gateway=${standby.gateway} port=${standby.port} " +
+                    "Standby switch ok gateway=${standby.gateway} port=${standby.exitPort} " +
                         "switchMs=$switchMs (probe included) ready=${standbyReadyCount()}/${weakProfile().standbyTarget}",
                 )
                 PowStatusStore.note("Switched to standby tunnel; preparing a new standby")
                 publishConnected()
-                if (oldPort == CHAIN_SOCKS_PORT) {
+                // Detach live core/Psiphon: replenishing this slot
+                // must never restart the tunnel now serving traffic.
+                synchronized(liveStandbyCores) { liveStandbyCores += standby.core }
+                standby.psiphon?.let {
+                    synchronized(liveStandbyPsiphons) { liveStandbyPsiphons += it }
+                }
+                standby.psiphon = null
+                standby.core = OfficialAetherCore(
+                    service,
+                    socksPort = standby.port,
+                    workDirName = "aether-standby${standby.slot + 1}",
+                ).also { core ->
+                    core.onStep = { _, _ -> }
+                    core.onRawLog = { line ->
+                        AppLogRepository.debug(
+                            LogSource.POW,
+                            "Aether standby${standby.slot + 1}: ${line.take(300)}",
+                        )
+                    }
+                    core.onProcessDied = null
+                }
+                if (oldPort == CHAIN_SOCKS_PORT || !warpOnly) {
+                    discardPsiphonClient()
                     runCatching { stopOuterLeg(waitForExit = false) }
                 }
                 // Replenish the used slot in background.
@@ -4116,8 +4187,17 @@ class PowConnectionCoordinator(
         synchronized(standbys) {
             standbys.forEach { standby ->
                 standby.ready = false
+                standby.psiphon?.forceRelease(); standby.psiphon = null
                 runCatching { standby.core.signalStop() }
             }
+        }
+        synchronized(liveStandbyPsiphons) {
+            liveStandbyPsiphons.forEach { it.forceRelease() }
+            liveStandbyPsiphons.clear()
+        }
+        synchronized(liveStandbyCores) {
+            liveStandbyCores.forEach { runCatching { it.signalStop() } }
+            liveStandbyCores.clear()
         }
     }
 
@@ -4348,6 +4428,7 @@ class PowConnectionCoordinator(
         private const val HEALTH_RX_FLOW_BYTES = 8_192L
         private const val STANDBY_TARGET = 5
         private const val STANDBY_BASE_PORT = 1831
+        private const val STANDBY_PSIPHON_BASE_PORT = 1841
         private const val STANDBY_STAGGER_MS = 15_000L
         // The H2 setup timeout is 10s; leave room for handing off to SOCKS.
         private const val MASQUE_H2_PEER_STARTUP_MS = 12_000L

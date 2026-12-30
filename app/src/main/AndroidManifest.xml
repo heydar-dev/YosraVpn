@@ -108,6 +108,36 @@
             android:stopWithTask="false" />
 
         <service
+            android:name=".engine.pow.PowPsiphonStandby1Service"
+            android:exported="false"
+            android:process=":yosrapow4"
+            android:stopWithTask="false" />
+
+        <service
+            android:name=".engine.pow.PowPsiphonStandby2Service"
+            android:exported="false"
+            android:process=":yosrapow5"
+            android:stopWithTask="false" />
+
+        <service
+            android:name=".engine.pow.PowPsiphonStandby3Service"
+            android:exported="false"
+            android:process=":yosrapow6"
+            android:stopWithTask="false" />
+
+        <service
+            android:name=".engine.pow.PowPsiphonStandby4Service"
+            android:exported="false"
+            android:process=":yosrapow7"
+            android:stopWithTask="false" />
+
+        <service
+            android:name=".engine.pow.PowPsiphonStandby5Service"
+            android:exported="false"
+            android:process=":yosrapow8"
+            android:stopWithTask="false" />
+
+        <service
             android:name=".vpn.YosraQuickSettingsTileService"
             android:exported="true"
             android:icon="@drawable/ic_stat_vpn"

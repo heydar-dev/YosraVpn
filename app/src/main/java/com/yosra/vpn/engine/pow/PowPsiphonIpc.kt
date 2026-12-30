@@ -4,6 +4,13 @@ internal object PowPsiphonIpc {
     const val SERVICE_CLASS = "com.yosra.vpn.engine.pow.PowPsiphonService"
     const val SIDECAR_SERVICE_CLASS = "com.yosra.vpn.engine.pow.PowPsiphonSidecarService"
     const val HANDSHAKE_SERVICE_CLASS = "com.yosra.vpn.engine.pow.PowPsiphonHandshakeService"
+    val STANDBY_SERVICE_CLASSES = listOf(
+        "com.yosra.vpn.engine.pow.PowPsiphonStandby1Service",
+        "com.yosra.vpn.engine.pow.PowPsiphonStandby2Service",
+        "com.yosra.vpn.engine.pow.PowPsiphonStandby3Service",
+        "com.yosra.vpn.engine.pow.PowPsiphonStandby4Service",
+        "com.yosra.vpn.engine.pow.PowPsiphonStandby5Service",
+    )
     const val KEY_CONFIG = "config"
     const val ASSET_SERVER_ENTRIES = "server_entries.txt"
     const val KEY_MESSAGE = "message"

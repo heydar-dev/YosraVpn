@@ -34,6 +34,10 @@ import org.json.JSONObject
 internal class PowPsiphonSidecar(
     private val vpn: VpnService,
     private val onBytes: (Long, Long) -> Unit,
+    private val serviceClass: String = PowPsiphonIpc.SIDECAR_SERVICE_CLASS,
+    val socksPort: Int = PowCoreConfig.SIDECAR_SOCKS_PORT,
+    private val dataRootName: String = DATA_ROOT_NAME,
+    private val label: String = "tunnel 2",
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
@@ -101,7 +105,7 @@ internal class PowPsiphonSidecar(
         generation.incrementAndGet()
         retryJob?.cancel()
         retryJob = null
-        PowSocksConnectOnly.setSecondaryPort(0)
+        if (socksPort == PowCoreConfig.SIDECAR_SOCKS_PORT) PowSocksConnectOnly.setSecondaryPort(0)
         PowStickyRoute.reset()
         val old = client
         client = null
@@ -120,17 +124,17 @@ internal class PowPsiphonSidecar(
     private suspend fun startLocked() {
         val gen = generation.incrementAndGet()
         val config = try {
-            PowPsiphonProtocols.sidecarConfig(baseConfig, dataRoot(), PowCoreConfig.SIDECAR_SOCKS_PORT)
+            PowPsiphonProtocols.sidecarConfig(baseConfig, dataRoot(), socksPort)
         } catch (error: Throwable) {
             AppLogRepository.warning(LogSource.POW, "Psiphon tunnel 2 config failed: ${error.message}")
             return
         }
-        val next = PowPsiphonClient(vpn, Callbacks(gen), PowPsiphonIpc.SIDECAR_SERVICE_CLASS)
+        val next = PowPsiphonClient(vpn, Callbacks(gen), serviceClass)
         client = next
         listenPort = 0
         AppLogRepository.info(
             LogSource.POW,
-            "Psiphon tunnel 2 starting in :yosrapow2 (SOCKS ${PowCoreConfig.SIDECAR_SOCKS_PORT})",
+            "Psiphon $label starting (SOCKS $socksPort)",
         )
         try {
             next.start(config)
@@ -144,7 +148,7 @@ internal class PowPsiphonSidecar(
         switchPrepare = false
         connectedSignal = null
         generation.incrementAndGet()
-        PowSocksConnectOnly.setSecondaryPort(0)
+        if (socksPort == PowCoreConfig.SIDECAR_SOCKS_PORT) PowSocksConnectOnly.setSecondaryPort(0)
         PowStickyRoute.reset()
         val old = client ?: return
         client = null
@@ -187,7 +191,7 @@ internal class PowPsiphonSidecar(
     private fun dataRoot(): String {
         // Its own data root: the Psiphon datastore is a locked bolt file and must
         // not be shared with tunnel 1 (which uses the library's default root).
-        val dir = File(vpn.filesDir, DATA_ROOT_NAME)
+        val dir = File(vpn.filesDir, dataRootName)
         if (!dir.isDirectory) dir.mkdirs()
         return dir.absolutePath
     }
@@ -202,7 +206,7 @@ internal class PowPsiphonSidecar(
 
         override fun onConnecting() {
             if (!current()) return
-            if (!switchPrepare) PowSocksConnectOnly.setSecondaryPort(0)
+            if (!switchPrepare && socksPort == PowCoreConfig.SIDECAR_SOCKS_PORT) PowSocksConnectOnly.setSecondaryPort(0)
         }
 
         override fun onConnected() {
@@ -216,7 +220,7 @@ internal class PowPsiphonSidecar(
                 )
                 return
             }
-            val port = listenPort.takeIf { it > 0 } ?: PowCoreConfig.SIDECAR_SOCKS_PORT
+            val port = listenPort.takeIf { it > 0 } ?: socksPort
             PowSocksConnectOnly.setSecondaryPort(port)
             AppLogRepository.success(
                 LogSource.POW,
@@ -226,7 +230,7 @@ internal class PowPsiphonSidecar(
 
         override fun onExiting() {
             if (!current()) return
-            PowSocksConnectOnly.setSecondaryPort(0)
+            if (socksPort == PowCoreConfig.SIDECAR_SOCKS_PORT) PowSocksConnectOnly.setSecondaryPort(0)
             AppLogRepository.warning(LogSource.POW, "Psiphon tunnel 2 exited; its services use tunnel 1")
             scheduleRetry(gen)
         }
@@ -259,7 +263,7 @@ internal class PowPsiphonSidecar(
 
         override fun onStartFailed(message: String) {
             if (!current()) return
-            PowSocksConnectOnly.setSecondaryPort(0)
+            if (socksPort == PowCoreConfig.SIDECAR_SOCKS_PORT) PowSocksConnectOnly.setSecondaryPort(0)
             AppLogRepository.warning(LogSource.POW, "Psiphon tunnel 2 failed to start: $message")
             scheduleRetry(gen)
         }
