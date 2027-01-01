@@ -213,6 +213,8 @@ class PowConnectionCoordinator(
     private val liveStandbyPsiphons = mutableListOf<PowPsiphonSidecar>()
     private val standbys = mutableListOf<Standby>()
     @Volatile private var standbyJob: Job? = null
+    /** Scan candidates seen while preparing standbys (distinct pins). */
+    private val standbyCandidates = mutableListOf<String>()
     private var standbyProbeIndex = 0
     @Volatile private var lastStandbyProbeAtMs = 0L
     private val psiphonTunnelCount = AtomicInteger(0)
@@ -3846,7 +3848,10 @@ class PowConnectionCoordinator(
                 "Standby pool: preparing up to $target tunnels in background (staggered)",
             )
             PowStatusStore.note("Preparing standby tunnels in background")
-            var poolGateways: List<String> = emptyList()
+            // Two rounds: a slot discarded as not-distinct (1 Jan
+            // log: all five, ready=0/5) is retried with distinct
+            // pins instead of leaving the pool empty.
+            for (round in 0 until 2) {
             for (slot in 0 until target) {
                 if (stopRequested.get() || session != sessionGeneration.get() ||
                     retuning.get() || !standbyEligible()
@@ -3872,19 +3877,14 @@ class PowConnectionCoordinator(
                     ).also { standbys += it }
                 }
                 if (standby.ready && standby.core.isRunning()) continue
-                val pin = poolGateways.getOrNull(slot)
-                val ready = prepareStandby(standby, pin, balancedScan = slot == 0 && !profile.weak)
-                if (slot == 0 && ready != null) {
-                    val liveIp = gatewayIp(aetherCore.selectedGateway.orEmpty())
-                    poolGateways = ready.scanCandidates.map { it.gateway }
-                        .distinctBy { gatewayIp(it) }
-                        .filter { gatewayIp(it) != liveIp }
-                    AppLogRepository.info(
-                        LogSource.POW,
-                        "Standby pool candidates distinctIPs=${poolGateways.size} " +
-                            "pool=${poolGateways.joinToString(",")}",
-                    )
-                }
+                // Selected scan governs standby too: the balanced
+                // pool scan (thorough core scan stopped early) runs
+                // only when balanced is the chosen scan. Turbo
+                // selected must never run thorough (1 Jan log).
+                val balanced = slot == 0 && round == 0 && !profile.weak &&
+                    PowCoreConfig.normalizeScanMode(currentSettings.scanMode) ==
+                    PowCoreConfig.SCAN_BALANCED
+                prepareStandbyWithRetries(standby, balanced)
                 AppLogRepository.info(
                     LogSource.POW,
                     "Standby pool ready=${standbyReadyCount()}/${weakProfile().standbyTarget}",
@@ -3893,6 +3893,83 @@ class PowConnectionCoordinator(
                     "Standby tunnels ready ${standbyReadyCount()}/${weakProfile().standbyTarget}",
                 )
             }
+            if (standbyReadyCount() >= target) break
+            if (round == 0) {
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Standby pool replenishing missing slots " +
+                        "ready=${standbyReadyCount()}/$target",
+                )
+                delay(profile.standbyStaggerMs)
+            }
+            }
+        }
+    }
+
+    private fun standbyUsedIps(except: Standby? = null): Set<String> =
+        synchronized(standbys) {
+            standbys.filter { it !== except && it.ready }
+                .mapNotNull { it.gateway?.let(::gatewayIp) }.toSet()
+        } + gatewayIp(aetherCore.selectedGateway.orEmpty())
+
+    /**
+     * Prepare one standby, retrying with distinct pinned gateways
+     * when a scan lands on the main/ready gateway IP (the core
+     * picks the same fastest IP for every unpinned standby).
+     */
+    private suspend fun prepareStandbyWithRetries(
+        standby: Standby,
+        balancedScan: Boolean,
+    ) {
+        val tried = mutableSetOf<String>()
+        var scannedUnpinned = balancedScan
+        // First attempt: balanced pool scan (slot 0, balanced
+        // selected) or a distinct pin when candidates are known;
+        // otherwise the selected scan itself.
+        var pin: String? = if (balancedScan) null else
+            PowStandbyGateways.distinctPins(
+                synchronized(standbyCandidates) { standbyCandidates.toList() },
+                standbyUsedIps(standby), tried,
+                aetherCore.selectedGateway,
+            ).firstOrNull()
+        repeat(6) { attempt ->
+            if (stopRequested.get() || !standbyEligible()) return
+            pin?.let { tried += it }
+            val ready = prepareStandby(
+                standby, pin, balancedScan = balancedScan && attempt == 0,
+            )
+            if (ready != null) {
+                synchronized(standbyCandidates) {
+                    ready.scanCandidates.forEach { c ->
+                        if (c.gateway !in standbyCandidates) {
+                            standbyCandidates += c.gateway
+                        }
+                    }
+                }
+            }
+            if (standby.ready) return
+            pin = PowStandbyGateways.distinctPins(
+                synchronized(standbyCandidates) { standbyCandidates.toList() },
+                standbyUsedIps(standby), tried,
+                aetherCore.selectedGateway,
+            ).firstOrNull()
+            if (pin == null && !scannedUnpinned) {
+                // Known pins exhausted: one scan in the selected
+                // mode rather than leaving the slot empty.
+                scannedUnpinned = true
+                AppLogRepository.info(
+                    LogSource.POW,
+                    "Standby ${standby.slot + 1} pins exhausted; " +
+                        "scanning selected mode",
+                )
+                return@repeat
+            }
+            if (pin == null) return
+            AppLogRepository.info(
+                LogSource.POW,
+                "Standby ${standby.slot + 1} retrying distinct pin=$pin " +
+                    "attempt=${attempt + 2}",
+            )
         }
     }
 
@@ -3929,7 +4006,7 @@ class PowConnectionCoordinator(
                     "Standby ${standby.slot + 1} gateway=$gateway not distinct; discarded",
                 )
                 runCatching { standby.core.stop() }
-                return null
+                return ready
             }
             val exit = ready.exitLocation?.uppercase() ?: standby.core.exitLocation?.uppercase()
             val wanted = currentSettings.goolCountryCode
@@ -3941,7 +4018,7 @@ class PowConnectionCoordinator(
                     "Standby ${standby.slot + 1} gool exit mismatch exit=$exit wanted=${wanted ?: "foreign"}; discarded",
                 )
                 runCatching { standby.core.stop() }
-                return null
+                return ready
             }
             if (!PowGatewaySpeedProbe.probeData(standby.port, weakProfile().weak)) {
                 AppLogRepository.warning(
@@ -4097,7 +4174,7 @@ class PowConnectionCoordinator(
                 sessionScope.launch {
                     delay(weakProfile().standbyStaggerMs)
                     if (standbyEligible()) {
-                        prepareStandby(standby, null, balancedScan = false)
+                        prepareStandbyWithRetries(standby, balancedScan = false)
                         AppLogRepository.info(
                             LogSource.POW,
                             "Standby pool ready=${standbyReadyCount()}/${weakProfile().standbyTarget}",
